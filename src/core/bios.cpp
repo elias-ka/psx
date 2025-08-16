@@ -2,7 +2,6 @@
 
 #include <spdlog/spdlog.h>
 
-#include <cstring>
 #include <optional>
 
 #include "common/filesystem.hpp"

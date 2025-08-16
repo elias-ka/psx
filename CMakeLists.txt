@@ -71,9 +71,9 @@ set(CLANG_WARNINGS
 )
 
 if(MSVC)
-  set(PROJECT_WARNINGS_CXX ${MSVC_WARNINGS})
+  set(PSX_WARNINGS_CXX ${MSVC_WARNINGS})
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "^(Clang|GNU)$")
-  set(PROJECT_WARNINGS_CXX ${CLANG_WARNINGS})
+  set(PSX_WARNINGS_CXX ${CLANG_WARNINGS})
 else()
   message(AUTHOR_WARNING "No compiler warnings set for CXX compiler: '${CMAKE_CXX_COMPILER_ID}'")
 endif()
@@ -101,8 +101,7 @@ add_executable(psx
 )
 
 target_compile_options(psx PRIVATE
-  $<$<COMPILE_LANGUAGE:CXX>:${PROJECT_WARNINGS_CXX}>
-  $<$<COMPILE_LANGUAGE:C>:${PROJECT_WARNINGS_C}>
+  $<$<COMPILE_LANGUAGE:CXX>:${PSX_WARNINGS_CXX}>
 )
 
 target_link_libraries(psx PRIVATE fmt::fmt spdlog::spdlog)

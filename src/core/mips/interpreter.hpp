@@ -2,6 +2,10 @@
 
 #include <dolphin/BitField.h>
 
+#include <array>
+#include <optional>
+#include <utility>
+
 #include "common/types.hpp"
 #include "core/system.hpp"
 

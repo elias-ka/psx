@@ -3,7 +3,9 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <array>
 #include <concepts>
+#include <utility>
 
 #include "core/system.hpp"
 
