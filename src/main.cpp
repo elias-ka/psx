@@ -18,6 +18,8 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    spdlog::set_level(spdlog::level::debug);
+
     Core::System system{*bios};
     Core::MIPS::Interpreter& interpreter = system.GetInterpreter();
 

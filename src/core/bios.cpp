@@ -5,12 +5,13 @@
 #include <optional>
 
 #include "common/filesystem.hpp"
+#include "core/system.hpp"
 
 namespace Core::BIOS {
 
 std::optional<Image> FromFile(const std::filesystem::path& file) {
     const auto file_size = std::filesystem::file_size(file);
-    if (file_size != BIOS::SIZE) {
+    if (file_size != BIOS_SIZE) {
         spdlog::error("Invalid BIOS file size {}K, expected 512K", file_size / 1024);
         return {};
     }

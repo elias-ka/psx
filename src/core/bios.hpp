@@ -8,11 +8,6 @@
 
 namespace Core::BIOS {
 
-enum : u32 {
-    BASE = 0x1FC00000,
-    SIZE = 0x80000,
-};
-
 struct Image {
     std::vector<u8> data;
 };

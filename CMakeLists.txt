@@ -89,6 +89,8 @@ set(CORE_SRC
   "src/core/mips/interpreter.cpp"
   "src/core/bios.hpp"
   "src/core/bios.cpp"
+  "src/core/dma.hpp"
+  "src/core/dma.cpp"
   "src/core/system.hpp"
   "src/core/system.cpp"
 )
