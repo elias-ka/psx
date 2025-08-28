@@ -2,9 +2,13 @@
 
 #include <spdlog/spdlog.h>
 
+#include <cstdio>
+
+#include "common/mem_access.hpp"
 #include "common/types.hpp"
 #include "core/bios.hpp"
 #include "core/dma.hpp"
+#include "core/gpu.hpp"
 #include "core/mips/interpreter.hpp"
 
 namespace Core {
@@ -16,12 +20,29 @@ constexpr std::array<u32, 8> REGION_MASKS = {
     0x1FFFFFFF,                                     // KSEG1: 512M
     0xFFFFFFFF, 0xFFFFFFFF                          // KSEG2: 1024M
 };
+
+struct AddrOffset {
+    u32 value;
+
+    explicit AddrOffset(u32 value) : value{value} {}
+
+    constexpr bool operator==(const AddrOffset& other) const = default;
+};
+
+template <u32 base, u32 size>
+[[nodiscard]] constexpr std::optional<AddrOffset> GetOffsetFromBase(u32 addr) {
+    if ((addr >= base) && (addr < base + size)) {
+        return AddrOffset{addr - base};
+    }
+    return {};
+}
 } // namespace
 
 struct System::Impl {
     MIPS::Interpreter cpu;
     DMA::DMAControl dma;
     BIOS::Image bios;
+    GPU::GPU gpu;
     std::array<u8, RAM_SIZE> ram{};
 
     explicit Impl(System* system, BIOS::Image bios) : cpu{system}, bios{std::move(bios)} {}
@@ -29,6 +50,7 @@ struct System::Impl {
     u32 ReadDMARegister(u32 offset) const {
         const u32 major = (offset & 0x70) >> 4;
         const u32 minor = offset & 0xF;
+        spdlog::debug("System: ReadDMARegister major={}, minor={}", major, minor);
 
         switch (major) {
         case 0:
@@ -72,6 +94,7 @@ struct System::Impl {
     void WriteDMARegister(u32 offset, u32 val) {
         const u32 major = (offset & 0x70) >> 4;
         const u32 minor = offset & 0xF;
+        spdlog::debug("System: WriteDMARegister major={}, minor={}", major, minor);
 
         switch (major) {
         case 0:
@@ -83,36 +106,33 @@ struct System::Impl {
         case 6: {
             DMA::Channel& channel = dma.channels[major];
             switch (minor) {
-            case 0: {
+            case 0:
                 channel.base_address = val & 0xFFFFFF;
                 break;
-            }
-            case 4: {
+            case 4:
                 channel.block_control.bits = val;
                 break;
-            }
-            case 8: {
+            case 8:
                 channel.channel_control.bits = val;
                 break;
-            }
             default:
                 break;
             }
+
             if (channel.IsActive()) {
-                DMA::CHANNEL_HANDLERS[major](dma, ram);
+                DMA::CHANNEL_HANDLERS[major](dma, gpu, ram);
             }
+
             return;
         }
         case 7: {
             switch (minor) {
-            case 0: {
+            case 0:
                 dma.dpcr.bits = val;
                 return;
-            }
-            case 4: {
+            case 4:
                 dma.dicr.bits = val;
                 return;
-            }
             default:
                 break;
             }
@@ -126,7 +146,7 @@ struct System::Impl {
         std::abort();
     }
 
-    [[nodiscard]] u32 ReadMemory32(u32 addr) const {
+    [[nodiscard]] u32 ReadMemory32(u32 addr) {
         if (addr % 4 != 0) [[unlikely]] {
             spdlog::critical("{}: Unaligned read {:08x}", __func__, addr);
             std::abort();
@@ -134,39 +154,39 @@ struct System::Impl {
 
         const u32 paddr = addr & REGION_MASKS[addr >> 29];
 
-        if (const auto offset = Common::GetOffsetFromBase<BIOS_BASE, BIOS_SIZE>(paddr)) {
-            return *reinterpret_cast<const u32*>(&bios.data[offset->value]);
+        if (const auto offset = GetOffsetFromBase<BIOS_BASE, BIOS_SIZE>(paddr)) {
+            return Common::Load<u32>(&bios.data[offset->value]);
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<RAM_BASE, RAM_SIZE>(paddr)) {
-            return *reinterpret_cast<const u32*>(&ram[offset->value]);
+        if (const auto offset = GetOffsetFromBase<RAM_BASE, RAM_SIZE>(paddr)) {
+            return Common::Load<u32>(&ram[offset->value]);
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<IRQCTRL_BASE, IRQCTRL_SIZE>(paddr)) {
+        if (const auto offset = GetOffsetFromBase<IRQCTRL_BASE, IRQCTRL_SIZE>(paddr)) {
             spdlog::warn("{}: Unmapped read IRQCTRL {:08x}", __func__, addr);
             return 0;
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<DMA_BASE, DMA_SIZE>(paddr)) {
+        if (const auto offset = GetOffsetFromBase<DMA_BASE, DMA_SIZE>(paddr)) {
             return ReadDMARegister(offset->value);
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<GPU_BASE, GPU_SIZE>(paddr)) {
-            switch (offset->value) {
-            case 4: {
-                // GPUSTAT: set bit 26, 27 and 28 to signal that the GPU is ready for DMA and CPU
-                // access. Prevents BIOS deadlock.
-                return 0x1c000000;
-            }
-            default: {
-                spdlog::warn("{}: Unmapped read GPU {:08x}", __func__, addr);
-                return 0;
-            }
-            }
+        if (const auto offset = GetOffsetFromBase<GPU_BASE, GPU_SIZE>(paddr)) {
+            return gpu.ReadRegister(offset->value);
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<TIMERS_BASE, TIMERS_SIZE>(paddr)) {
+        if (const auto offset = GetOffsetFromBase<TIMERS_BASE, TIMERS_SIZE>(paddr)) {
             spdlog::warn("{}: Unmapped read TIMERS {:08x}", __func__, addr);
+            return 0;
+        }
+
+        if (const auto offset = GetOffsetFromBase<CDROM_BASE, CDROM_SIZE>(paddr)) {
+            spdlog::warn("{}: Unmapped read CDROM {:08x}", __func__, addr);
+            return 0;
+        }
+
+        if (const auto offset = GetOffsetFromBase<SCRATCHPAD_BASE, SCRATCHPAD_SIZE>(paddr)) {
+            spdlog::warn("{}: Unmapped read SCRATCHPAD {:08x}", __func__, addr);
             return 0;
         }
 
@@ -182,16 +202,16 @@ struct System::Impl {
 
         const u32 paddr = addr & REGION_MASKS[addr >> 29];
 
-        if (const auto offset = Common::GetOffsetFromBase<SPU_BASE, SPU_SIZE>(paddr)) {
-            spdlog::warn("{}: Unmapped read SPU {:08x}", __func__, addr);
+        if (const auto offset = GetOffsetFromBase<SPU_BASE, SPU_SIZE>(paddr)) {
+            // spdlog::warn("{}: Unmapped read SPU {:08x}", __func__, addr);
             return 0;
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<RAM_BASE, RAM_SIZE>(paddr)) {
-            return *reinterpret_cast<const u16*>(&ram[offset->value]);
+        if (const auto offset = GetOffsetFromBase<RAM_BASE, RAM_SIZE>(paddr)) {
+            return Common::Load<u16>(&ram[offset->value]);
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<IRQCTRL_BASE, IRQCTRL_SIZE>(paddr)) {
+        if (const auto offset = GetOffsetFromBase<IRQCTRL_BASE, IRQCTRL_SIZE>(paddr)) {
             spdlog::warn("{}: Unmapped read IRQCTRL {:08x}", __func__, addr);
             return 0;
         }
@@ -203,16 +223,15 @@ struct System::Impl {
     [[nodiscard]] u8 ReadMemory8(u32 addr) const {
         const u32 paddr = addr & REGION_MASKS[addr >> 29];
 
-        if (const auto offset = Common::GetOffsetFromBase<BIOS_BASE, BIOS_SIZE>(paddr)) {
+        if (const auto offset = GetOffsetFromBase<BIOS_BASE, BIOS_SIZE>(paddr)) {
             return bios.data[offset->value];
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<RAM_BASE, RAM_SIZE>(paddr)) {
+        if (const auto offset = GetOffsetFromBase<RAM_BASE, RAM_SIZE>(paddr)) {
             return ram[offset->value];
         }
 
-        if (const auto offset =
-                Common::GetOffsetFromBase<EXPANSION1_BASE, EXPANSION1_SIZE>(paddr)) {
+        if (const auto offset = GetOffsetFromBase<EXPANSION1_BASE, EXPANSION1_SIZE>(paddr)) {
             // No expansion implemented
             return 0xFF;
         }
@@ -229,12 +248,12 @@ struct System::Impl {
 
         const u32 paddr = addr & REGION_MASKS[addr >> 29];
 
-        if (const auto offset = Common::GetOffsetFromBase<RAM_BASE, RAM_SIZE>(paddr)) {
-            *reinterpret_cast<u32*>(&ram[offset->value]) = val;
+        if (const auto offset = GetOffsetFromBase<RAM_BASE, RAM_SIZE>(paddr)) {
+            Common::Store(&ram[offset->value], val);
             return;
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<MEMCTRL_BASE, MEMCTRL_SIZE>(paddr)) {
+        if (const auto offset = GetOffsetFromBase<MEMCTRL_BASE, MEMCTRL_SIZE>(paddr)) {
             switch (offset->value) {
             case 0: {
                 if (val != 0x1F000000) {
@@ -258,32 +277,32 @@ struct System::Impl {
             return;
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<MEMCTRL2_BASE, MEMCTRL2_SIZE>(paddr)) {
+        if (const auto offset = GetOffsetFromBase<MEMCTRL2_BASE, MEMCTRL2_SIZE>(paddr)) {
             return;
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<MEMCTRL3_BASE, MEMCTRL3_SIZE>(paddr)) {
+        if (const auto offset = GetOffsetFromBase<MEMCTRL3_BASE, MEMCTRL3_SIZE>(paddr)) {
             spdlog::warn("{}: Unmapped write MEMCTRL3 (CACHE_CONTROL) {:08x} <- {:08x}", __func__,
                          addr, val);
             return;
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<IRQCTRL_BASE, IRQCTRL_SIZE>(paddr)) {
+        if (const auto offset = GetOffsetFromBase<IRQCTRL_BASE, IRQCTRL_SIZE>(paddr)) {
             spdlog::warn("{}: Unmapped write IRQCTRL {:08x} <- {:08x}", __func__, addr, val);
             return;
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<DMA_BASE, DMA_SIZE>(paddr)) {
+        if (const auto offset = GetOffsetFromBase<DMA_BASE, DMA_SIZE>(paddr)) {
             WriteDMARegister(offset->value, val);
             return;
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<GPU_BASE, GPU_SIZE>(paddr)) {
-            spdlog::warn("{}: Unmapped write GPU {:08x} <- {:08x}", __func__, addr, val);
+        if (const auto offset = GetOffsetFromBase<GPU_BASE, GPU_SIZE>(paddr)) {
+            gpu.WriteRegister(offset->value, val);
             return;
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<TIMERS_BASE, TIMERS_SIZE>(paddr)) {
+        if (const auto offset = GetOffsetFromBase<TIMERS_BASE, TIMERS_SIZE>(paddr)) {
             spdlog::warn("{}: Unmapped write TIMERS {:08x} <- {:08x}", __func__, addr, val);
             return;
         }
@@ -300,22 +319,22 @@ struct System::Impl {
 
         const u32 paddr = addr & REGION_MASKS[addr >> 29];
 
-        if (const auto offset = Common::GetOffsetFromBase<RAM_BASE, RAM_SIZE>(paddr)) {
-            *reinterpret_cast<u16*>(&ram[offset->value]) = val;
+        if (const auto offset = GetOffsetFromBase<RAM_BASE, RAM_SIZE>(paddr)) {
+            Common::Store(&ram[offset->value], val);
             return;
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<SPU_BASE, SPU_SIZE>(paddr)) {
-            spdlog::warn("{}: Unmapped write SPU {:08x} <- {:04x}", __func__, addr, val);
+        if (const auto offset = GetOffsetFromBase<SPU_BASE, SPU_SIZE>(paddr)) {
+            // spdlog::warn("{}: Unmapped write SPU {:08x} <- {:04x}", __func__, addr, val);
             return;
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<TIMERS_BASE, TIMERS_SIZE>(paddr)) {
+        if (const auto offset = GetOffsetFromBase<TIMERS_BASE, TIMERS_SIZE>(paddr)) {
             spdlog::warn("{}: Unmapped write TIMERS {:08x} <- {:04x}", __func__, addr, val);
             return;
         }
 
-        if (const auto offset = Common::GetOffsetFromBase<IRQCTRL_BASE, IRQCTRL_SIZE>(paddr)) {
+        if (const auto offset = GetOffsetFromBase<IRQCTRL_BASE, IRQCTRL_SIZE>(paddr)) {
             spdlog::warn("{}: Unmapped write IRQCONTROL {:08x} <- {:04x}", __func__, addr, val);
             return;
         }
@@ -327,15 +346,69 @@ struct System::Impl {
     void WriteMemory8(u32 addr, u8 val) {
         const u32 paddr = addr & REGION_MASKS[addr >> 29];
 
-        if (const auto offset = Common::GetOffsetFromBase<RAM_BASE, RAM_SIZE>(paddr)) {
+        if (const auto offset = GetOffsetFromBase<RAM_BASE, RAM_SIZE>(paddr)) {
             ram[offset->value] = val;
             return;
         }
 
-        if (const auto offset =
-                Common::GetOffsetFromBase<EXPANSION2_BASE, EXPANSION2_SIZE>(paddr)) {
-            spdlog::warn("{}: Unmapped write EXPANSION 2 {:08x} <- {:04x}", __func__, addr, val);
+        if (const auto offset = GetOffsetFromBase<EXPANSION2_BASE, EXPANSION2_SIZE>(paddr)) {
+            spdlog::warn("{}: Unmapped write EXPANSION 2 {:08x} <- {:02x}", __func__, addr, val);
             return;
+        }
+    }
+
+    void RunFrame() {
+        static constexpr auto FRAME_RATE = 59.29;
+        auto steps = static_cast<u32>(33868800.0 / FRAME_RATE);
+        while (steps-- > 0) {
+            cpu.Step();
+            // CheckForTTYOutput();
+        }
+    }
+
+    void SideloadEXE(std::span<const u8> exe) noexcept {
+
+        if (exe.size() < sizeof(BIOS::EXEHeader)) {
+            spdlog::error("Sideloaded EXE is too small to contain a header");
+            std::abort();
+        }
+
+        static constexpr u32 EXE_SIDELOAD_ADDR = 0x80030000;
+        while (cpu.GetPC() != EXE_SIDELOAD_ADDR) {
+            cpu.Step();
+        }
+
+        BIOS::EXEHeader header{};
+        std::memcpy(&header, exe.data(), sizeof(header));
+
+        const auto ascii_id = std::string(header.ascii_id.data());
+        if (!ascii_id.starts_with("PS-X EXE")) {
+            spdlog::error("Invalid EXE header ID, got '{}'", ascii_id);
+            std::abort();
+        }
+
+        for (auto i = 0U; i < header.exe_size; ++i) {
+            WriteMemory8(header.exe_load_address + i, exe[sizeof(header) + i]);
+        }
+
+        cpu.SetGPR(28, header.initial_r28);
+
+        if (header.initial_sp_base != 0U) {
+            const u32 sp = header.initial_sp_base + header.initial_sp_offset;
+            cpu.SetGPR(29, sp);
+            cpu.SetGPR(30, sp);
+        }
+
+        cpu.SetPC(header.initial_pc);
+
+        spdlog::info("Sideloaded EXE at {:08x} with entry point at {:08x}", EXE_SIDELOAD_ADDR,
+                     header.initial_pc);
+    }
+
+    void CheckForTTYOutput() const {
+        const u32 pc = cpu.GetPC() & 0x1FFFFFFF;
+        if ((pc == 0xA0 && cpu.GetGPR(9) == 0x3C) || (pc == 0xB0 && cpu.GetGPR(9) == 0x3D)) {
+            std::putc(static_cast<s8>(cpu.GetGPR(4)), stdout);
         }
     }
 };
@@ -344,32 +417,48 @@ System::System(BIOS::Image bios) : m_impl(std::make_unique<Impl>(this, std::move
 
 System::~System() = default;
 
-MIPS::Interpreter& System::GetInterpreter() const {
+MIPS::Interpreter& System::GetInterpreter() const noexcept {
     return m_impl->cpu;
 }
 
-u32 System::ReadMemory32(u32 addr) const {
+GPU::GPU& System::GetGPU() const noexcept {
+    return m_impl->gpu;
+}
+
+u32 System::ReadMemory32(u32 addr) const noexcept {
     return m_impl->ReadMemory32(addr);
 }
 
-u16 System::ReadMemory16(u32 addr) const {
+u16 System::ReadMemory16(u32 addr) const noexcept {
     return m_impl->ReadMemory16(addr);
 }
 
-u8 System::ReadMemory8(u32 addr) const {
+u8 System::ReadMemory8(u32 addr) const noexcept {
     return m_impl->ReadMemory8(addr);
 }
 
-void System::WriteMemory32(u32 addr, u32 val) const {
+void System::WriteMemory32(u32 addr, u32 val) const noexcept {
     m_impl->WriteMemory32(addr, val);
 }
 
-void System::WriteMemory16(u32 addr, u16 val) const {
+void System::WriteMemory16(u32 addr, u16 val) const noexcept {
     m_impl->WriteMemory16(addr, val);
 }
 
-void System::WriteMemory8(u32 addr, u8 val) const {
+void System::WriteMemory8(u32 addr, u8 val) const noexcept {
     m_impl->WriteMemory8(addr, val);
+}
+
+void System::RunFrame() const noexcept {
+    m_impl->RunFrame();
+}
+
+void System::SideloadEXE(std::span<const u8> exe) const noexcept {
+    m_impl->SideloadEXE(exe);
+}
+
+void System::CheckForTTYOutput() const noexcept {
+    m_impl->CheckForTTYOutput();
 }
 
 } // namespace Core

@@ -17,3 +17,11 @@ endif()
 if(NOT TARGET spdlog::spdlog)
   add_subdirectory(spdlog)
 endif()
+
+if(NOT TARGET glm::glm)
+  add_subdirectory(glm)
+endif()
+
+if(NOT TARGET SDL3::SDl3)
+  add_subdirectory(SDL)
+endif()

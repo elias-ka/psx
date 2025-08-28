@@ -79,8 +79,11 @@ else()
 endif()
 
 set(COMMON_SRC
+  "src/common/defs.hpp"
   "src/common/filesystem.hpp"
   "src/common/filesystem.cpp"
+  "src/common/mem_access.hpp"
+  "src/common/numeric.hpp"
   "src/common/types.hpp"
 )
 
@@ -91,6 +94,8 @@ set(CORE_SRC
   "src/core/bios.cpp"
   "src/core/dma.hpp"
   "src/core/dma.cpp"
+  "src/core/gpu.hpp"
+  "src/core/gpu.cpp"
   "src/core/system.hpp"
   "src/core/system.cpp"
 )
@@ -106,5 +111,5 @@ target_compile_options(psx PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:${PSX_WARNINGS_CXX}>
 )
 
-target_link_libraries(psx PRIVATE fmt::fmt spdlog::spdlog)
+target_link_libraries(psx PRIVATE fmt::fmt spdlog::spdlog glm::glm SDL3::SDL3)
 include_directories(externals)

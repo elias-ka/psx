@@ -1,7 +1,11 @@
 #include "core/dma.hpp"
 
 #include <spdlog/spdlog.h>
+
 #include <utility>
+
+#include "common/mem_access.hpp"
+#include "core/gpu.hpp"
 
 namespace {
 constexpr u32 END_OF_LIST_MARKER = 0x00FFFFFF;
@@ -9,10 +13,8 @@ constexpr u32 END_OF_LIST_MARKER = 0x00FFFFFF;
 
 namespace Core::DMA {
 
-// FIXME: the reinterpret_casts are nasty
-
 template <Port port>
-void Transfer(DMAControl& dma, std::span<u8> ram) {
+void Transfer(DMAControl& dma, GPU::GPU& gpu, std::span<u8> ram) noexcept {
     Channel& chan = dma.channels[std::to_underlying(port)];
     chan.channel_control.force_start = false;
 
@@ -39,9 +41,10 @@ void Transfer(DMAControl& dma, std::span<u8> ram) {
             }
 
             if (chan.channel_control.transfer_direction == TransferDirection::FromRAM) {
-                u32 src_word = *reinterpret_cast<const u32*>(&ram[addr]);
+                const u32 src_word = Common::Load<u32>(&ram[addr]);
+
                 if constexpr (port == Port::GPU) {
-                    spdlog::debug("DMA GPU data {:08x}", src_word);
+                    gpu.WriteRegister(0, src_word);
                 } else {
                     spdlog::error("Unhandled DMA ram to device transfer on port {}",
                                   std::to_underlying(port));
@@ -55,7 +58,7 @@ void Transfer(DMAControl& dma, std::span<u8> ram) {
                     spdlog::error("Unhandled DMA source port {}", std::to_underlying(port));
                     std::abort();
                 }
-                *reinterpret_cast<u32*>(&ram[addr]) = src_word;
+                Common::Store(&ram[addr], src_word);
             }
 
             addr += increment;
@@ -80,12 +83,12 @@ void Transfer(DMAControl& dma, std::span<u8> ram) {
         u32 addr = chan.base_address & 0x1FFFFC;
 
         while (true) {
-            const u32 header = *reinterpret_cast<const u32*>(&ram[addr]);
+            const u32 header = Common::Load<u32>(&ram[addr]);
 
-            for (u32 transfer_size = header >> 24; transfer_size > 0; --transfer_size) {
+            for (u32 transfer_size = header >> 24; transfer_size; --transfer_size) {
                 addr = (addr + 4) & 0x1FFFFC;
-                const u32 command = *reinterpret_cast<const u32*>(&ram[addr]);
-                spdlog::debug("GPU command {:08x}", command);
+                const u32 command = Common::Load<u32>(&ram[addr]);
+                gpu.WriteRegister(0, command);
             }
 
             if ((header & 0x800000) != 0) {
@@ -105,12 +108,12 @@ void Transfer(DMAControl& dma, std::span<u8> ram) {
     }
 }
 
-template void Transfer<Port::MDECin>(DMAControl&, std::span<u8>);
-template void Transfer<Port::MDECout>(DMAControl&, std::span<u8>);
-template void Transfer<Port::GPU>(DMAControl&, std::span<u8>);
-template void Transfer<Port::CDROM>(DMAControl&, std::span<u8>);
-template void Transfer<Port::SPU>(DMAControl&, std::span<u8>);
-template void Transfer<Port::PIO>(DMAControl&, std::span<u8>);
-template void Transfer<Port::OTC>(DMAControl&, std::span<u8>);
+template void Transfer<Port::MDECin>(DMAControl&, GPU::GPU&, std::span<u8>);
+template void Transfer<Port::MDECout>(DMAControl&, GPU::GPU&, std::span<u8>);
+template void Transfer<Port::GPU>(DMAControl&, GPU::GPU&, std::span<u8>);
+template void Transfer<Port::CDROM>(DMAControl&, GPU::GPU&, std::span<u8>);
+template void Transfer<Port::SPU>(DMAControl&, GPU::GPU&, std::span<u8>);
+template void Transfer<Port::PIO>(DMAControl&, GPU::GPU&, std::span<u8>);
+template void Transfer<Port::OTC>(DMAControl&, GPU::GPU&, std::span<u8>);
 
 } // namespace Core::DMA

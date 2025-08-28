@@ -4,9 +4,9 @@
 
 #include <array>
 #include <span>
-#include <utility>
 
 #include "common/types.hpp"
+#include "core/gpu.hpp"
 
 namespace Core::DMA {
 
@@ -38,10 +38,6 @@ union ControlRegister {
     BitField<24, 3, u32> otc_priority;
     BitField<27, 1, bool, u32> otc_master_enable;
     BitField<28, 3, u32> cpu_memory_access_priority;
-
-    [[nodiscard]] bool IsPortEnabled(Port port) const noexcept {
-        return (bits & (1U << (std::to_underlying(port) * 4U + 3U))) != 0;
-    }
 };
 
 union InterruptRegister {
@@ -64,10 +60,6 @@ union InterruptRegister {
     BitField<29, 1, bool, u32> pio_irq_flag;
     BitField<30, 1, bool, u32> otc_irq_flag;
     BitField<31, 1, bool, u32> master_irq_flag;
-
-    void UpdateMasterIRQFlag() noexcept {
-        master_irq_flag = bus_error || (master_irq_enable && (bits & (0b1111111 << 24)));
-    }
 };
 
 enum class SyncMode : u32 {
@@ -143,9 +135,10 @@ struct DMAControl {
 };
 
 template <Port port>
-void Transfer(DMAControl& dma, std::span<u8> ram);
+void Transfer(DMAControl& dma, GPU::GPU& gpu, std::span<u8> ram) noexcept;
 
-inline constexpr std::array<void (*)(DMAControl&, std::span<u8>), 7> CHANNEL_HANDLERS = {{
+using TransferFn = void (*)(DMAControl&, GPU::GPU&, std::span<u8>);
+inline constexpr std::array<TransferFn, 7> CHANNEL_HANDLERS = {{
     &Transfer<Port::MDECin>,
     &Transfer<Port::MDECout>,
     &Transfer<Port::GPU>,

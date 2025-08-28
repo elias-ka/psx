@@ -14,6 +14,10 @@ namespace BIOS {
 struct Image;
 } // namespace BIOS
 
+namespace GPU {
+class GPU;
+} // namespace GPU
+
 enum : u32 {
     BIOS_BASE = 0x1FC00000,
     BIOS_SIZE = 0x80000,
@@ -39,6 +43,10 @@ enum : u32 {
     DMA_SIZE = 0x80,
     GPU_BASE = 0x1F801810,
     GPU_SIZE = 0x8,
+    CDROM_BASE = 0x1F801800,
+    CDROM_SIZE = 0x10,
+    SCRATCHPAD_BASE = 0x1F800000,
+    SCRATCHPAD_SIZE = 0x400,
 };
 
 class System {
@@ -52,15 +60,21 @@ public:
     System(System&&) = delete;
     System& operator=(System&&) = delete;
 
-    MIPS::Interpreter& GetInterpreter() const;
+    MIPS::Interpreter& GetInterpreter() const noexcept;
+    GPU::GPU& GetGPU() const noexcept;
 
-    [[nodiscard]] u32 ReadMemory32(u32 addr) const;
-    [[nodiscard]] u16 ReadMemory16(u32 addr) const;
-    [[nodiscard]] u8 ReadMemory8(u32 addr) const;
+    [[nodiscard]] u32 ReadMemory32(u32 addr) const noexcept;
+    [[nodiscard]] u16 ReadMemory16(u32 addr) const noexcept;
+    [[nodiscard]] u8 ReadMemory8(u32 addr) const noexcept;
 
-    void WriteMemory32(u32 addr, u32 val) const;
-    void WriteMemory16(u32 addr, u16 val) const;
-    void WriteMemory8(u32 addr, u8 val) const;
+    void WriteMemory32(u32 addr, u32 val) const noexcept;
+    void WriteMemory16(u32 addr, u16 val) const noexcept;
+    void WriteMemory8(u32 addr, u8 val) const noexcept;
+
+    void RunFrame() const noexcept;
+
+    void SideloadEXE(std::span<const u8> exe) const noexcept;
+    void CheckForTTYOutput() const noexcept;
 
 private:
     struct Impl;
