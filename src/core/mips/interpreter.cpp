@@ -7,6 +7,8 @@
 #include <concepts>
 #include <utility>
 
+#include "common/defs.hpp"
+#include "common/types.hpp"
 #include "core/system.hpp"
 
 namespace Core::MIPS {
@@ -105,7 +107,7 @@ enum : u32 {
 
 } // namespace
 
-auto Interpreter::special_op_handlers = [] consteval {
+const auto Interpreter::SPECIAL_OP_HANDLERS = [] consteval {
     std::array<Interpreter::OpHandler, 64> table = {};
     table.fill(&Interpreter::IllegalInstruction);
     table[0x00] = &Interpreter::SLL;
@@ -139,12 +141,10 @@ auto Interpreter::special_op_handlers = [] consteval {
     return table;
 }();
 
-auto Interpreter::primary_op_handlers = [] consteval {
+const auto Interpreter::PRIMARY_OP_HANDLERS = [] consteval {
     std::array<Interpreter::OpHandler, 64> table = {};
     table.fill(&Interpreter::IllegalInstruction);
-    table[0x00] = [](Interpreter& interp, Instruction inst) noexcept {
-        special_op_handlers[inst.subfunct](interp, inst);
-    };
+    table[0x00] = [](auto& interp, auto inst) { SPECIAL_OP_HANDLERS[inst.subfunct](interp, inst); };
     table[0x01] = &Interpreter::BXX;
     table[0x02] = &Interpreter::J;
     table[0x03] = &Interpreter::JAL;
@@ -195,7 +195,7 @@ Interpreter::Interpreter(System* system)
     m_gpr[0] = 0;
 }
 
-bool Interpreter::IsCacheIsolated() const {
+ALWAYS_INLINE bool Interpreter::IsCacheIsolated() const {
     return (m_cop0[COP0_SR] & 0x10000) != 0;
 }
 
@@ -212,31 +212,21 @@ void Interpreter::TriggerException(ExcCode cause) {
         m_cop0[COP0_CAUSE] |= 1U << 31;
     }
 
-    m_pc = ((m_cop0[COP0_SR] >> 22) & 1) ? 0xBFC00180 : 0x80000080;
-    m_next_pc = m_pc + 4;
+    SetPC((((m_cop0[COP0_SR] >> 22) & 1) != 0U) ? 0xBFC00180 : 0x80000080);
 }
 
-void Interpreter::Branch(u32 offset) {
+ALWAYS_INLINE void Interpreter::Branch(u32 offset) {
     m_next_pc += (offset << 2) - 4;
 }
 
-void Interpreter::WriteGPR(u32 index, u32 value) {
-    if (m_pending_load && m_pending_load->first == index) {
-        m_pending_load.reset();
-    }
-    m_gpr[index] = value;
-    m_gpr[0] = 0;
-}
-
-void Interpreter::AddPendingLoad(u32 index, u32 value) {
+ALWAYS_INLINE void Interpreter::AddPendingLoad(u32 index, u32 value) {
     m_pending_load.emplace(index, value);
 }
 
 void Interpreter::CommitPendingLoad() {
     if (m_pending_load) {
-        const auto [reg, val] = *m_pending_load;
+        const auto [reg, val] = *std::exchange(m_pending_load, std::nullopt);
         m_gpr[reg] = val;
-        m_pending_load.reset();
     }
 }
 
@@ -250,18 +240,17 @@ void Interpreter::Step() {
 
     const Instruction inst = {m_system->ReadMemory32(m_pc)};
 
-    m_pc = m_next_pc;
-    m_next_pc += 4;
+    SetPC(m_next_pc);
 
     m_delay_slot = m_branch;
     m_branch = false;
 
-    primary_op_handlers[inst.funct](*this, inst);
+    PRIMARY_OP_HANDLERS[inst.funct](*this, inst);
 
     CommitPendingLoad();
 }
 
-void Interpreter::IllegalInstruction(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::IllegalInstruction(Interpreter& interp, Instruction inst) noexcept {
     spdlog::error("Interpreter: Illegal instruction {:08x} (primary = {:x}, secondary = {:x}) "
                   "at PC = {:08x}",
                   inst.bits, inst.funct, inst.subfunct, interp.m_pc);
@@ -271,33 +260,31 @@ void Interpreter::IllegalInstruction(Interpreter& interp, Instruction inst) noex
 namespace {
 
 template <std::integral T>
-constexpr bool HasAddOverflowed(T lhs, T rhs, T result) {
+ALWAYS_INLINE constexpr bool HasAddOverflowed(T lhs, T rhs, T result) {
     if constexpr (std::is_signed_v<T>) {
         return ((lhs ^ result) & (rhs ^ result)) < 0;
-    } else {
-        return result < lhs;
     }
+    return result < lhs;
 }
 
 template <std::integral T>
-constexpr bool HasSubOverflowed(T lhs, T rhs, T result) {
+ALWAYS_INLINE constexpr bool HasSubOverflowed(T lhs, T rhs, T result) {
     if constexpr (std::is_signed_v<T>) {
         return ((lhs ^ rhs) & (lhs ^ result)) < 0;
-    } else {
-        return result > lhs;
     }
+    return result > lhs;
 }
 
 } // namespace
 
 // Various branch instructions: BGEZ, BLTZ, BGEZAL, BLTZAL.
 // Bits 16 and 20 are used to figure out which one to use.
-void Interpreter::BXX(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::BXX(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
-    const bool is_bgez = (inst.bits >> 16) & 1;
+    const bool is_bgez = ((inst.bits >> 16) & 1) != 0U;
     const bool is_link = ((inst.bits >> 17) & 0xf) == 0x8;
-    if (is_link) [[unlikely]] {
-        interp.WriteGPR(31, interp.m_next_pc);
+    if (is_link) {
+        interp.SetGPR(31, interp.m_next_pc);
     }
     const s32 rs_val = static_cast<s32>(gpr[inst.rs]);
     const bool take = is_bgez ? (rs_val >= 0) : (rs_val < 0);
@@ -306,45 +293,45 @@ void Interpreter::BXX(Interpreter& interp, Instruction inst) noexcept {
     }
 }
 
-void Interpreter::J(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::J(Interpreter& interp, Instruction inst) noexcept {
     u32& next_pc = interp.m_next_pc;
     next_pc = (next_pc & 0xF0000000) | (inst.target << 2);
 }
 
-void Interpreter::JAL(Interpreter& interp, Instruction inst) noexcept {
-    interp.WriteGPR(31, interp.m_next_pc);
+ALWAYS_INLINE void Interpreter::JAL(Interpreter& interp, Instruction inst) noexcept {
+    interp.SetGPR(31, interp.m_next_pc);
     J(interp, inst);
 }
 
-void Interpreter::BEQ(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::BEQ(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     if (gpr[inst.rs] == gpr[inst.rt]) {
         interp.Branch(inst.ImmSExt32());
     }
 }
 
-void Interpreter::BNE(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::BNE(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     if (gpr[inst.rs] != gpr[inst.rt]) {
         interp.Branch(inst.ImmSExt32());
     }
 }
 
-void Interpreter::BLEZ(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::BLEZ(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     if (static_cast<s32>(gpr[inst.rs]) <= 0) {
         interp.Branch(inst.ImmSExt32());
     }
 }
 
-void Interpreter::BGTZ(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::BGTZ(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     if (static_cast<s32>(gpr[inst.rs]) > 0) {
         interp.Branch(inst.ImmSExt32());
     }
 }
 
-void Interpreter::ADDI(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::ADDI(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     const s32 s = static_cast<s32>(gpr[inst.rs]);
     const s32 i = static_cast<s32>(inst.ImmSExt32());
@@ -352,72 +339,68 @@ void Interpreter::ADDI(Interpreter& interp, Instruction inst) noexcept {
     if (HasAddOverflowed(s, i, v)) {
         interp.TriggerException(ExcCode::Ovf);
     } else {
-        interp.WriteGPR(inst.rt, static_cast<u32>(v));
+        interp.SetGPR(inst.rt, static_cast<u32>(v));
     }
 }
 
-void Interpreter::ADDIU(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::ADDIU(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
-    interp.WriteGPR(inst.rt, (gpr[inst.rs] + inst.ImmSExt32()));
+    interp.SetGPR(inst.rt, (gpr[inst.rs] + inst.ImmSExt32()));
 }
 
-void Interpreter::SLTI(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::SLTI(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     const s32 s = static_cast<s32>(gpr[inst.rs]);
     const s32 i = static_cast<s32>(inst.ImmSExt32());
-    interp.WriteGPR(inst.rt, s < i);
+    interp.SetGPR(inst.rt, static_cast<u32>(s < i));
 }
 
-void Interpreter::SLTIU(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::SLTIU(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
-    interp.WriteGPR(inst.rt, gpr[inst.rs] < inst.ImmSExt32());
+    interp.SetGPR(inst.rt, static_cast<u32>(gpr[inst.rs] < inst.ImmSExt32()));
 }
 
-void Interpreter::ANDI(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::ANDI(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
-    interp.WriteGPR(inst.rt, (gpr[inst.rs] & inst.imm));
+    interp.SetGPR(inst.rt, (gpr[inst.rs] & inst.imm));
 }
 
-void Interpreter::ORI(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::ORI(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
-    interp.WriteGPR(inst.rt, (gpr[inst.rs] | inst.imm));
+    interp.SetGPR(inst.rt, (gpr[inst.rs] | inst.imm));
 }
 
-void Interpreter::XORI(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::XORI(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
-    interp.WriteGPR(inst.rt, (gpr[inst.rs] ^ inst.imm));
+    interp.SetGPR(inst.rt, (gpr[inst.rs] ^ inst.imm));
 }
 
-void Interpreter::LUI(Interpreter& interp, Instruction inst) noexcept {
-    interp.WriteGPR(inst.rt, (inst.imm << 16));
+ALWAYS_INLINE void Interpreter::LUI(Interpreter& interp, Instruction inst) noexcept {
+    interp.SetGPR(inst.rt, (inst.imm << 16));
 }
 
-void Interpreter::COP0(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::COP0(Interpreter& interp, Instruction inst) noexcept {
     switch (inst.cop_opcode) {
-    case 0x00: {
+    case 0x00:
         MFC0(interp, inst);
         break;
-    }
-    case 0x04: {
+    case 0x04:
         MTC0(interp, inst);
         break;
-    }
-    case 0x10: {
+    case 0x10:
         RFE(interp, inst);
         break;
-    }
-    default: {
+    default:
         spdlog::error("{}: Unhandled COP0 instruction {:08x}", __func__, inst.cop_opcode);
         std::abort();
     }
-    }
 }
 
-void Interpreter::MFC0(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::MFC0(Interpreter& interp, Instruction inst) noexcept {
     interp.AddPendingLoad(inst.rt, interp.m_cop0[inst.rd]);
 }
 
-void Interpreter::MTC0(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::MTC0(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     const u32 val = gpr[inst.rt];
     switch (inst.rd) {
@@ -426,21 +409,18 @@ void Interpreter::MTC0(Interpreter& interp, Instruction inst) noexcept {
     case 6:
     case 7:
     case 9:
-    case 11: {
-        if (val) {
+    case 11:
+        if (val != 0U) {
             spdlog::critical("{}: MTC0 unhandled write cop0r{} <- {:08x}", __func__, inst.rd, val);
             std::abort();
         }
         break;
-    }
-    case 12: {
+    case 12:
         interp.m_cop0[COP0_SR] = val;
         break;
-    }
-    case 13: {
+    case 13:
         interp.m_cop0[COP0_CAUSE] = val;
         break;
-    }
     default: {
         spdlog::critical("{}: MTC0 unhandled register {:08x}", __func__, inst.rd);
         std::abort();
@@ -448,40 +428,40 @@ void Interpreter::MTC0(Interpreter& interp, Instruction inst) noexcept {
     }
 }
 
-void Interpreter::RFE(Interpreter& interp, Instruction /*inst*/) noexcept {
+ALWAYS_INLINE void Interpreter::RFE(Interpreter& interp, Instruction /*inst*/) noexcept {
     const u32 mode = interp.m_cop0[COP0_SR] & 0x3FU;
     interp.m_cop0[COP0_SR] &= ~0x3FU;
     interp.m_cop0[COP0_SR] |= mode >> 2;
 }
 
-void Interpreter::COP1(Interpreter& interp, Instruction /*inst*/) noexcept {
+ALWAYS_INLINE void Interpreter::COP1(Interpreter& interp, Instruction /*inst*/) noexcept {
     interp.TriggerException(ExcCode::CpU);
 }
 
-void Interpreter::COP2(Interpreter& /*interp*/, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::COP2(Interpreter& /*interp*/, Instruction inst) noexcept {
     spdlog::error("Interpreter: {} unimplemented GTE instruction {:08x}", __func__, inst.bits);
     std::abort();
 }
 
-void Interpreter::COP3(Interpreter& interp, Instruction /*inst*/) noexcept {
+ALWAYS_INLINE void Interpreter::COP3(Interpreter& interp, Instruction /*inst*/) noexcept {
     interp.TriggerException(ExcCode::CpU);
 }
 
-void Interpreter::LB(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::LB(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     const u32 addr = gpr[inst.rs] + inst.ImmSExt32();
     const s8 val = static_cast<s8>(interp.m_system->ReadMemory8(addr));
     interp.AddPendingLoad(inst.rt, static_cast<u32>(val));
 }
 
-void Interpreter::LH(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::LH(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     const u32 addr = gpr[inst.rs] + inst.ImmSExt32();
     const s16 val = static_cast<s16>(interp.m_system->ReadMemory16(addr));
     interp.AddPendingLoad(inst.rt, static_cast<u32>(val));
 }
 
-void Interpreter::LWL(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::LWL(Interpreter& interp, Instruction inst) noexcept {
     static constexpr std::array<u32, 4> MASKS = {0xFFFFFF, 0xFFFF, 0xFF, 0x0};
     static constexpr std::array<u32, 4> SHIFTS = {24, 16, 8, 0};
     const u32 t = interp.m_gpr[inst.rt];
@@ -492,7 +472,7 @@ void Interpreter::LWL(Interpreter& interp, Instruction inst) noexcept {
     interp.AddPendingLoad(inst.rt, val);
 }
 
-void Interpreter::LW(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::LW(Interpreter& interp, Instruction inst) noexcept {
     if (interp.IsCacheIsolated()) {
         return;
     }
@@ -506,14 +486,14 @@ void Interpreter::LW(Interpreter& interp, Instruction inst) noexcept {
     }
 }
 
-void Interpreter::LBU(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::LBU(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     const u32 addr = gpr[inst.rs] + inst.ImmSExt32();
     const u8 val = interp.m_system->ReadMemory8(addr);
     interp.AddPendingLoad(inst.rt, static_cast<u32>(val));
 }
 
-void Interpreter::LHU(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::LHU(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     const u32 addr = gpr[inst.rs] + inst.ImmSExt32();
     if (addr % 2 == 0) {
@@ -524,7 +504,7 @@ void Interpreter::LHU(Interpreter& interp, Instruction inst) noexcept {
     }
 }
 
-void Interpreter::LWR(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::LWR(Interpreter& interp, Instruction inst) noexcept {
     static constexpr std::array<u32, 4> MASKS = {0x0, 0xFF000000, 0xFFFF0000, 0xFFFFFF00};
     static constexpr std::array<u32, 4> SHIFTS = {0, 8, 16, 24};
     const u32 t = interp.m_gpr[inst.rt];
@@ -535,7 +515,7 @@ void Interpreter::LWR(Interpreter& interp, Instruction inst) noexcept {
     interp.AddPendingLoad(inst.rt, val);
 }
 
-void Interpreter::SB(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::SB(Interpreter& interp, Instruction inst) noexcept {
     if (interp.IsCacheIsolated()) {
         return;
     }
@@ -545,7 +525,7 @@ void Interpreter::SB(Interpreter& interp, Instruction inst) noexcept {
     interp.m_system->WriteMemory8(addr, val);
 }
 
-void Interpreter::SH(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::SH(Interpreter& interp, Instruction inst) noexcept {
     if (interp.IsCacheIsolated()) {
         return;
     }
@@ -559,7 +539,7 @@ void Interpreter::SH(Interpreter& interp, Instruction inst) noexcept {
     }
 }
 
-void Interpreter::SWL(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::SWL(Interpreter& interp, Instruction inst) noexcept {
     static constexpr std::array<u32, 4> MASKS = {0xFFFFFFFF, 0xFFFFFF, 0xFFFF, 0xFF};
     static constexpr std::array<u32, 4> SHIFTS = {0, 8, 16, 24};
     const u32 addr = interp.m_gpr[inst.rs] + inst.ImmSExt32();
@@ -571,7 +551,7 @@ void Interpreter::SWL(Interpreter& interp, Instruction inst) noexcept {
     interp.m_system->WriteMemory32(aligned_addr, val);
 }
 
-void Interpreter::SW(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::SW(Interpreter& interp, Instruction inst) noexcept {
     if (interp.IsCacheIsolated()) {
         return;
     }
@@ -585,7 +565,7 @@ void Interpreter::SW(Interpreter& interp, Instruction inst) noexcept {
     }
 }
 
-void Interpreter::SWR(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::SWR(Interpreter& interp, Instruction inst) noexcept {
     static constexpr std::array<u32, 4> MASKS = {0xFF, 0xFFFF, 0xFFFFFF, 0xFFFFFFFF};
     static constexpr std::array<u32, 4> SHIFTS = {24, 16, 8, 0};
     const u32 addr = interp.m_gpr[inst.rs] + inst.ImmSExt32();
@@ -597,103 +577,102 @@ void Interpreter::SWR(Interpreter& interp, Instruction inst) noexcept {
     interp.m_system->WriteMemory32(aligned_addr, val);
 }
 
-void Interpreter::LWC0(Interpreter& interp, Instruction /*inst*/) noexcept {
+ALWAYS_INLINE void Interpreter::LWC0(Interpreter& interp, Instruction /*inst*/) noexcept {
     interp.TriggerException(ExcCode::CpU);
 }
 
-void Interpreter::LWC1(Interpreter& interp, Instruction /*inst*/) noexcept {
+ALWAYS_INLINE void Interpreter::LWC1(Interpreter& interp, Instruction /*inst*/) noexcept {
     interp.TriggerException(ExcCode::CpU);
 }
 
-void Interpreter::LWC2(Interpreter& /*interp*/, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::LWC2(Interpreter& /*interp*/, Instruction inst) noexcept {
     spdlog::error("Interpreter: {} unhandled GTE LWC {:08x}", __func__, inst.bits);
     std::abort();
 }
 
-void Interpreter::LWC3(Interpreter& interp, Instruction /*inst*/) noexcept {
+ALWAYS_INLINE void Interpreter::LWC3(Interpreter& interp, Instruction /*inst*/) noexcept {
     interp.TriggerException(ExcCode::CpU);
 }
 
-void Interpreter::SWC0(Interpreter& interp, Instruction /*inst*/) noexcept {
+ALWAYS_INLINE void Interpreter::SWC0(Interpreter& interp, Instruction /*inst*/) noexcept {
     interp.TriggerException(ExcCode::CpU);
 }
 
-void Interpreter::SWC1(Interpreter& interp, Instruction /*inst*/) noexcept {
+ALWAYS_INLINE void Interpreter::SWC1(Interpreter& interp, Instruction /*inst*/) noexcept {
     interp.TriggerException(ExcCode::CpU);
 }
 
-void Interpreter::SWC2(Interpreter& /*interp*/, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::SWC2(Interpreter& /*interp*/, Instruction inst) noexcept {
     spdlog::error("Interpreter: {} unhandled GTE SWC {:08x}", __func__, inst.bits);
     std::abort();
 }
 
-void Interpreter::SWC3(Interpreter& interp, Instruction /*inst*/) noexcept {
+ALWAYS_INLINE void Interpreter::SWC3(Interpreter& interp, Instruction /*inst*/) noexcept {
     interp.TriggerException(ExcCode::CpU);
 }
 
-void Interpreter::SLL(Interpreter& interp, Instruction inst) noexcept {
-    interp.WriteGPR(inst.rd, (interp.m_gpr[inst.rt] << inst.shift));
+ALWAYS_INLINE void Interpreter::SLL(Interpreter& interp, Instruction inst) noexcept {
+    interp.SetGPR(inst.rd, (interp.m_gpr[inst.rt] << inst.shift));
 }
 
-void Interpreter::SRL(Interpreter& interp, Instruction inst) noexcept {
-    interp.WriteGPR(inst.rd, (interp.m_gpr[inst.rt] >> inst.shift));
+ALWAYS_INLINE void Interpreter::SRL(Interpreter& interp, Instruction inst) noexcept {
+    interp.SetGPR(inst.rd, (interp.m_gpr[inst.rt] >> inst.shift));
 }
 
-void Interpreter::SRA(Interpreter& interp, Instruction inst) noexcept {
-    interp.WriteGPR(inst.rd,
-                    static_cast<u32>(static_cast<s32>(interp.m_gpr[inst.rt]) >> inst.shift));
+ALWAYS_INLINE void Interpreter::SRA(Interpreter& interp, Instruction inst) noexcept {
+    interp.SetGPR(inst.rd, static_cast<u32>(static_cast<s32>(interp.m_gpr[inst.rt]) >> inst.shift));
 }
 
-void Interpreter::SLLV(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::SLLV(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
-    interp.WriteGPR(inst.rd, (gpr[inst.rt] << (gpr[inst.rs] & 0x1F)));
+    interp.SetGPR(inst.rd, (gpr[inst.rt] << (gpr[inst.rs] & 0x1F)));
 }
 
-void Interpreter::SRLV(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::SRLV(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
-    interp.WriteGPR(inst.rd, (gpr[inst.rt] >> (gpr[inst.rs] & 0x1F)));
+    interp.SetGPR(inst.rd, (gpr[inst.rt] >> (gpr[inst.rs] & 0x1F)));
 }
 
-void Interpreter::SRAV(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::SRAV(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
-    interp.WriteGPR(inst.rd,
-                    static_cast<u32>(static_cast<s32>(gpr[inst.rt]) >> (gpr[inst.rs] & 0x1F)));
+    interp.SetGPR(inst.rd,
+                  static_cast<u32>(static_cast<s32>(gpr[inst.rt]) >> (gpr[inst.rs] & 0x1F)));
 }
 
-void Interpreter::JR(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::JR(Interpreter& interp, Instruction inst) noexcept {
     interp.m_next_pc = interp.m_gpr[inst.rs];
 }
 
-void Interpreter::JALR(Interpreter& interp, Instruction inst) noexcept {
-    interp.WriteGPR(inst.rd, interp.m_next_pc);
+ALWAYS_INLINE void Interpreter::JALR(Interpreter& interp, Instruction inst) noexcept {
+    interp.SetGPR(inst.rd, interp.m_next_pc);
     interp.m_next_pc = interp.m_gpr[inst.rs];
 }
 
-void Interpreter::SYSCALL(Interpreter& interp, Instruction /*inst*/) noexcept {
+ALWAYS_INLINE void Interpreter::SYSCALL(Interpreter& interp, Instruction /*inst*/) noexcept {
     interp.TriggerException(ExcCode::Sys);
 }
 
-void Interpreter::BREAK(Interpreter& interp, Instruction /*inst*/) noexcept {
+ALWAYS_INLINE void Interpreter::BREAK(Interpreter& interp, Instruction /*inst*/) noexcept {
     interp.TriggerException(ExcCode::Bp);
 }
 
-void Interpreter::MFHI(Interpreter& interp, Instruction inst) noexcept {
-    interp.WriteGPR(inst.rd, interp.m_hi);
+ALWAYS_INLINE void Interpreter::MFHI(Interpreter& interp, Instruction inst) noexcept {
+    interp.SetGPR(inst.rd, interp.m_hi);
 }
 
-void Interpreter::MTHI(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::MTHI(Interpreter& interp, Instruction inst) noexcept {
     interp.m_hi = interp.m_gpr[inst.rs];
 }
 
-void Interpreter::MFLO(Interpreter& interp, Instruction inst) noexcept {
-    interp.WriteGPR(inst.rd, interp.m_lo);
+ALWAYS_INLINE void Interpreter::MFLO(Interpreter& interp, Instruction inst) noexcept {
+    interp.SetGPR(inst.rd, interp.m_lo);
 }
 
-void Interpreter::MTLO(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::MTLO(Interpreter& interp, Instruction inst) noexcept {
     interp.m_lo = interp.m_gpr[inst.rs];
 }
 
-void Interpreter::MULT(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::MULT(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     const s64 a = static_cast<s64>(static_cast<s32>(gpr[inst.rs]));
     const s64 b = static_cast<s64>(static_cast<s32>(gpr[inst.rt]));
@@ -702,7 +681,7 @@ void Interpreter::MULT(Interpreter& interp, Instruction inst) noexcept {
     interp.m_lo = static_cast<u32>(v);
 }
 
-void Interpreter::MULTU(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::MULTU(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     const u64 a = static_cast<u64>(gpr[inst.rs]);
     const u64 b = static_cast<u64>(gpr[inst.rt]);
@@ -711,7 +690,7 @@ void Interpreter::MULTU(Interpreter& interp, Instruction inst) noexcept {
     interp.m_lo = static_cast<u32>(v);
 }
 
-void Interpreter::DIV(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::DIV(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     const s32 n = static_cast<s32>(gpr[inst.rs]);
     const s32 d = static_cast<s32>(gpr[inst.rt]);
@@ -727,7 +706,7 @@ void Interpreter::DIV(Interpreter& interp, Instruction inst) noexcept {
     }
 }
 
-void Interpreter::DIVU(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::DIVU(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     const u32 n = gpr[inst.rs];
     const u32 d = gpr[inst.rt];
@@ -740,7 +719,7 @@ void Interpreter::DIVU(Interpreter& interp, Instruction inst) noexcept {
     }
 }
 
-void Interpreter::ADD(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::ADD(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     const s32 s = static_cast<s32>(gpr[inst.rs]);
     const s32 t = static_cast<s32>(gpr[inst.rt]);
@@ -748,60 +727,61 @@ void Interpreter::ADD(Interpreter& interp, Instruction inst) noexcept {
     if (HasAddOverflowed(s, t, v)) {
         interp.TriggerException(ExcCode::Ovf);
     } else {
-        interp.WriteGPR(inst.rd, static_cast<u32>(v));
+        interp.SetGPR(inst.rd, static_cast<u32>(v));
     }
 }
 
-void Interpreter::ADDU(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::ADDU(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
-    interp.WriteGPR(inst.rd, (gpr[inst.rs] + gpr[inst.rt]));
+    interp.SetGPR(inst.rd, (gpr[inst.rs] + gpr[inst.rt]));
 }
 
-void Interpreter::SUB(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::SUB(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     const s32 s = static_cast<s32>(gpr[inst.rs]);
     const s32 t = static_cast<s32>(gpr[inst.rt]);
     const s32 v = s - t;
     if (HasSubOverflowed(s, t, v)) {
-        interp.WriteGPR(inst.rd, static_cast<u32>(v));
+        interp.SetGPR(inst.rd, static_cast<u32>(v));
     } else {
         interp.TriggerException(ExcCode::Ovf);
     }
 }
 
-void Interpreter::SUBU(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::SUBU(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
-    interp.WriteGPR(inst.rd, (gpr[inst.rs] - gpr[inst.rt]));
+    interp.SetGPR(inst.rd, (gpr[inst.rs] - gpr[inst.rt]));
 }
 
-void Interpreter::AND(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::AND(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
-    interp.WriteGPR(inst.rd, (gpr[inst.rs] & gpr[inst.rt]));
+    interp.SetGPR(inst.rd, (gpr[inst.rs] & gpr[inst.rt]));
 }
 
-void Interpreter::OR(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::OR(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
-    interp.WriteGPR(inst.rd, (gpr[inst.rs] | gpr[inst.rt]));
+    interp.SetGPR(inst.rd, (gpr[inst.rs] | gpr[inst.rt]));
 }
 
-void Interpreter::XOR(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::XOR(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
-    interp.WriteGPR(inst.rd, (gpr[inst.rs] ^ gpr[inst.rt]));
+    interp.SetGPR(inst.rd, (gpr[inst.rs] ^ gpr[inst.rt]));
 }
 
-void Interpreter::NOR(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::NOR(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
-    interp.WriteGPR(inst.rd, ~(gpr[inst.rs] | gpr[inst.rt]));
+    interp.SetGPR(inst.rd, ~(gpr[inst.rs] | gpr[inst.rt]));
 }
 
-void Interpreter::SLT(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::SLT(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
-    interp.WriteGPR(inst.rd, (static_cast<s32>(gpr[inst.rs]) < static_cast<s32>(gpr[inst.rt])));
+    interp.SetGPR(
+        inst.rd, static_cast<u32>(static_cast<s32>(gpr[inst.rs]) < static_cast<s32>(gpr[inst.rt])));
 }
 
-void Interpreter::SLTU(Interpreter& interp, Instruction inst) noexcept {
+ALWAYS_INLINE void Interpreter::SLTU(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
-    interp.WriteGPR(inst.rd, (gpr[inst.rs] < gpr[inst.rt]));
+    interp.SetGPR(inst.rd, static_cast<u32>(gpr[inst.rs] < gpr[inst.rt]));
 }
 
 } // namespace Core::MIPS

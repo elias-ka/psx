@@ -59,6 +59,28 @@ public:
     Interpreter(Interpreter&&) = delete;
     Interpreter& operator=(Interpreter&&) = delete;
 
+    [[nodiscard]] u32 GetPC() const {
+        return m_pc;
+    }
+
+    void SetPC(u32 pc) {
+        m_pc = pc;
+        m_next_pc = pc + 4;
+    }
+
+    [[nodiscard]] u32 GetGPR(u32 idx) const {
+        return m_gpr[idx];
+    }
+
+    void SetGPR(u32 idx, u32 val) {
+        if (m_pending_load && m_pending_load->first == idx) {
+            m_pending_load.reset();
+        }
+
+        m_gpr[idx] = val;
+        m_gpr[0] = 0;
+    }
+
     void Step();
 
 private:
@@ -82,8 +104,8 @@ private:
     bool m_delay_slot{};
 
     using OpHandler = void (*)(Interpreter&, Instruction);
-    static std::array<OpHandler, 64> primary_op_handlers;
-    static std::array<OpHandler, 64> special_op_handlers;
+    static const std::array<OpHandler, 64> PRIMARY_OP_HANDLERS;
+    static const std::array<OpHandler, 64> SPECIAL_OP_HANDLERS;
 
     static void IllegalInstruction(Interpreter& interp, Instruction inst) noexcept;
 
