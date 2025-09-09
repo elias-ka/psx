@@ -85,6 +85,7 @@ set(COMMON_SRC
   "src/common/mem_access.hpp"
   "src/common/numeric.hpp"
   "src/common/types.hpp"
+  "src/common/variant_helper.hpp"
 )
 
 set(CORE_SRC
@@ -105,6 +106,7 @@ add_executable(psx
   ${CORE_SRC}
   "src/main.cpp"
   "externals/dolphin/BitField.h"
+  "externals/stb/stb_image_write.h"
 )
 
 target_compile_options(psx PRIVATE

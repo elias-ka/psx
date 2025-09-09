@@ -1,278 +1,139 @@
 #include "core/gpu.hpp"
 
-#include <cstdlib>
-#include <optional>
-#include <utility>
-
 #include "common/numeric.hpp"
 #include "common/types.hpp"
+#include "common/variant_helper.hpp"
+#include "core/gpu_registers.hpp"
 
 namespace Core::GPU {
 
-u32 GPU::ReadGPUSTAT() const noexcept {
-    u32 gpustat{};
+u32 GPU::ReadGP0() noexcept {
+    if (auto* state = std::get_if<GP0State::SendingData>(&m_gp0_state); state) {
+        m_gpuread = ProcessVRAMToCPUDMA(state->copy_fields);
+    } else if (m_gpuread_latch.has_value()) {
+        m_gpuread = *std::exchange(m_gpuread_latch, std::nullopt);
+    }
+    return m_gpuread;
+}
 
-    gpustat |= static_cast<u32>(m_gpustat.texture_page_x_base) << 0;
-    gpustat |= static_cast<u32>(m_gpustat.texture_page_y_base) << 4;
-    gpustat |= static_cast<u32>(m_gpustat.semi_transparency.Value()) << 5;
-    gpustat |= static_cast<u32>(m_gpustat.texture_color_depth.Value()) << 7;
-    gpustat |= static_cast<u32>(m_gpustat.dither_enable) << 9;
-    gpustat |= static_cast<u32>(m_gpustat.can_draw_to_display_area) << 10;
-    gpustat |= static_cast<u32>(m_gpustat.set_mask_while_drawing) << 11;
-    gpustat |= static_cast<u32>(m_gpustat.check_mask_before_drawing) << 12;
-    gpustat |= static_cast<u32>(m_gpustat.interlace_field) << 13;
-    gpustat |= static_cast<u32>(m_gpustat.texture_disable) << 15;
-    gpustat |= static_cast<u32>(m_gpustat.horizontal_resolution_2) << 16;
-    gpustat |= static_cast<u32>(m_gpustat.horizontal_resolution_1) << 17;
-    gpustat |= static_cast<u32>(m_gpustat.vertical_resolution) << 19;
-    gpustat |= static_cast<u32>(m_gpustat.video_mode.Value()) << 20;
-    gpustat |= static_cast<u32>(m_gpustat.display_area_color_depth.Value()) << 21;
-    gpustat |= static_cast<u32>(m_gpustat.vertical_interlace) << 22;
-    gpustat |= static_cast<u32>(m_gpustat.display_disable) << 23;
-    gpustat |= static_cast<u32>(m_gpustat.interrupt_request) << 24;
-
-    gpustat |= 1 << 26; // Ready to receive command
-    gpustat |= 1 << 27; // Ready to send VRAM to CPU
-    gpustat |= 1 << 28; // Ready to receive DMA block
-
-    gpustat |= static_cast<u32>(m_gpustat.dma_direction.Value()) << 29;
-
-    gpustat |= 0 << 31;
-
-    const auto dma_request = [&] -> u32 {
-        switch (m_gpustat.dma_direction.Value()) {
-        case DMADirection::Off:
-            return 0;
-        case DMADirection::FIFO:
-            return 1;
-        case DMADirection::CPUToGP0:
-            return (gpustat >> 28) & 1;
-        case DMADirection::CPUREADToCPU:
-            return (gpustat >> 27) & 1;
-        }
-    }();
-    gpustat |= dma_request << 25;
-
-    return gpustat;
+u32 GPU::ReadGP1() noexcept {
+    GPUSTAT ret = m_stat;
+    ret.ready_to_receive_cmd = true;
+    ret.ready_to_receive_dma = true;
+    ret.ready_to_send_vram = true;
+    ret.vertical_resolution = VerticalResolution::Single;
+    return ret.bits;
 }
 
 void GPU::WriteGP0(u32 word) noexcept {
-    struct {
-        // Requires a reference to GPU to access its private members
-        // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members)
-        GPU& gpu;
-        u32 word;
+    const auto visitor = Common::Overloads{
+        [&](GP0State::WaitingForCommand& /*unused*/) -> GP0State::Variant {
+            m_gp0_args[0] = word;
+            return HandleGP0Command(word);
+        },
 
-        void operator()(const GP0State::WaitingForCmd& /*unused*/) const {
-            switch (word >> 29) {
-            case 1: {
-                const auto cmd = Command::RenderPolygon{
-                    .color = word & 0xFFFFFF,
-                    .is_raw_texture = ((word >> 24) & 1) != 0,
-                    .is_semi_transparent = ((word >> 25) & 1) != 0,
-                    .is_textured = ((word >> 26) & 1) != 0,
-                    .is_4_vertices = ((word >> 27) & 1) != 0,
-                    .is_gouraud_shaded = ((word >> 28) & 1) != 0,
-                };
-                const int num_vertices = cmd.is_4_vertices ? 4 : 3;
-                const int args_left =
-                    (num_vertices * (1 + static_cast<int>(cmd.is_textured))) +
-                    ((num_vertices - 1) * static_cast<int>(cmd.is_gouraud_shaded));
-                gpu.StartWaitingForArgs(word, cmd, args_left);
-                break;
+        [&](GP0State::ReceivingArguments& state) -> GP0State::Variant {
+            // spdlog::debug("m_gp0_args[{}] = {:08x}, args_remaining = {}", state.arg_idx,
+            // word,
+            //               state.args_remaining);
+            m_gp0_args[state.arg_idx] = word;
+
+            const u32 remaining = state.args_remaining - 1;
+
+            if (remaining == 0) {
+                return HandleRenderCommand(state.cmd);
             }
-            case 2:
-                spdlog::error("GPU: Unimplemented draw line");
-                std::abort();
-            case 3: {
-                const auto cmd = Command::RenderRectangle{
-                    .color = word & 0xFFFFFF,
-                    .is_raw_texture = ((word >> 24) & 1) != 0,
-                    .is_semi_transparent = ((word >> 25) & 1) != 0,
-                    .is_textured = ((word >> 26) & 1) != 0,
-                    .rect_size = (word >> 27) & 3,
-                };
-                const int args_left =
-                    1 + static_cast<int>(cmd.is_textured) + static_cast<int>(cmd.rect_size == 0);
-                gpu.StartWaitingForArgs(word, cmd, args_left);
-                break;
-            }
-            case 4:
-                gpu.StartWaitingForArgs(word, Command::VRAMToVRAMDMA{}, 3);
-                break;
-            case 5:
-                gpu.StartWaitingForArgs(word, Command::CPUToVRAMDMA{}, 2);
-                break;
-            case 6:
-                gpu.StartWaitingForArgs(word, Command::VRAMToCPUDMA{}, 2);
-                break;
-            case 0:
-            case 7:
-                switch (word >> 24) {
-                case 0x00:
-                    spdlog::debug("GPU: NOP");
-                    gpu.m_gp0 = GP0State::WaitingForCmd{};
-                    break;
-                case 0x01:
-                    gpu.m_gp0 = GP0State::WaitingForCmd{};
-                    break;
-                case 0x02:
-                    spdlog::error("GPU: unimplemented quick fill command");
-                    std::abort();
-                    break;
-                case 0x1F:
-                    spdlog::debug("GPU: GP0 IRQ");
-                    gpu.m_gpustat.interrupt_request = true;
-                    gpu.m_gp0 = GP0State::WaitingForCmd{};
-                    break;
-                case 0xE1:
-                    spdlog::debug("GPU: Set draw mode");
-                    gpu.m_texture_page.bits = word;
-                    gpu.m_gp0 = GP0State::WaitingForCmd{};
-                    break;
-                case 0xE2:
-                    spdlog::debug("GPU: Set texture window");
-                    gpu.m_texture_window.bits = word;
-                    gpu.m_gp0 = GP0State::WaitingForCmd{};
-                    break;
-                case 0xE3:
-                    gpu.m_drawing_area_x1 = word & 0x3FF;
-                    gpu.m_drawing_area_y1 = (word >> 10) & 0x3FF;
-                    spdlog::debug("GPU: Drawing area set to ({}, {}) - ({}, {})",
-                                  gpu.m_drawing_area_x1, gpu.m_drawing_area_y1,
-                                  gpu.m_drawing_area_x2, gpu.m_drawing_area_y2);
-                    gpu.m_gp0 = GP0State::WaitingForCmd{};
-                    break;
-                case 0xE4:
-                    gpu.m_drawing_area_x2 = word & 0x3FF;
-                    gpu.m_drawing_area_y2 = (word >> 10) & 0x3FF;
-                    spdlog::debug("GPU: Drawing area set to ({}, {}) - ({}, {})",
-                                  gpu.m_drawing_area_x1, gpu.m_drawing_area_y1,
-                                  gpu.m_drawing_area_x2, gpu.m_drawing_area_y2);
-                    gpu.m_gp0 = GP0State::WaitingForCmd{};
-                    break;
-                case 0xE5:
-                    gpu.m_drawing_area_x_offset = Common::SignExtend<11>(word & 0x7FF);
-                    gpu.m_drawing_area_y_offset = Common::SignExtend<11>((word >> 11) & 0x7FF);
-                    spdlog::debug("GPU: Drawing area offset set to ({}, {})",
-                                  gpu.m_drawing_area_x_offset, gpu.m_drawing_area_y_offset);
-                    gpu.m_gp0 = GP0State::WaitingForCmd{};
-                    break;
-                case 0xE6:
-                    gpu.m_mask_bit.bits = word;
-                    gpu.m_gp0 = GP0State::WaitingForCmd{};
-                    break;
-                default:
-                    spdlog::error("GPU: Unimplemented GP0 command {:08x}", word);
-                    std::abort();
-                }
-                break;
-            default:
-                spdlog::error("GPU: Unimplemented GP0 command {:08x}", word);
-                std::abort();
-            }
-        }
 
-        void operator()(const GP0State::WaitingForArgs& state) {
-            const auto [cmd, arg_index, args_left] = state;
+            return GP0State::ReceivingArguments{
+                .cmd = state.cmd,
+                .arg_idx = state.arg_idx + 1,
+                .args_remaining = remaining,
+            };
+        },
 
-            gpu.m_gp0_args.at(arg_index) = word;
-            spdlog::debug("GPU: GP0 write {:08x}, args left {}", word, args_left);
+        [&](GP0State::ReceivingData& state) -> GP0State::Variant {
+            return ProcessCPUToVRAMCopy(word, state.copy_fields);
+        },
 
-            if (args_left == 1) {
-                gpu.m_gp0 = gpu.ExecuteCommand(cmd);
-            } else {
-                gpu.m_gp0 = GP0State::WaitingForArgs{
-                    .cmd = cmd,
-                    .arg_index = arg_index + 1,
-                    .args_left = args_left - 1,
-                };
-            }
-        }
+        [&](GP0State::SendingData& /*unused*/) -> GP0State::Variant {
+            spdlog::error("GPU: Attempted to write to GP0 during VRAM-to-CPU DMA");
+            std::abort();
+        },
+    };
 
-        void operator()(GP0State::ReceivingData& state) const {
-            gpu.m_gp0 = gpu.ProcessCPUToVRAMDMA(word, state.fields);
-        }
-
-        void operator()(const GP0State::SendingData& /*unused*/) const {
-            spdlog::warn("GPU: Tried to write {:08x} to GP0 during VRAM to CPU blit", word);
-            gpu.m_gp0 = GP0State::WaitingForCmd{};
-        }
-    } visitor{.gpu = *this, .word = word};
-
-    std::visit(visitor, m_gp0);
+    m_gp0_state = std::visit(visitor, m_gp0_state);
 }
 
 void GPU::WriteGP1(u32 word) noexcept {
-    switch (word >> 24) {
+    // spdlog::debug("GPU: GP1 {:08x}", word);
+    const u8 opcode = (word >> 24) & 0x3F;
+    switch (opcode) {
     case 0x00:
-        spdlog::debug("GPU: Soft reset");
-        m_gp0 = GP0State::WaitingForCmd{};
-        m_gpustat.interrupt_request = false;
-        m_gpustat.display_disable = true;
-        m_gpustat.dma_direction = DMADirection::Off;
+        m_gp0_state = GP0State::WaitingForCommand{};
+        m_stat.bits = 0;
+        m_texture_window_mask_x = 0;
+        m_texture_window_mask_y = 0;
+        m_texture_window_offset_x = 0;
+        m_texture_window_offset_y = 0;
+        m_drawing_area_top = 0;
+        m_drawing_area_left = 0;
+        m_drawing_area_bottom = 0;
+        m_drawing_area_right = 0;
+        m_drawing_offset_x = 0;
+        m_drawing_offset_y = 0;
         m_display_vram_start_x = 0;
         m_display_vram_start_y = 0;
-        m_display_range_x1 = 0x200;
-        m_display_range_x2 = 0x200 + 256 * 10;
-        m_display_range_y1 = 0x10;
-        m_display_range_y2 = 0x10 + 240;
-        m_gpustat.video_mode = VideoMode::NTSC;
-        m_texture_page.bits = 0;
-        m_texture_window.bits = 0;
-        m_drawing_area_x1 = 0;
-        m_drawing_area_y1 = 0;
-        m_drawing_area_x2 = 0;
-        m_drawing_area_y2 = 0;
-        m_drawing_area_x_offset = 0;
-        m_drawing_area_y_offset = 0;
-        m_mask_bit.bits = 0;
+        m_display_x1 = 0x200;
+        m_display_x2 = 0xC00;
+        m_display_y1 = 0x10;
+        m_display_y2 = 0x100;
         break;
+
     case 0x01:
-        spdlog::debug("GPU: Reset command buffer");
-        m_gp0 = GP0State::WaitingForCmd{};
-        m_gp0_args.fill(0);
+        m_gp0_state = GP0State::WaitingForCommand{};
         break;
+
     case 0x02:
-        spdlog::debug("GPU: ACK IRQ");
-        m_gpustat.interrupt_request = false;
+        m_stat.interrupt_request = false;
         break;
+
     case 0x03:
-        m_gpustat.display_disable = ((word & 1) != 0U);
-        spdlog::debug("GPU: Display {}", m_gpustat.display_disable ? "disabled" : "enabled");
+        m_stat.display_disable = (word & 1) != 0;
         break;
+
     case 0x04:
-        m_gpustat.dma_direction = static_cast<DMADirection>(word & 3);
-        spdlog::debug("GPU: DMA direction set to {}",
-                      std::to_underlying(m_gpustat.dma_direction.Value()));
+        m_stat.dma_direction = static_cast<DMADirection>(word & 3);
         break;
+
     case 0x05:
-        m_display_vram_start_x = word & 0x3FE;
-        m_display_vram_start_y = (word >> 10) & 0x1FF;
-        spdlog::debug("GPU: Display VRAM start set to ({}, {})", m_display_vram_start_x,
-                      m_display_vram_start_y);
+        m_display_vram_start_x = static_cast<u16>(word & 0x3FE);
+        m_display_vram_start_y = static_cast<u16>((word >> 10) & 0x1FF);
         break;
+
     case 0x06:
-        m_display_range_x1 = word & 0xFFF;
-        m_display_range_x2 = (word >> 12) & 0xFFF;
-        spdlog::debug("GPU: Display range X set to ({}, {})", m_display_range_x1,
-                      m_display_range_x2);
+        m_display_x1 = static_cast<u16>(word & 0xFFF);
+        m_display_x2 = static_cast<u16>((word >> 12) & 0xFFF);
         break;
+
     case 0x07:
-        m_display_range_y1 = word & 0x3FF;
-        m_display_range_y2 = (word >> 10) & 0x3FF;
-        spdlog::debug("GPU: Display range Y set to ({}, {})", m_display_range_y1,
-                      m_display_range_y2);
+        m_display_y1 = static_cast<u16>(word & 0x3FF);
+        m_display_y2 = static_cast<u16>((word >> 10) & 0x3FF);
         break;
+
     case 0x08:
-        m_gpustat.horizontal_resolution_1 = word & 3;
-        m_gpustat.horizontal_resolution_2 = (word >> 6) & 1;
-        m_gpustat.vertical_resolution = (((word >> 2) & 1) != 0U);
-        m_gpustat.video_mode = static_cast<VideoMode>((word >> 3) & 1);
-        m_gpustat.display_area_color_depth = static_cast<DisplayAreaColorDepth>((word >> 4) & 1);
-        m_gpustat.vertical_interlace = (((word >> 5) & 1) != 0U);
-        m_gpustat.flip_screen_horizontally = (((word >> 7) & 1) != 0U);
+        m_stat.horizontal_resolution_1 = word & 3;
+        m_stat.horizontal_resolution_2 = (word >> 6) & 1;
+        m_stat.vertical_resolution = static_cast<VerticalResolution>(((word >> 2) & 1) != 0);
+        m_stat.video_mode = static_cast<VideoMode>(((word >> 3) & 1) != 0);
+        m_stat.display_area_color_depth =
+            static_cast<DisplayAreaColorDepth>(((word >> 4) & 1) != 0);
+        m_stat.vertical_interlace = ((word >> 5) & 1) != 0;
+        if (((word >> 7) & 1) != 0) {
+            spdlog::error("GPU: Unsupported display mode");
+            std::abort();
+        }
         break;
+
     case 0x10:
     case 0x11:
     case 0x12:
@@ -288,195 +149,358 @@ void GPU::WriteGP1(u32 word) noexcept {
     case 0x1C:
     case 0x1D:
     case 0x1E:
-    case 0x1F:
-        switch (word & 7) {
-        case 0x00:
-        case 0x01:
-        case 0x06:
-        case 0x07:
-            break;
-        case 0x02:
-            m_gpuread_latch = m_texture_window.bits;
-            break;
-        case 0x03:
-            m_gpuread_latch = static_cast<u32>(m_drawing_area_x1 | (m_drawing_area_y1 << 10));
-            break;
-        case 0x04:
-            m_gpuread_latch = static_cast<u32>(m_drawing_area_x2 | (m_drawing_area_y2 << 10));
-            break;
-        case 0x05:
-            m_gpuread_latch =
-                static_cast<u32>(m_drawing_area_x_offset | (m_drawing_area_y_offset << 11));
+    case 0x1F: {
+        const u8 reg_index = word & 0b111;
+        switch (reg_index) {
+        case 0x0:
+        case 0x1:
+        case 0x6:
+        case 0x9:
+        case 0xA:
+        case 0xB:
+        case 0xC:
+        case 0xD:
+        case 0xE:
+        case 0xF:
+            // Old value in GPUREAD remains unchanged
+            return;
+        case 0x2:
+            spdlog::error("GPU {}: Unimplemented GPUREAD Read Texture Window setting", __func__);
+            std::abort();
+        case 0x3:
+            spdlog::error("GPU {}: Unimplemented GPUREAD Read Draw area top left", __func__);
+            std::abort();
+        case 0x4:
+            spdlog::error("GPU {}: Unimplemented GPUREAD Read Draw area bottom right", __func__);
+            std::abort();
+        case 0x5:
+            spdlog::error("GPU {}: Unimplemented GPUREAD Read Draw offset", __func__);
+            std::abort();
+        case 0x7:
+            // // GPU Version
+            m_gpuread_latch = 0x00000002;
             break;
         default:
-            break;
+            spdlog::error("GPU: {}: Unimplemented Read GPU internal register reg_index={:02x}",
+                          __func__, reg_index);
+            std::abort();
         }
         break;
+    }
+
     default:
-        spdlog::error("GPU: Unimplemented GP1 command {:08x}", word);
+        spdlog::error("GPU: {}: Unhandled GP1 command {:08x}", __func__, word);
         std::abort();
     }
 }
 
-void GPU::StartWaitingForArgs(u32 cmd_word, Command::Variant cmd, int args_after_cmd) noexcept {
-    m_gp0_args.fill(0xDEADBEEF);
-    m_gp0_args[0] = cmd_word;
-
-    if (args_after_cmd <= 0) {
-        m_gp0 = ExecuteCommand(cmd);
-        return;
+GP0State::Variant GPU::HandleGP0Command(u32 word) {
+    switch (static_cast<u8>(word >> 29)) {
+    case 0: {
+        switch (static_cast<u8>(word >> 24)) {
+        case 0x00:
+            return GP0State::WaitingForCommand{};
+        case 0x01:
+            spdlog::error("GPU: {}: texture cache clear", __func__);
+            std::abort();
+            return GP0State::WaitingForCommand{};
+        case 0x02:
+            return GP0State::ReceivingArguments{
+                .cmd = RenderCommand::QuickFill,
+                .arg_idx = 1,
+                .args_remaining = 2,
+            };
+        case 0x1F:
+            spdlog::error("GPU: {}: Unimplemented interrupt request", __func__);
+            std::abort();
+            break;
+        default:
+            spdlog::error("GPU: {}: Unhandled GP0 command {:08x}", __func__, word);
+            std::abort();
+        }
     }
 
-    m_gp0 = GP0State::WaitingForArgs{.cmd = cmd, .arg_index = 1, .args_left = args_after_cmd};
+    case 1: {
+        spdlog::error("GPU: {}: Unimplemented draw polygon", __func__);
+        std::abort();
+    }
+
+    case 2: {
+        spdlog::error("GPU: {}: Unimplemented draw line", __func__);
+        std::abort();
+    }
+
+    case 3: {
+        const auto size = static_cast<RectangleSize>((word >> 27) & 3);
+        const bool textured = ((word >> 26) & 1) != 0;
+        return GP0State::ReceivingArguments{
+            .cmd = RenderCommand::RenderRectangle,
+            .arg_idx = 1,
+            .args_remaining = 1U + static_cast<u32>(size == RectangleSize::Variable) +
+                              static_cast<u32>(textured)};
+    }
+
+    case 4:
+        return GP0State::ReceivingArguments{
+            .cmd = RenderCommand::VRAMToVRAMBlit,
+            .arg_idx = 1,
+            .args_remaining = 3,
+        };
+
+    case 5:
+        return GP0State::ReceivingArguments{
+            .cmd = RenderCommand::CPUToVRAMBlit,
+            .arg_idx = 1,
+            .args_remaining = 2,
+        };
+
+    case 6:
+        return GP0State::ReceivingArguments{
+            .cmd = RenderCommand::VRAMToCPUBlit,
+            .arg_idx = 1,
+            .args_remaining = 2,
+        };
+
+    case 7: {
+        switch (static_cast<u8>(word >> 24)) {
+        case 0xE1: {
+            m_stat.texture_page_x_base = word & 0xF;
+            m_stat.texture_page_y_base = (word >> 4) & 1;
+            m_stat.semi_transparency = static_cast<SemiTransparency>((word >> 5) & 3);
+            m_stat.texture_color_depth = static_cast<TextureColorDepth>((word >> 7) & 3);
+            m_stat.dither_enable = ((word >> 9) & 1) != 0;
+            m_stat.can_draw_to_display_area = ((word >> 10) & 1) != 0;
+            m_stat.texture_disable = ((word >> 11) & 1) != 0;
+            return GP0State::WaitingForCommand{};
+        }
+
+        case 0xE2: {
+            m_texture_window_mask_x = word & 0x1F;
+            m_texture_window_mask_y = (word >> 5) & 0x1F;
+            m_texture_window_offset_x = (word >> 10) & 0x1F;
+            m_texture_window_offset_y = (word >> 15) & 0x1F;
+            return GP0State::WaitingForCommand{};
+        }
+
+        case 0xE3: {
+            m_drawing_area_top = (word >> 10) & 0x3FF;
+            m_drawing_area_left = word & 0x3FF;
+            return GP0State::WaitingForCommand{};
+        }
+
+        case 0xE4: {
+            m_drawing_area_bottom = (word >> 10) & 0x3FF;
+            m_drawing_area_right = word & 0x3FF;
+            return GP0State::WaitingForCommand{};
+        }
+
+        case 0xE5: {
+            m_drawing_offset_x = Common::SignExtend<11>(word & 0x7FF);
+            m_drawing_offset_y = Common::SignExtend<11>((word >> 11) & 0x7FF);
+            return GP0State::WaitingForCommand{};
+        }
+
+        case 0xE6: {
+            m_stat.set_mask_while_drawing = (word & 1) != 0;
+            m_stat.check_mask_before_drawing = (word & 2) != 0;
+            return GP0State::WaitingForCommand{};
+        }
+
+        default:
+            break;
+        }
+    }
+    default:
+        spdlog::error("GPU: {}: Unhandled GP0 command {:08x}", __func__, word);
+        std::abort();
+    }
 }
 
-VRAMCopyFields GPU::InitializeDMA() const noexcept {
-    u16 width = m_gp0_args[1] & 0x3FF;
-    if (width == 0) {
-        width = 1024;
+GP0State::Variant GPU::HandleRenderCommand(RenderCommand cmd) {
+    switch (cmd) {
+    case RenderCommand::QuickFill: {
+        QuickFill();
+        return GP0State::WaitingForCommand{};
+    }
+    case RenderCommand::RenderPolygon: {
+        spdlog::error("GPU: {}: Unimplemented render poly", __func__);
+        std::abort();
+    }
+    case RenderCommand::RenderLine: {
+        spdlog::error("GPU: {}: Unimplemented render line", __func__);
+        std::abort();
+    }
+    case RenderCommand::RenderRectangle: {
+        RenderRectangle();
+        return GP0State::WaitingForCommand{};
+    }
+    case RenderCommand::VRAMToVRAMBlit: {
+        ProcessVRAMToVRAMDMA();
+        return GP0State::WaitingForCommand{};
+    }
+    case RenderCommand::CPUToVRAMBlit: {
+        return GP0State::ReceivingData{.copy_fields = InitializeDMA()};
+    }
+    case RenderCommand::VRAMToCPUBlit: {
+        return GP0State::SendingData{.copy_fields = InitializeDMA()};
+    }
+    }
+}
+
+VRAMCopyFields GPU::InitializeDMA() const {
+    const u16 vram_dest_x = m_gp0_args[1] & 0x3FF;
+    const u16 vram_dest_y = (m_gp0_args[1] >> 16) & 0x1FF;
+
+    u16 copy_width = m_gp0_args[2] & 0x3FF;
+    if (copy_width == 0) {
+        copy_width = 1024;
     }
 
-    u16 height = (m_gp0_args[1] >> 16) & 0x1FF;
-    if (height == 0) {
-        height = 512;
+    u16 copy_height = (m_gp0_args[2] >> 16) & 0x1FF;
+    if (copy_height == 0) {
+        copy_height = 512;
     }
 
     return VRAMCopyFields{
-        .vram_x = static_cast<u16>(m_gp0_args[0] & 0x3FF),
-        .vram_y = static_cast<u16>((m_gp0_args[0] >> 16) & 0x1FF),
-        .width = width,
-        .height = height,
-        .curr_x = 0,
-        .curr_y = 0,
-        .halfwords_remaining = (width * height + 1) / 2,
+        .vram_dest_x = vram_dest_x,
+        .vram_dest_y = vram_dest_y,
+        .copy_width = copy_width,
+        .copy_height = copy_height,
+        .current_row = 0,
+        .current_col = 0,
+        .halfwords_remaining = static_cast<u32>(((copy_width * copy_height) + 1) & ~1),
     };
 }
 
-GP0State::Variant GPU::ExecuteCommand(Command::Variant cmd) noexcept {
-    struct {
-        // Requires a reference to GPU to access its private members
-        // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members)
-        GPU& gpu;
+void GPU::ProcessVRAMToVRAMDMA() {
+    const u16 src_x = (m_gp0_args[1] & 0x3FF);
+    const u16 src_y = ((m_gp0_args[1] >> 16) & 0x1FF);
 
-        GP0State::Variant operator()(const Command::RenderPolygon& /*unused*/) {
-            spdlog::error("GPU: Unimplemented draw polygon command");
-            std::abort();
+    const u16 dst_x = (m_gp0_args[2] & 0x3FF);
+    const u16 dst_y = ((m_gp0_args[2] >> 16) & 0x1FF);
+
+    u16 copy_width = ((m_gp0_args[3] - 1) & 0x3FF) + 1;
+    if (copy_width == 0) {
+        copy_width = 1024;
+    }
+
+    u16 copy_height = (((m_gp0_args[3] - 1) >> 16) & 0x1FF) + 1;
+    if (copy_height == 0) {
+        copy_height = 512;
+    }
+
+    for (u16 y_off = 0; y_off < copy_height; ++y_off) {
+        for (u16 x_off = 0; x_off < copy_width; ++x_off) {
+            const size_t src_addr = (VRAM_WIDTH * (src_y + y_off)) + (src_x + x_off);
+            const size_t dst_addr = (VRAM_WIDTH * (dst_y + y_off)) + (dst_x + x_off);
+            m_vram[dst_addr] = m_vram[src_addr];
         }
-
-        GP0State::Variant operator()(const Command::RenderLine& /*unused*/) {
-            spdlog::error("GPU: Unimplemented draw line command");
-            std::abort();
-        }
-
-        GP0State::Variant operator()(const Command::RenderRectangle& /*unused*/) {
-            spdlog::error("GPU: Unimplemented draw rectangle command");
-            std::abort();
-        }
-
-        GP0State::Variant operator()(const Command::VRAMToVRAMDMA& /*unused*/) {
-            spdlog::error("GPU: Unimplemented VRAM to VRAM blit command");
-            std::abort();
-        }
-
-        GP0State::Variant operator()(const Command::CPUToVRAMDMA& /*unused*/) const {
-            spdlog::debug("GPU: Execute CPU to VRAM DMA");
-            const auto fields = gpu.InitializeDMA();
-            return GP0State::ReceivingData{fields};
-        }
-
-        GP0State::Variant operator()(const Command::VRAMToCPUDMA& /*unused*/) const {
-            spdlog::debug("GPU: Execute VRAM to CPU DMA");
-            auto fields = gpu.InitializeDMA();
-            return GP0State::SendingData{fields};
-        }
-    } visitor{.gpu = *this};
-
-    return std::visit(visitor, cmd);
+    }
 }
 
-GP0State::Variant GPU::ProcessCPUToVRAMDMA(u32 value, VRAMCopyFields& fields) noexcept {
+GP0State::Variant GPU::ProcessCPUToVRAMCopy(u32 word, VRAMCopyFields& fields) {
     for (int i = 0; i < 2; ++i) {
-        const u16 halfword = static_cast<u16>(value >> (i * 16));
-        const u16 x = (fields.vram_x + fields.curr_x) % 1024;
-        const u16 y = (fields.vram_y + fields.curr_y) % 512;
+        const u16 halfword = word >> (16 * i);
+        const size_t vram_row = (fields.vram_dest_y + fields.current_row) & 0x1FF;
+        const size_t vram_col = (fields.vram_dest_x + fields.current_col) & 0x3FF;
+        const size_t vram_addr = (VRAM_WIDTH * vram_row) + vram_col;
 
-        m_vram[(y * 1024) + x] = halfword;
+        m_vram[vram_addr] = halfword;
+
         fields.halfwords_remaining--;
+        if (fields.halfwords_remaining == 0) {
+            break;
+        }
 
-        if (++fields.curr_x == fields.width) {
-            fields.curr_x = 0;
+        fields.current_col++;
 
-            if (++fields.curr_y == fields.height) {
-                break;
+        if (fields.current_col == fields.copy_width) {
+            fields.current_col = 0;
+            fields.current_row++;
+
+            if (fields.current_row == fields.copy_height) {
+                fields.current_row = 0;
+                return GP0State::WaitingForCommand{};
             }
         }
     }
 
     if (fields.halfwords_remaining == 0) {
-        return GP0State::WaitingForCmd{};
+        return GP0State::WaitingForCommand{};
     }
 
     return GP0State::ReceivingData{fields};
 }
 
-u32 GPU::ProcessVRAMToCPUDMA(VRAMCopyFields& fields) noexcept {
+u32 GPU::ProcessVRAMToCPUDMA(VRAMCopyFields& fields) {
     u32 word{};
 
     for (int i = 0; i < 2; ++i) {
-        const u16 x = (fields.vram_x + fields.curr_x) % 1024;
-        const u16 y = (fields.vram_y + fields.curr_y) % 512;
+        const size_t vram_row = (fields.vram_dest_y + fields.current_row) & 0x1FF;
+        const size_t vram_col = (fields.vram_dest_x + fields.current_col) & 0x3FF;
+        const size_t vram_addr = (VRAM_WIDTH * vram_row) + vram_col;
 
-        const u16 vram_value = m_vram[(y * 1024) + x];
-        word |= static_cast<u32>(vram_value) << (i * 16);
+        const u16 halfword = m_vram[vram_addr];
+        word |= static_cast<u32>(halfword) << (16 * i);
+
         fields.halfwords_remaining--;
+        if (fields.halfwords_remaining == 0) {
+            break;
+        }
 
-        if (++fields.curr_x == fields.width) {
-            fields.curr_x = 0;
+        fields.current_col++;
 
-            if (++fields.curr_y == fields.height) {
+        if (fields.current_col == fields.copy_width) {
+            fields.current_col = 0;
+            fields.current_row++;
+
+            if (fields.current_row == fields.copy_height) {
+                fields.current_row = 0;
                 break;
             }
         }
     }
 
     if (fields.halfwords_remaining == 0) {
-        m_gp0 = GP0State::WaitingForCmd{};
+        m_gp0_state = GP0State::WaitingForCommand{};
     } else {
-        m_gp0 = GP0State::SendingData{fields};
+        m_gp0_state = GP0State::SendingData(fields);
     }
 
     return word;
 }
 
-u32 GPU::ReadRegister(u32 offset) noexcept {
-    if (offset == 0) {
-        spdlog::debug("GPU: ReadRegister GPUREAD");
-        if (auto* state = std::get_if<GP0State::SendingData>(&m_gp0); state) {
-            m_gpuread = ProcessVRAMToCPUDMA(state->fields);
-        } else if (m_gpuread_latch.has_value()) {
-            m_gpuread = *std::exchange(m_gpuread_latch, std::nullopt);
+void GPU::QuickFill() {
+    const u8 r = static_cast<u8>(m_gp0_args[0]) >> 3;
+    const u8 g = static_cast<u8>(m_gp0_args[0] >> 8) >> 3;
+    const u8 b = static_cast<u8>(m_gp0_args[0] >> 16) >> 3;
+
+    const u16 pixel = r | (g << 5) | (b << 10);
+
+    const u32 x = (m_gp0_args[1] & 0xFFFF) & 0x3F0;
+    const u32 y = (m_gp0_args[1] >> 16) & 0x1FF;
+
+    const u32 width = (((m_gp0_args[2] & 0xFFFF) & 0x3FF) + 0xF) & ~0xF;
+    const u32 height = (m_gp0_args[2] >> 16) & 0x1FF;
+
+    for (u32 y_off = 0; y_off < height; ++y_off) {
+        for (u32 x_off = 0; x_off < width; ++x_off) {
+            m_vram[(VRAM_WIDTH * (y + y_off)) + (x + x_off)] = pixel;
         }
-        return m_gpuread;
     }
-
-    if (offset == 4) {
-        spdlog::debug("GPU: ReadRegister GPUSTAT");
-        return ReadGPUSTAT();
-    }
-
-    spdlog::error("GPU: Invalid register read at offset {:08x}", offset);
-    std::abort();
 }
 
-void GPU::WriteRegister(u32 offset, u32 value) noexcept {
-    if (offset == 0) {
-        WriteGP0(value);
-    } else if (offset == 4) {
-        WriteGP1(value);
-    } else {
-        spdlog::error("GPU: Invalid register write at offset {:08x}", offset);
-        std::abort();
-    }
+void GPU::RenderRectangle() {
+    const u8 r = static_cast<u8>(m_gp0_args[0]) >> 3;
+    const u8 g = static_cast<u8>((m_gp0_args[0] >> 8)) >> 3;
+    const u8 b = static_cast<u8>((m_gp0_args[0] >> 16)) >> 3;
+
+    const u32 x = Common::SignExtend<11>(m_gp0_args[1] & 0x7FF);
+    const u32 y = Common::SignExtend<11>((m_gp0_args[1] >> 16) & 0x7FF);
+
+    const u16 pixel = (b << 10) | (g << 5) | r;
+
+    m_vram[(y * VRAM_WIDTH) + x] = pixel;
 }
 
 } // namespace Core::GPU

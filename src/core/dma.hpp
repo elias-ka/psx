@@ -2,13 +2,16 @@
 
 #include <dolphin/BitField.h>
 
-#include <array>
 #include <span>
 
 #include "common/types.hpp"
 #include "core/gpu.hpp"
 
 namespace Core::DMA {
+
+enum : u32 {
+    CHANNEL_COUNT = 7,
+};
 
 enum class Port : u32 {
     MDECin = 0,
@@ -60,6 +63,13 @@ union InterruptRegister {
     BitField<29, 1, bool, u32> pio_irq_flag;
     BitField<30, 1, bool, u32> otc_irq_flag;
     BitField<31, 1, bool, u32> master_irq_flag;
+
+    [[nodiscard]] bool IsInterruptPending() const {
+        const u8 channel_irq_enable = (bits >> 16) & 0x7F;
+        const u8 channel_irq_pending = (bits >> 24) & 0x7F;
+        const bool any_channel_pending = (channel_irq_enable & channel_irq_pending) != 0;
+        return bus_error || (master_irq_enable && any_channel_pending);
+    }
 };
 
 enum class SyncMode : u32 {
@@ -129,7 +139,7 @@ struct Channel {
 };
 
 struct DMAControl {
-    std::array<Channel, 7> channels{};
+    std::array<Channel, CHANNEL_COUNT> channels{};
     ControlRegister dpcr{0x07654321};
     InterruptRegister dicr{};
 };
@@ -138,7 +148,7 @@ template <Port port>
 void Transfer(DMAControl& dma, GPU::GPU& gpu, std::span<u8> ram) noexcept;
 
 using TransferFn = void (*)(DMAControl&, GPU::GPU&, std::span<u8>);
-inline constexpr std::array<TransferFn, 7> CHANNEL_HANDLERS = {{
+inline constexpr std::array<TransferFn, CHANNEL_COUNT> CHANNEL_HANDLERS = {{
     &Transfer<Port::MDECin>,
     &Transfer<Port::MDECout>,
     &Transfer<Port::GPU>,

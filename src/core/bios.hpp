@@ -1,8 +1,8 @@
 #pragma once
 
+#include <array>
 #include <filesystem>
 #include <optional>
-#include <vector>
 
 #include "common/types.hpp"
 

@@ -2,49 +2,49 @@
 
 #include <spdlog/spdlog.h>
 
+#include <span>
 #include <utility>
 
 #include "common/mem_access.hpp"
 #include "core/gpu.hpp"
 
+namespace Core::DMA {
+
 namespace {
 constexpr u32 END_OF_LIST_MARKER = 0x00FFFFFF;
-} // namespace
+constexpr u32 RAM_ADDR_MASK = 0x1FFFFC;
 
-namespace Core::DMA {
+} // namespace
 
 template <Port port>
 void Transfer(DMAControl& dma, GPU::GPU& gpu, std::span<u8> ram) noexcept {
-    Channel& chan = dma.channels[std::to_underlying(port)];
-    chan.channel_control.force_start = false;
+    Channel& c = dma.channels[std::to_underlying(port)];
+    c.channel_control.force_start = false;
 
-    switch (chan.channel_control.sync_mode) {
+    switch (c.channel_control.sync_mode) {
     case SyncMode::Manual:
     case SyncMode::Request: {
-        const u32 increment = chan.channel_control.madr_step_backward ? static_cast<u32>(-4) : 4;
+        const u32 increment = c.channel_control.madr_step_backward ? static_cast<u32>(-4) : 4;
 
-        u32 transfer_size = [&chan] {
-            if (chan.channel_control.sync_mode == SyncMode::Manual) {
-                return chan.block_control.manual.GetWordCount();
-            }
-            const u32 block_count = chan.block_control.request.GetBlockCount();
-            const u32 block_size = chan.block_control.request.GetBlockSize();
-            return block_count * block_size;
-        }();
+        u32 transfer_size{};
+        if (c.channel_control.sync_mode == SyncMode::Manual) {
+            transfer_size = c.block_control.manual.GetWordCount();
+        } else {
+            const u32 block_count = c.block_control.request.GetBlockCount();
+            const u32 block_size = c.block_control.request.GetBlockSize();
+            transfer_size = block_count * block_size;
+        }
 
-        u32 addr = chan.base_address & 0x1FFFFC;
+        u32 addr = c.base_address;
 
         while (transfer_size > 0) {
-            if (addr + 4 > ram.size()) {
-                spdlog::error("DMA transfer out of bounds");
-                std::abort();
-            }
+            u32 cur_addr = addr & RAM_ADDR_MASK;
 
-            if (chan.channel_control.transfer_direction == TransferDirection::FromRAM) {
-                const u32 src_word = Common::Load<u32>(&ram[addr]);
+            if (c.channel_control.transfer_direction == TransferDirection::FromRAM) {
+                const u32 src_word = Common::Load<u32>(&ram[cur_addr]);
 
                 if constexpr (port == Port::GPU) {
-                    gpu.WriteRegister(0, src_word);
+                    gpu.WriteGP0(src_word);
                 } else {
                     spdlog::error("Unhandled DMA ram to device transfer on port {}",
                                   std::to_underlying(port));
@@ -58,18 +58,18 @@ void Transfer(DMAControl& dma, GPU::GPU& gpu, std::span<u8> ram) noexcept {
                     spdlog::error("Unhandled DMA source port {}", std::to_underlying(port));
                     std::abort();
                 }
-                Common::Store(&ram[addr], src_word);
+                Common::Store(&ram[cur_addr], src_word);
             }
 
             addr += increment;
             transfer_size--;
         }
 
-        chan.EndTransfer();
+        c.EndTransfer();
         break;
     }
     case SyncMode::LinkedList: {
-        if (chan.channel_control.transfer_direction == TransferDirection::ToRAM) {
+        if (c.channel_control.transfer_direction == TransferDirection::ToRAM) {
             spdlog::error("Invalid DMA direction for linked list mode");
             std::abort();
         }
@@ -80,25 +80,25 @@ void Transfer(DMAControl& dma, GPU::GPU& gpu, std::span<u8> ram) noexcept {
             std::abort();
         }
 
-        u32 addr = chan.base_address & 0x1FFFFC;
+        u32 addr = c.base_address & RAM_ADDR_MASK;
 
-        while (true) {
+        for (;;) {
             const u32 header = Common::Load<u32>(&ram[addr]);
 
             for (u32 transfer_size = header >> 24; transfer_size; --transfer_size) {
-                addr = (addr + 4) & 0x1FFFFC;
+                addr = (addr + 4) & RAM_ADDR_MASK;
                 const u32 command = Common::Load<u32>(&ram[addr]);
-                gpu.WriteRegister(0, command);
+                gpu.WriteGP0(command);
             }
 
             if ((header & 0x800000) != 0) {
                 break;
             }
 
-            addr = header & 0x1FFFFC;
+            addr = header & RAM_ADDR_MASK;
         }
 
-        chan.EndTransfer();
+        c.EndTransfer();
         break;
     }
     default: {

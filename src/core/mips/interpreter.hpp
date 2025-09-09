@@ -3,7 +3,6 @@
 #include <dolphin/BitField.h>
 
 #include <array>
-#include <optional>
 #include <utility>
 
 #include "common/types.hpp"
@@ -27,7 +26,7 @@ union Instruction {
     BitField<0, 26, u32> target;
     BitField<21, 6, u32> cop_opcode;
 
-    [[nodiscard]] u32 ImmSExt32() const {
+    [[nodiscard]] u32 Imm16SE() const {
         return static_cast<u32>(static_cast<s32>(static_cast<s16>(bits)));
     }
 };
@@ -73,10 +72,6 @@ public:
     }
 
     void SetGPR(u32 idx, u32 val) {
-        if (m_pending_load && m_pending_load->first == idx) {
-            m_pending_load.reset();
-        }
-
         m_gpr[idx] = val;
         m_gpr[0] = 0;
     }
@@ -94,7 +89,7 @@ private:
     Core::System* m_system;
     std::array<u32, 32> m_gpr{};
     std::array<u32, 16> m_cop0{};
-    std::optional<std::pair<u32, u32>> m_pending_load;
+    std::pair<u32, u32> m_pending_load;
     u32 m_pc;
     u32 m_next_pc;
     u32 m_saved_pc;

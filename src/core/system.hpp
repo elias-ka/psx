@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <span>
 
 #include "common/types.hpp"
 
@@ -47,6 +48,8 @@ enum : u32 {
     CDROM_SIZE = 0x10,
     SCRATCHPAD_BASE = 0x1F800000,
     SCRATCHPAD_SIZE = 0x400,
+    PERIPHERALS_BASE = 0x1F801040,
+    PERIPHERALS_SIZE = 0x20
 };
 
 class System {
