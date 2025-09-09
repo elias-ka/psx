@@ -581,18 +581,14 @@ ALWAYS_INLINE void Interpreter::LWR(Interpreter& interp, Instruction inst) noexc
 }
 
 ALWAYS_INLINE void Interpreter::SB(Interpreter& interp, Instruction inst) noexcept {
-
-    const auto s = interp.m_gpr[inst.rs];
-    const auto t = interp.m_gpr[inst.rt];
+    const u32 addr = interp.m_gpr[inst.rs] + inst.Imm16SE();
+    const u8 val = static_cast<u8>(interp.m_gpr[inst.rt]);
 
     interp.CommitPendingLoad();
 
     if (interp.IsCacheIsolated()) {
         return;
     }
-
-    const u32 addr = s + inst.Imm16SE();
-    const u8 val = static_cast<u8>(t);
 
     interp.m_system->WriteMemory8(addr, val);
 }
