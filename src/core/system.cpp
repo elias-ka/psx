@@ -413,6 +413,14 @@ struct System::Impl {
             spdlog::warn("{}: Unmapped write EXPANSION 2 {:08x} <- {:02x}", __func__, addr, val);
             return;
         }
+
+        if (const auto offset = TryOffset<SCRATCHPAD_BASE, SCRATCHPAD_SIZE>(paddr)) {
+            Common::Store(&scratch[offset->value], val);
+            return;
+        }
+
+        spdlog::error("{}: Unmapped write {:08x} <- {:02x}", __func__, addr, val);
+        std::abort();
     }
 
     void RunFrame() {
