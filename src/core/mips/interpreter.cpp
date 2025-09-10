@@ -279,13 +279,11 @@ ALWAYS_INLINE constexpr bool HasSubOverflowed(T lhs, T rhs, T result) {
 
 } // namespace
 
-// Various branch instructions: BGEZ, BLTZ, BGEZAL, BLTZAL.
-// Bits 16 and 20 are used to figure out which one to use.
+// Various branch instructions: BGEZ, BLTZ, BGEZAL and BLTZAL.
 ALWAYS_INLINE void Interpreter::BXX(Interpreter& interp, Instruction inst) noexcept {
-    const auto& gpr = interp.m_gpr;
-    const bool is_bgez = ((inst.bits >> 16) & 1) != 0U;
-    const bool is_link = ((inst.bits >> 17) & 0xF) == 0x8;
-    const s32 rs_val = static_cast<s32>(gpr[inst.rs]);
+    const auto is_bgez = ((inst.bits >> 16) & 1) != 0;
+    const auto is_link = ((inst.bits >> 17) & 0xF) == 0x8;
+    const auto rs = static_cast<s32>(interp.m_gpr[inst.rs]);
 
     interp.CommitPendingLoad();
 
@@ -293,7 +291,7 @@ ALWAYS_INLINE void Interpreter::BXX(Interpreter& interp, Instruction inst) noexc
         interp.SetGPR(31, interp.m_next_pc);
     }
 
-    const bool cond = is_bgez ? (rs_val >= 0) : (rs_val < 0);
+    const bool cond = is_bgez ? (rs >= 0) : (rs < 0);
     if (cond) {
         interp.Branch(inst.Imm16SE());
     }
@@ -302,7 +300,6 @@ ALWAYS_INLINE void Interpreter::BXX(Interpreter& interp, Instruction inst) noexc
 ALWAYS_INLINE void Interpreter::J(Interpreter& interp, Instruction inst) noexcept {
     u32& next_pc = interp.m_next_pc;
     next_pc = (next_pc & 0xF0000000) | (inst.target << 2);
-    interp.m_branch = true;
     interp.CommitPendingLoad();
 }
 
@@ -532,8 +529,8 @@ ALWAYS_INLINE void Interpreter::LWL(Interpreter& interp, Instruction inst) noexc
 }
 
 ALWAYS_INLINE void Interpreter::LW(Interpreter& interp, Instruction inst) noexcept {
-
     const u32 addr = interp.m_gpr[inst.rs] + inst.Imm16SE();
+
     if (addr % 4 == 0) {
         if (interp.IsCacheIsolated()) {
             return;
@@ -555,6 +552,7 @@ ALWAYS_INLINE void Interpreter::LBU(Interpreter& interp, Instruction inst) noexc
 ALWAYS_INLINE void Interpreter::LHU(Interpreter& interp, Instruction inst) noexcept {
     const auto& gpr = interp.m_gpr;
     const u32 addr = gpr[inst.rs] + inst.Imm16SE();
+
     if (addr % 2 == 0) {
         const auto val = interp.m_system->ReadMemory16(addr);
         interp.AddPendingLoad(inst.rt, static_cast<u32>(val));
