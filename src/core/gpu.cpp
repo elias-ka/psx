@@ -1,9 +1,13 @@
 #include "core/gpu.hpp"
 
+#include <algorithm>
+#include <cstddef>
+
 #include "common/numeric.hpp"
 #include "common/types.hpp"
 #include "common/variant_helper.hpp"
 #include "core/gpu_registers.hpp"
+#include "gpu_registers.hpp"
 
 namespace Core::GPU {
 
@@ -28,15 +32,12 @@ u32 GPU::ReadGP1() noexcept {
 void GPU::WriteGP0(u32 word) noexcept {
     const auto visitor = Common::Overloads{
         [&](GP0State::WaitingForCommand& /*unused*/) -> GP0State::Variant {
-            m_gp0_args[0] = word;
+            m_gp0_cmd[0] = word;
             return HandleGP0Command(word);
         },
 
         [&](GP0State::ReceivingArguments& state) -> GP0State::Variant {
-            // spdlog::debug("m_gp0_args[{}] = {:08x}, args_remaining = {}", state.arg_idx,
-            // word,
-            //               state.args_remaining);
-            m_gp0_args[state.arg_idx] = word;
+            m_gp0_cmd[state.arg_idx] = word;
 
             const u32 remaining = state.args_remaining - 1;
 
@@ -231,13 +232,12 @@ GP0State::Variant GPU::HandleGP0Command(u32 word) {
     }
 
     case 3: {
-        const auto size = static_cast<RectangleSize>((word >> 27) & 3);
-        const bool textured = ((word >> 26) & 1) != 0;
+        const RenderCommandBits bits{word};
         return GP0State::ReceivingArguments{
             .cmd = RenderCommand::RenderRectangle,
             .arg_idx = 1,
-            .args_remaining = 1U + static_cast<u32>(size == RectangleSize::Variable) +
-                              static_cast<u32>(textured)};
+            .args_remaining = 1U + static_cast<u32>(bits.rect_size == RectangleSize::Variable) +
+                              static_cast<u32>(bits.is_textured)};
     }
 
     case 4:
@@ -348,15 +348,15 @@ GP0State::Variant GPU::HandleRenderCommand(RenderCommand cmd) {
 }
 
 VRAMCopyFields GPU::InitializeDMA() const {
-    const u16 vram_dest_x = m_gp0_args[1] & 0x3FF;
-    const u16 vram_dest_y = (m_gp0_args[1] >> 16) & 0x1FF;
+    const u16 vram_dest_x = m_gp0_cmd[1] & 0x3FF;
+    const u16 vram_dest_y = (m_gp0_cmd[1] >> 16) & 0x1FF;
 
-    u16 copy_width = m_gp0_args[2] & 0x3FF;
+    u16 copy_width = m_gp0_cmd[2] & 0x3FF;
     if (copy_width == 0) {
         copy_width = 1024;
     }
 
-    u16 copy_height = (m_gp0_args[2] >> 16) & 0x1FF;
+    u16 copy_height = (m_gp0_cmd[2] >> 16) & 0x1FF;
     if (copy_height == 0) {
         copy_height = 512;
     }
@@ -373,28 +373,20 @@ VRAMCopyFields GPU::InitializeDMA() const {
 }
 
 void GPU::ProcessVRAMToVRAMDMA() {
-    const u16 src_x = (m_gp0_args[1] & 0x3FF);
-    const u16 src_y = ((m_gp0_args[1] >> 16) & 0x1FF);
+    const u16 src_x = m_gp0_cmd[1] & 0x3FF;
+    const u16 src_y = (m_gp0_cmd[1] >> 16) & 0x1FF;
 
-    const u16 dst_x = (m_gp0_args[2] & 0x3FF);
-    const u16 dst_y = ((m_gp0_args[2] >> 16) & 0x1FF);
+    const u16 dst_x = m_gp0_cmd[2] & 0x3FF;
+    const u16 dst_y = (m_gp0_cmd[2] >> 16) & 0x1FF;
 
-    u16 copy_width = ((m_gp0_args[3] - 1) & 0x3FF) + 1;
-    if (copy_width == 0) {
-        copy_width = 1024;
-    }
+    const u16 size_x = (((m_gp0_cmd[3] & 0x3FF) - 1) & 0x3FF) + 1;
+    const u16 size_y = ((((m_gp0_cmd[3] >> 16) & 0x1FF) - 1) & 0x1FF) + 1;
 
-    u16 copy_height = (((m_gp0_args[3] - 1) >> 16) & 0x1FF) + 1;
-    if (copy_height == 0) {
-        copy_height = 512;
-    }
-
-    for (u16 y_off = 0; y_off < copy_height; ++y_off) {
-        for (u16 x_off = 0; x_off < copy_width; ++x_off) {
-            const size_t src_addr = (VRAM_WIDTH * (src_y + y_off)) + (src_x + x_off);
-            const size_t dst_addr = (VRAM_WIDTH * (dst_y + y_off)) + (dst_x + x_off);
-            m_vram[dst_addr] = m_vram[src_addr];
-        }
+    for (u16 y = 0; y < size_y; ++y) {
+        const size_t src_addr = ((src_y + y) * VRAM_WIDTH) + src_x;
+        const size_t dst_addr = ((dst_y + y) * VRAM_WIDTH) + dst_x;
+        const size_t row_bytes = static_cast<size_t>(size_x) * sizeof(m_vram[0]);
+        std::memmove(&m_vram[dst_addr], &m_vram[src_addr], row_bytes);
     }
 }
 
@@ -408,9 +400,6 @@ GP0State::Variant GPU::ProcessCPUToVRAMCopy(u32 word, VRAMCopyFields& fields) {
         m_vram[vram_addr] = halfword;
 
         fields.halfwords_remaining--;
-        if (fields.halfwords_remaining == 0) {
-            break;
-        }
 
         fields.current_col++;
 
@@ -419,7 +408,6 @@ GP0State::Variant GPU::ProcessCPUToVRAMCopy(u32 word, VRAMCopyFields& fields) {
             fields.current_row++;
 
             if (fields.current_row == fields.copy_height) {
-                fields.current_row = 0;
                 return GP0State::WaitingForCommand{};
             }
         }
@@ -444,10 +432,6 @@ u32 GPU::ProcessVRAMToCPUDMA(VRAMCopyFields& fields) {
         word |= static_cast<u32>(halfword) << (16 * i);
 
         fields.halfwords_remaining--;
-        if (fields.halfwords_remaining == 0) {
-            break;
-        }
-
         fields.current_col++;
 
         if (fields.current_col == fields.copy_width) {
@@ -471,36 +455,130 @@ u32 GPU::ProcessVRAMToCPUDMA(VRAMCopyFields& fields) {
 }
 
 void GPU::QuickFill() {
-    const u8 r = static_cast<u8>(m_gp0_args[0]) >> 3;
-    const u8 g = static_cast<u8>(m_gp0_args[0] >> 8) >> 3;
-    const u8 b = static_cast<u8>(m_gp0_args[0] >> 16) >> 3;
+    const u16 r = ((m_gp0_cmd[0] >> 0) & 0xFF) >> 3;
+    const u16 g = ((m_gp0_cmd[0] >> 8) & 0xFF) >> 3;
+    const u16 b = ((m_gp0_cmd[0] >> 16) & 0xFF) >> 3;
+    const u16 color = r | (g << 5) | (b << 10);
 
-    const u16 pixel = r | (g << 5) | (b << 10);
+    const u16 pos_x = (m_gp0_cmd[1] & 0xFFFF) & 0x3F0;
+    const u16 pos_y = (m_gp0_cmd[1] >> 16) & 0x1FF;
 
-    const u32 x = (m_gp0_args[1] & 0xFFFF) & 0x3F0;
-    const u32 y = (m_gp0_args[1] >> 16) & 0x1FF;
+    const u16 size_x = (((m_gp0_cmd[2] & 0xFFFF) & 0x3FF) + 0x0F) & ~0x0F;
+    const u16 size_y = (m_gp0_cmd[2] >> 16) & 0x1FF;
 
-    const u32 width = (((m_gp0_args[2] & 0xFFFF) & 0x3FF) + 0xF) & ~0xF;
-    const u32 height = (m_gp0_args[2] >> 16) & 0x1FF;
-
-    for (u32 y_off = 0; y_off < height; ++y_off) {
-        for (u32 x_off = 0; x_off < width; ++x_off) {
-            m_vram[(VRAM_WIDTH * (y + y_off)) + (x + x_off)] = pixel;
+    for (u32 y = pos_y; y < (pos_y + size_y); ++y) {
+        for (u32 x = pos_x; x < (pos_x + size_x); ++x) {
+            if ((0 <= x && x < VRAM_WIDTH) && (0 <= y && y < VRAM_HEIGHT)) {
+                m_vram[(y * VRAM_WIDTH) + x] = color;
+            }
         }
     }
 }
 
+namespace {
+u16 RGB24To15(u32 color) {
+    const u8 r5 = ((color >> 0) & 0xFF) >> 3;
+    const u8 g5 = ((color >> 8) & 0xFF) >> 3;
+    const u8 b5 = ((color >> 16) & 0xFF) >> 3;
+
+    return r5 | (g5 << 5) | (b5 << 10);
+}
+
+u16 ApplySemiTransparency(u16 back_color, u16 front_color, SemiTransparency mode) {
+    const s32 br = (back_color >> 0) & 0x1F;
+    const s32 bg = (back_color >> 5) & 0x1F;
+    const s32 bb = (back_color >> 10) & 0x1F;
+
+    const s32 fr = (front_color >> 0) & 0x1F;
+    const s32 fg = (front_color >> 5) & 0x1F;
+    const s32 fb = (front_color >> 10) & 0x1F;
+
+    s32 r = 0;
+    s32 g = 0;
+    s32 b = 0;
+
+    switch (mode) {
+    case SemiTransparency::HalfBackPlusHalfFront:
+        r = std::min((br + fr) / 2, 31);
+        g = std::min((bg + fg) / 2, 31);
+        b = std::min((bb + fb) / 2, 31);
+        break;
+    case SemiTransparency::BackPlusFront:
+        r = std::min(br + fr, 31);
+        g = std::min(bg + fg, 31);
+        b = std::min(bb + fb, 31);
+        break;
+    case SemiTransparency::BackMinusFront:
+        r = std::max(br - fr, 0);
+        g = std::max(bg - fg, 0);
+        b = std::max(bb - fb, 0);
+        break;
+    case SemiTransparency::BackPlusQuarterFront:
+        r = std::min(br + (fr / 4), 31);
+        g = std::min(bg + (fg / 4), 31);
+        b = std::min(bb + (fb / 4), 31);
+        break;
+    }
+
+    return (r & 0x1F) | ((g & 0x1F) << 5) | ((b & 0x1F) << 10);
+}
+} // namespace
+
 void GPU::RenderRectangle() {
-    const u8 r = static_cast<u8>(m_gp0_args[0]) >> 3;
-    const u8 g = static_cast<u8>((m_gp0_args[0] >> 8)) >> 3;
-    const u8 b = static_cast<u8>((m_gp0_args[0] >> 16)) >> 3;
+    const auto cmd = RenderCommandBits{m_gp0_cmd[0]};
 
-    const u32 x = Common::SignExtend<11>(m_gp0_args[1] & 0x7FF);
-    const u32 y = Common::SignExtend<11>((m_gp0_args[1] >> 16) & 0x7FF);
+    const u32 pos_x = Common::SignExtend<11>(m_gp0_cmd[1]);
+    const u32 pos_y = Common::SignExtend<11>(m_gp0_cmd[1] >> 16);
 
-    const u16 pixel = (b << 10) | (g << 5) | r;
+    u16 rect_width = 0;
+    u16 rect_height = 0;
 
-    m_vram[(y * VRAM_WIDTH) + x] = pixel;
+    switch (cmd.rect_size.Value()) {
+    case RectangleSize::Variable:
+        rect_width = m_gp0_cmd[2] & 0xFFFF;
+        rect_height = m_gp0_cmd[2] >> 16;
+        break;
+    case RectangleSize::SinglePixel:
+        rect_width = 1;
+        rect_height = 1;
+        break;
+    case RectangleSize::Sprite8x8:
+        rect_width = 8;
+        rect_height = 8;
+        break;
+    case RectangleSize::Sprite16x16:
+        rect_width = 16;
+        rect_height = 16;
+        break;
+    }
+
+    const u32 min_x = m_drawing_offset_x + pos_x;
+    const u32 min_y = m_drawing_offset_y + pos_y;
+    const u32 max_x = min_x + rect_width - 1;
+    const u32 max_y = min_y + rect_height - 1;
+
+    const u32 start_x = std::max<u32>(min_x, m_drawing_area_left);
+    const u32 end_x = std::min<u32>(max_x, m_drawing_area_right);
+    const u32 start_y = std::max<u32>(min_y, m_drawing_area_top);
+    const u32 end_y = std::min<u32>(max_y, m_drawing_area_bottom);
+
+    if (start_x > end_x || start_y > end_y) {
+        return;
+    }
+
+    const u16 front_color = RGB24To15(cmd.first_vertex_color);
+
+    for (u32 y = start_y; y <= end_y; ++y) {
+        for (u32 x = start_x; x <= end_x; ++x) {
+            const u16 back_color = m_vram[(y * VRAM_WIDTH) + x];
+            const u16 draw_color =
+                cmd.is_semi_transparent
+                    ? ApplySemiTransparency(back_color, front_color, m_stat.semi_transparency)
+                    : front_color;
+
+            m_vram[(y * VRAM_WIDTH) + x] = draw_color;
+        }
+    }
 }
 
 } // namespace Core::GPU

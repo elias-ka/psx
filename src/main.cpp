@@ -14,16 +14,7 @@
 #include "core/system.hpp"
 
 namespace {
-
-struct Color {
-    u8 r;
-    u8 g;
-    u8 b;
-};
-
-u8 Convert5BitTo8Bit(u16 color) {
-    return (color << 3) | ((color >> 2) & 0b111);
-}
+using Color = Core::GPU::Color;
 
 void RenderVRAM(const Core::GPU::GPU& gpu, std::span<Color> output_frame_buffer) {
     const auto& vram = gpu.GetVRAM();
@@ -33,9 +24,9 @@ void RenderVRAM(const Core::GPU::GPU& gpu, std::span<Color> output_frame_buffer)
             const size_t pixel_index = (Core::GPU::VRAM_WIDTH * y) + x;
             const u16 pixel = vram[pixel_index];
 
-            const u8 r = Convert5BitTo8Bit(pixel & 0x1F);
-            const u8 g = Convert5BitTo8Bit((pixel >> 5) & 0x1F);
-            const u8 b = Convert5BitTo8Bit((pixel >> 10) & 0x1F);
+            const u8 r = Color::Convert5BitTo8Bit(pixel & 0x1F);
+            const u8 g = Color::Convert5BitTo8Bit((pixel >> 5) & 0x1F);
+            const u8 b = Color::Convert5BitTo8Bit((pixel >> 10) & 0x1F);
 
             output_frame_buffer[pixel_index] = Color{.r = r, .g = g, .b = b};
         }
@@ -90,6 +81,7 @@ int main(int argc, char* argv[]) {
         spdlog::error("SDL_CreateTexture failed: {}", SDL_GetError());
         return 1;
     }
+    SDL_SetTextureScaleMode(screen_tex, SDL_SCALEMODE_NEAREST);
 
     bool run = true;
 
@@ -138,7 +130,9 @@ int main(int argc, char* argv[]) {
 
         SDL_UnlockTexture(screen_tex);
 
-        if (!SDL_RenderTexture(renderer, screen_tex, nullptr, nullptr)) {
+        const SDL_FRect dst_rect = {0, 0, 1024 * 2, 512 * 2};
+
+        if (!SDL_RenderTexture(renderer, screen_tex, nullptr, &dst_rect)) {
             spdlog::error("SDL_RenderTexture failed: {}", SDL_GetError());
             return 1;
         }

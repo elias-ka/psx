@@ -59,30 +59,39 @@ struct SendingData {
 using Variant = std::variant<WaitingForCommand, ReceivingArguments, ReceivingData, SendingData>;
 } // namespace GP0State
 
-enum class RectangleSize {
-    Variable = 0,
-    SinglePixel = 1,
-    Sprite8x8 = 2,
-    Sprite16x16 = 3,
+enum class RectangleSize { Variable = 0, SinglePixel = 1, Sprite8x8 = 2, Sprite16x16 = 3 };
+enum class TextureMode { Blended = 0, Raw = 1 };
+enum class NumVertices { Triple = 0, Quad = 1 };
+enum class NumLines { Single = 0, Poly = 1 };
+enum class Shading { Flat = 0, Gouraud = 1 };
+enum class Primitive { Polygon = 1, Line = 2, Rectangle = 3 };
+
+union RenderCommandBits {
+    u32 bits{};
+
+    BitField<0, 24, u32> first_vertex_color;        ///< Not for Raw-Texture
+    BitField<24, 1, TextureMode, u32> texture_mode; ///< Textured-Polygon/Rectangle only
+    BitField<25, 1, bool, u32> is_semi_transparent; ///< All Render Types
+    BitField<26, 1, bool, u32> is_textured;         ///< Polygon/Rectangle only
+    BitField<27, 2, RectangleSize, u32> rect_size;  ///< Rectangle only
+    BitField<27, 1, NumVertices, u32> num_vertices; ///< Polygon only
+    BitField<27, 1, NumLines, u32> num_lines;       ///< Line only
+    BitField<28, 1, Shading, u32> shading;          ///< Polygon/Line only
+    BitField<29, 3, Primitive, u32> primitive;
+};
+
+struct Color {
+    u8 r;
+    u8 g;
+    u8 b;
+
+    [[nodiscard]] static u8 Convert5BitTo8Bit(u16 color) {
+        return (color << 3) | ((color >> 2) & 0b111);
+    }
 };
 
 class GPU {
 public:
-    [[nodiscard]] std::pair<size_t, size_t> GetDisplayResolution() const noexcept {
-        const auto width = [&] -> size_t {
-            if (m_stat.horizontal_resolution_2 != 0) {
-                return 368;
-            }
-            return m_stat.GetHorizontalRes();
-        }();
-        const size_t height = m_stat.vertical_resolution == VerticalResolution::Single ? 240 : 480;
-        return {width, height};
-    }
-
-    [[nodiscard]] std::pair<size_t, size_t> GetDisplayStart() const noexcept {
-        return {m_display_vram_start_x, m_display_vram_start_y};
-    }
-
     [[nodiscard]] u32 ReadGP0() noexcept;
     [[nodiscard]] u32 ReadGP1() noexcept;
 
@@ -110,7 +119,7 @@ private:
     void RenderRectangle();
 
     std::array<u16, VRAM_SIZE> m_vram{};
-    std::array<u32, 16> m_gp0_args{};
+    std::array<u32, 16> m_gp0_cmd{};
     GP0State::Variant m_gp0_state{GP0State::WaitingForCommand{}};
 
     u32 m_gpuread{};

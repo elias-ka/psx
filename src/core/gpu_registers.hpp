@@ -13,34 +13,7 @@ enum class SemiTransparency : u8 {
     BackPlusQuarterFront = 3,  ///< B+F/4
 };
 
-enum class TextureColorDepth : u8 {
-    Bits4 = 0,
-    Bits8 = 1,
-    Bits15 = 2,
-    Reserved = 3,
-};
-
-union TexturePage {
-    u32 bits{};
-
-    BitField<0, 4, u32> x_base;
-    BitField<4, 1, u32> y_base1;
-    BitField<5, 2, SemiTransparency, u32> semi_transparency;
-    BitField<7, 2, TextureColorDepth, u32> color_depth;
-    BitField<9, 1, bool, u32> dither_enable;
-    BitField<10, 1, bool, u32> can_draw_to_display_area;
-    BitField<11, 1, u32> y_base2;
-    BitField<12, 1, bool, u32> x_flip;
-    BitField<13, 1, bool, u32> y_flip;
-
-    [[nodiscard]] u32 GetXBase() const noexcept {
-        return x_base * 64;
-    }
-
-    [[nodiscard]] u32 GetYBase() const noexcept {
-        return (y_base1 * 256) + (y_base2 * 512);
-    }
-};
+enum class TextureColorDepth : u8 { Bits4 = 0, Bits8 = 1, Bits15 = 2, Reserved = 3 };
 
 union TextureWindow {
     u32 bits{};
@@ -58,27 +31,10 @@ union MaskBit {
     BitField<1, 1, bool, u32> check_mask_before_drawing;
 };
 
-enum class DMADirection : u8 {
-    Off = 0,
-    FIFO = 1,
-    CPUToGP0 = 2,
-    CPUREADToCPU = 3,
-};
-
-enum class VideoMode : u8 {
-    NTSC = 0,
-    PAL = 1,
-};
-
-enum class DisplayAreaColorDepth : u8 {
-    Bits15 = 0,
-    Bits24 = 1,
-};
-
-enum class VerticalResolution : u8 {
-    Single = 0,
-    Double = 1,
-};
+enum class DMADirection : u8 { Off = 0, FIFO = 1, CPUToGP0 = 2, CPUREADToCPU = 3 };
+enum class VideoMode : u8 { NTSC = 0, PAL = 1 };
+enum class DisplayAreaColorDepth : u8 { Bits15 = 0, Bits24 = 1 };
+enum class VerticalResolution : u8 { Single = 0, Double = 1 };
 
 union GPUSTAT {
     u32 bits{};
