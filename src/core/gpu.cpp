@@ -3,11 +3,11 @@
 #include <algorithm>
 #include <cstddef>
 
+#include "common/defs.hpp"
 #include "common/numeric.hpp"
 #include "common/types.hpp"
 #include "common/variant_helper.hpp"
 #include "core/gpu_registers.hpp"
-#include "gpu_registers.hpp"
 
 namespace Core::GPU {
 
@@ -317,30 +317,42 @@ GP0State::Variant GPU::HandleGP0Command(u32 word) {
 }
 
 GP0State::Variant GPU::HandleRenderCommand(RenderCommand cmd) {
+    const auto cmd_bits = RenderCommandBits{m_gp0_cmd[0]};
+
     switch (cmd) {
     case RenderCommand::QuickFill: {
-        QuickFill();
+        QuickFill(cmd_bits);
         return GP0State::WaitingForCommand{};
     }
+
     case RenderCommand::RenderPolygon: {
         spdlog::error("GPU: {}: Unimplemented render poly", __func__);
         std::abort();
     }
+
     case RenderCommand::RenderLine: {
         spdlog::error("GPU: {}: Unimplemented render line", __func__);
         std::abort();
     }
+
     case RenderCommand::RenderRectangle: {
-        RenderRectangle();
+        if (cmd_bits.is_semi_transparent) {
+            RenderRectangle<IsTransparent::Yes>(cmd_bits);
+        } else {
+            RenderRectangle<IsTransparent::No>(cmd_bits);
+        }
         return GP0State::WaitingForCommand{};
     }
+
     case RenderCommand::VRAMToVRAMBlit: {
         ProcessVRAMToVRAMDMA();
         return GP0State::WaitingForCommand{};
     }
+
     case RenderCommand::CPUToVRAMBlit: {
         return GP0State::ReceivingData{.copy_fields = InitializeDMA()};
     }
+
     case RenderCommand::VRAMToCPUBlit: {
         return GP0State::SendingData{.copy_fields = InitializeDMA()};
     }
@@ -393,14 +405,12 @@ void GPU::ProcessVRAMToVRAMDMA() {
 GP0State::Variant GPU::ProcessCPUToVRAMCopy(u32 word, VRAMCopyFields& fields) {
     for (int i = 0; i < 2; ++i) {
         const u16 halfword = word >> (16 * i);
-        const size_t vram_row = (fields.vram_dest_y + fields.current_row) & 0x1FF;
-        const size_t vram_col = (fields.vram_dest_x + fields.current_col) & 0x3FF;
-        const size_t vram_addr = (VRAM_WIDTH * vram_row) + vram_col;
+        const size_t vram_x = (fields.vram_dest_x + fields.current_col) & 0x3FF;
+        const size_t vram_y = (fields.vram_dest_y + fields.current_row) & 0x1FF;
 
-        m_vram[vram_addr] = halfword;
+        SetPixel(vram_x, vram_y, halfword);
 
         fields.halfwords_remaining--;
-
         fields.current_col++;
 
         if (fields.current_col == fields.copy_width) {
@@ -424,11 +434,10 @@ u32 GPU::ProcessVRAMToCPUDMA(VRAMCopyFields& fields) {
     u32 word{};
 
     for (int i = 0; i < 2; ++i) {
-        const size_t vram_row = (fields.vram_dest_y + fields.current_row) & 0x1FF;
-        const size_t vram_col = (fields.vram_dest_x + fields.current_col) & 0x3FF;
-        const size_t vram_addr = (VRAM_WIDTH * vram_row) + vram_col;
+        const size_t vram_x = (fields.vram_dest_x + fields.current_col) & 0x3FF;
+        const size_t vram_y = (fields.vram_dest_y + fields.current_row) & 0x1FF;
 
-        const u16 halfword = m_vram[vram_addr];
+        const u16 halfword = GetPixel(vram_x, vram_y);
         word |= static_cast<u32>(halfword) << (16 * i);
 
         fields.halfwords_remaining--;
@@ -454,11 +463,18 @@ u32 GPU::ProcessVRAMToCPUDMA(VRAMCopyFields& fields) {
     return word;
 }
 
-void GPU::QuickFill() {
-    const u16 r = ((m_gp0_cmd[0] >> 0) & 0xFF) >> 3;
-    const u16 g = ((m_gp0_cmd[0] >> 8) & 0xFF) >> 3;
-    const u16 b = ((m_gp0_cmd[0] >> 16) & 0xFF) >> 3;
-    const u16 color = r | (g << 5) | (b << 10);
+namespace {
+u16 RGB24To15(u32 color) {
+    const u8 r5 = ((color >> 0) & 0xFF) >> 3;
+    const u8 g5 = ((color >> 8) & 0xFF) >> 3;
+    const u8 b5 = ((color >> 16) & 0xFF) >> 3;
+
+    return r5 | (g5 << 5) | (b5 << 10);
+}
+} // namespace
+
+void GPU::QuickFill(const RenderCommandBits& cmd) {
+    const u16 color = RGB24To15(cmd.first_vertex_color);
 
     const u16 pos_x = (m_gp0_cmd[1] & 0xFFFF) & 0x3F0;
     const u16 pos_y = (m_gp0_cmd[1] >> 16) & 0x1FF;
@@ -469,64 +485,14 @@ void GPU::QuickFill() {
     for (u32 y = pos_y; y < (pos_y + size_y); ++y) {
         for (u32 x = pos_x; x < (pos_x + size_x); ++x) {
             if ((0 <= x && x < VRAM_WIDTH) && (0 <= y && y < VRAM_HEIGHT)) {
-                m_vram[(y * VRAM_WIDTH) + x] = color;
+                SetPixel(x, y, color);
             }
         }
     }
 }
 
-namespace {
-u16 RGB24To15(u32 color) {
-    const u8 r5 = ((color >> 0) & 0xFF) >> 3;
-    const u8 g5 = ((color >> 8) & 0xFF) >> 3;
-    const u8 b5 = ((color >> 16) & 0xFF) >> 3;
-
-    return r5 | (g5 << 5) | (b5 << 10);
-}
-
-u16 ApplySemiTransparency(u16 back_color, u16 front_color, SemiTransparency mode) {
-    const s32 br = (back_color >> 0) & 0x1F;
-    const s32 bg = (back_color >> 5) & 0x1F;
-    const s32 bb = (back_color >> 10) & 0x1F;
-
-    const s32 fr = (front_color >> 0) & 0x1F;
-    const s32 fg = (front_color >> 5) & 0x1F;
-    const s32 fb = (front_color >> 10) & 0x1F;
-
-    s32 r = 0;
-    s32 g = 0;
-    s32 b = 0;
-
-    switch (mode) {
-    case SemiTransparency::HalfBackPlusHalfFront:
-        r = std::min((br + fr) / 2, 31);
-        g = std::min((bg + fg) / 2, 31);
-        b = std::min((bb + fb) / 2, 31);
-        break;
-    case SemiTransparency::BackPlusFront:
-        r = std::min(br + fr, 31);
-        g = std::min(bg + fg, 31);
-        b = std::min(bb + fb, 31);
-        break;
-    case SemiTransparency::BackMinusFront:
-        r = std::max(br - fr, 0);
-        g = std::max(bg - fg, 0);
-        b = std::max(bb - fb, 0);
-        break;
-    case SemiTransparency::BackPlusQuarterFront:
-        r = std::min(br + (fr / 4), 31);
-        g = std::min(bg + (fg / 4), 31);
-        b = std::min(bb + (fb / 4), 31);
-        break;
-    }
-
-    return (r & 0x1F) | ((g & 0x1F) << 5) | ((b & 0x1F) << 10);
-}
-} // namespace
-
-void GPU::RenderRectangle() {
-    const auto cmd = RenderCommandBits{m_gp0_cmd[0]};
-
+template <GPU::IsTransparent is_transparent>
+void GPU::RenderRectangle(const RenderCommandBits& cmd) {
     const u32 pos_x = Common::SignExtend<11>(m_gp0_cmd[1]);
     const u32 pos_y = Common::SignExtend<11>(m_gp0_cmd[1] >> 16);
 
@@ -566,19 +532,75 @@ void GPU::RenderRectangle() {
         return;
     }
 
-    const u16 front_color = RGB24To15(cmd.first_vertex_color);
+    const u16 color = RGB24To15(cmd.first_vertex_color);
 
     for (u32 y = start_y; y <= end_y; ++y) {
         for (u32 x = start_x; x <= end_x; ++x) {
-            const u16 back_color = m_vram[(y * VRAM_WIDTH) + x];
-            const u16 draw_color =
-                cmd.is_semi_transparent
-                    ? ApplySemiTransparency(back_color, front_color, m_stat.semi_transparency)
-                    : front_color;
-
-            m_vram[(y * VRAM_WIDTH) + x] = draw_color;
+            RasterizePixel<is_transparent>(x, y, color);
         }
     }
+}
+
+ALWAYS_INLINE u16 GPU::GetPixel(u32 x, u32 y) const {
+    return m_vram[(y * VRAM_WIDTH) + x];
+}
+
+ALWAYS_INLINE void GPU::SetPixel(u32 x, u32 y, u16 color) {
+    m_vram[(y * VRAM_WIDTH) + x] = color;
+}
+
+namespace {
+u16 ApplySemiTransparency(u16 back_color, u16 front_color, SemiTransparency mode) {
+    // FIXME: I think these calculations should be done in RGB24 instead of RGB15.
+    const s32 br = (back_color >> 0) & 0x1F;
+    const s32 bg = (back_color >> 5) & 0x1F;
+    const s32 bb = (back_color >> 10) & 0x1F;
+
+    const s32 fr = (front_color >> 0) & 0x1F;
+    const s32 fg = (front_color >> 5) & 0x1F;
+    const s32 fb = (front_color >> 10) & 0x1F;
+
+    s32 r = 0;
+    s32 g = 0;
+    s32 b = 0;
+
+    switch (mode) {
+    case SemiTransparency::HalfBackPlusHalfFront:
+        r = std::min((br + fr) / 2, 31);
+        g = std::min((bg + fg) / 2, 31);
+        b = std::min((bb + fb) / 2, 31);
+        break;
+    case SemiTransparency::BackPlusFront:
+        r = std::min(br + fr, 31);
+        g = std::min(bg + fg, 31);
+        b = std::min(bb + fb, 31);
+        break;
+    case SemiTransparency::BackMinusFront:
+        r = std::max(br - fr, 0);
+        g = std::max(bg - fg, 0);
+        b = std::max(bb - fb, 0);
+        break;
+    case SemiTransparency::BackPlusQuarterFront:
+        r = std::min(br + (fr / 4), 31);
+        g = std::min(bg + (fg / 4), 31);
+        b = std::min(bb + (fb / 4), 31);
+        break;
+    }
+
+    return (r & 0x1F) | ((g & 0x1F) << 5) | ((b & 0x1F) << 10);
+}
+} // namespace
+
+template <GPU::IsTransparent is_transparent>
+void GPU::RasterizePixel(u32 x, u32 y, u16 color) {
+    u16 draw_color = color;
+
+    if constexpr (is_transparent == IsTransparent::Yes) {
+        const u16 back_color = GetPixel(x, y);
+        draw_color = ApplySemiTransparency(back_color, color, m_stat.semi_transparency);
+    }
+
+    SetPixel(x, y, draw_color);
 }
 
 } // namespace Core::GPU

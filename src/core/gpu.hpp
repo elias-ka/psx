@@ -107,6 +107,14 @@ public:
     }
 
 private:
+    u16 GetPixel(u32 x, u32 y) const;
+    void SetPixel(u32 x, u32 y, u16 color);
+
+    enum class IsTransparent { No, Yes };
+
+    template <IsTransparent is_transparent>
+    void RasterizePixel(u32 x, u32 y, u16 color);
+
     GP0State::Variant HandleGP0Command(u32 word);
     GP0State::Variant HandleRenderCommand(RenderCommand cmd);
 
@@ -115,8 +123,10 @@ private:
     GP0State::Variant ProcessCPUToVRAMCopy(u32 word, VRAMCopyFields& fields);
     u32 ProcessVRAMToCPUDMA(VRAMCopyFields& fields);
 
-    void QuickFill();
-    void RenderRectangle();
+    void QuickFill(const RenderCommandBits& cmd);
+
+    template <GPU::IsTransparent transparent>
+    void RenderRectangle(const RenderCommandBits& cmd);
 
     std::array<u16, VRAM_SIZE> m_vram{};
     std::array<u32, 16> m_gp0_cmd{};
