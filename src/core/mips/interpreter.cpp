@@ -14,6 +14,7 @@
 namespace Core::MIPS {
 
 namespace {
+// clang-format off
 // Number       Mnemonic	Name	                            R/W
 // ----------------------------------------------------------------
 // cop0r0-r2    N/A
@@ -32,6 +33,7 @@ namespace {
 // cop0r15      PRID        Processor Revision Identifier       R
 // cop0r16-r31	            Garbage
 // cop0r32-r63  N/A	        Control regs
+// clang-format on
 enum : u32 {
   COP0_BPC = 3,
   COP0_BDA = 5,
@@ -46,6 +48,7 @@ enum : u32 {
   COP0_PRID = 15
 };
 
+// clang-format off
 //   0     IEc Current Interrupt Enable  (0=Disable, 1=Enable) ;rfe pops IUp here
 //   1     KUc Current Kernel/User Mode  (0=Kernel, 1=User)    ;rfe pops KUp here
 //   2     IEp Previous Interrupt Enable                       ;rfe pops IUo here
@@ -83,6 +86,7 @@ enum : u32 {
 //   Mode) 29    CU1 COP1 Enable (0=Disable, 1=Enable) (none in PSX) 30    CU2
 //   COP2 Enable (0=Disable, 1=Enable) (GTE in PSX) 31    CU3 COP3 Enable
 //   (0=Disable, 1=Enable) (none in PSX)
+// clang-format on
 enum : u32 {
   SR_IEC = 0x0,
   SR_KUC = 0x2,
