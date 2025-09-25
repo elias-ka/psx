@@ -1,6 +1,7 @@
 #pragma once
 
 #include <dolphin/BitField.h>
+#include <glm/vec2.hpp>
 #include <spdlog/spdlog.h>
 
 #include <array>
@@ -18,18 +19,10 @@ enum : u32 {
     VRAM_SIZE = VRAM_WIDTH * VRAM_HEIGHT,
 };
 
-struct Vertex {
-    s32 x{};
-    s32 y{};
-};
-
 struct VRAMCopyFields {
-    u16 vram_dest_x{};
-    u16 vram_dest_y{};
-    u16 copy_width{};
-    u16 copy_height{};
-    u16 current_row{};
-    u16 current_col{};
+    glm::u16vec2 vram_dest{};
+    glm::u16vec2 copy_size{};
+    glm::u16vec2 curr_pos{};
     u32 halfwords_remaining{};
 };
 
@@ -107,13 +100,11 @@ public:
     }
 
 private:
-    u16 GetPixel(u32 x, u32 y) const;
-    void SetPixel(u32 x, u32 y, u16 color);
-
+    enum class IsTextured { No, Yes };
     enum class IsTransparent { No, Yes };
 
-    template <IsTransparent is_transparent>
-    void RasterizePixel(u32 x, u32 y, u16 color);
+    u16 GetPixel(u32 x, u32 y) const;
+    void SetPixel(u32 x, u32 y, u16 color);
 
     GP0State::Variant HandleGP0Command(u32 word);
     GP0State::Variant HandleRenderCommand(RenderCommand cmd);
@@ -124,9 +115,10 @@ private:
     u32 ProcessVRAMToCPUDMA(VRAMCopyFields& fields);
 
     void QuickFill(const RenderCommandBits& cmd);
-
-    template <GPU::IsTransparent transparent>
+    template <IsTextured, IsTransparent>
     void RenderRectangle(const RenderCommandBits& cmd);
+    template <IsTextured, IsTransparent>
+    void RasterizePixel(u32 x, u32 y, u16 color, glm::ivec2 clut_index, glm::ivec2 texcoord);
 
     std::array<u16, VRAM_SIZE> m_vram{};
     std::array<u32, 16> m_gp0_cmd{};
@@ -136,22 +128,14 @@ private:
     std::optional<u32> m_gpuread_latch;
 
     GPUSTAT m_stat{.bits = 0x14802000};
-    u8 m_texture_window_mask_x{};
-    u8 m_texture_window_mask_y{};
-    u8 m_texture_window_offset_x{};
-    u8 m_texture_window_offset_y{};
-    u16 m_drawing_area_top{};
-    u16 m_drawing_area_left{};
-    u16 m_drawing_area_bottom{};
-    u16 m_drawing_area_right{};
-    s16 m_drawing_offset_x{};
-    s16 m_drawing_offset_y{};
-    u16 m_display_vram_start_x{};
-    u16 m_display_vram_start_y{};
-    u16 m_display_x1{};
-    u16 m_display_x2{};
-    u16 m_display_y1{};
-    u16 m_display_y2{};
+    glm::ivec2 m_texture_window_mask;
+    glm::ivec2 m_texture_window_offset;
+    glm::ivec2 m_drawing_area_start;
+    glm::ivec2 m_drawing_area_end;
+    glm::ivec2 m_drawing_offset;
+    glm::ivec2 m_display_vram_start;
+    glm::ivec2 m_display_start;
+    glm::ivec2 m_display_end;
 };
 
 } // namespace Core::GPU

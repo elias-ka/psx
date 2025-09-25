@@ -65,6 +65,14 @@ union GPUSTAT {
     BitField<29, 2, DMADirection, u32> dma_direction;
     BitField<31, 1, bool, u32> drawing_odd_lines_in_interlace_mode;
 
+    [[nodiscard]] u32 GetTexturePageXBase() const {
+        return texture_page_x_base.Value() * 64;
+    }
+
+    [[nodiscard]] u32 GetTexturePageYBase() const {
+        return texture_page_x_base.Value() * 256;
+    }
+
     [[nodiscard]] u32 GetHorizontalRes() const {
         return static_cast<u32>((horizontal_resolution_2 & 1) |
                                 ((horizontal_resolution_1 & 3) << 1));
