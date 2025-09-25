@@ -127,6 +127,25 @@ private:
   void RasterizePixel(u32 x, u32 y, u16 color, glm::ivec2 clut_index,
                       glm::ivec2 texcoord);
 
+  void SetDrawMode(u32 word);
+  void SetTextureWindow(u32 word);
+  void SetDrawingAreaStart(u32 word);
+  void SetDrawingAreaEnd(u32 word);
+  void SetDrawingOffset(u32 word);
+  void SetMaskBit(u32 word);
+
+  void SoftReset();
+  void ResetCommandBuffer();
+  void AcknowledgeInterrupt();
+  void SetDisplayEnable(u32 word);
+  void SetDMADirection(u32 word);
+  void SetDisplayVRAMStart(u32 word);
+  void SetDisplayRangeHorizontal(u32 word);
+  void SetDisplayRangeVertical(u32 word);
+  void SetDisplayMode(u32 word);
+
+  void ReadInternalRegister(u8 reg_index);
+
   std::array<u16, VRAM_SIZE> m_vram{};
   std::array<u32, 16> m_gp0_cmd{};
   GP0State::Variant m_gp0_state{GP0State::WaitingForCommand{}};

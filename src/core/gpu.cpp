@@ -73,64 +73,32 @@ void GPU::WriteGP1(u32 word) noexcept {
   const u8 opcode = (word >> 24) & 0x3F;
   switch (opcode) {
   case 0x00:
-    m_gp0_state = GP0State::WaitingForCommand{};
-    m_stat.bits = 0;
-    m_texture_window_mask = {0, 0};
-    m_texture_window_offset = {0, 0};
-    m_drawing_area_start = {0, 0};
-    m_drawing_area_end = {0, 0};
-    m_drawing_offset = {0, 0};
-    m_display_vram_start = {0, 0};
-    m_display_start = {0x200, 0x10};
-    m_display_end = {0xC00, 0x100};
+    SoftReset();
     break;
-
   case 0x01:
-    m_gp0_state = GP0State::WaitingForCommand{};
+    ResetCommandBuffer();
     break;
-
   case 0x02:
-    m_stat.interrupt_request = false;
+    AcknowledgeInterrupt();
     break;
-
   case 0x03:
-    m_stat.display_disable = (word & 1) != 0;
+    SetDisplayEnable(word);
     break;
-
   case 0x04:
-    m_stat.dma_direction = static_cast<DMADirection>(word & 3);
+    SetDMADirection(word);
     break;
-
   case 0x05:
-    m_display_vram_start.x = static_cast<s16>(word & 0x3FE);
-    m_display_vram_start.y = static_cast<s16>((word >> 10) & 0x1FF);
+    SetDisplayVRAMStart(word);
     break;
-
   case 0x06:
-    m_display_start.x = static_cast<s16>(word & 0xFFF);
-    m_display_end.x = static_cast<s16>((word >> 12) & 0xFFF);
+    SetDisplayRangeHorizontal(word);
     break;
-
   case 0x07:
-    m_display_start.y = static_cast<s16>(word & 0x3FF);
-    m_display_end.y = static_cast<s16>((word >> 10) & 0x3FF);
+    SetDisplayRangeVertical(word);
     break;
-
   case 0x08:
-    m_stat.horizontal_resolution_1 = word & 3;
-    m_stat.horizontal_resolution_2 = (word >> 6) & 1;
-    m_stat.vertical_resolution =
-        static_cast<VerticalResolution>(((word >> 2) & 1) != 0);
-    m_stat.video_mode = static_cast<VideoMode>(((word >> 3) & 1) != 0);
-    m_stat.display_area_color_depth =
-        static_cast<DisplayAreaColorDepth>(((word >> 4) & 1) != 0);
-    m_stat.vertical_interlace = ((word >> 5) & 1) != 0;
-    if (((word >> 7) & 1) != 0) {
-      spdlog::error("GPU: Unsupported display mode");
-      std::abort();
-    }
+    SetDisplayMode(word);
     break;
-
   case 0x10:
   case 0x11:
   case 0x12:
@@ -148,47 +116,9 @@ void GPU::WriteGP1(u32 word) noexcept {
   case 0x1E:
   case 0x1F: {
     const u8 reg_index = word & 0b111;
-    switch (reg_index) {
-    case 0x0:
-    case 0x1:
-    case 0x6:
-    case 0x9:
-    case 0xA:
-    case 0xB:
-    case 0xC:
-    case 0xD:
-    case 0xE:
-    case 0xF:
-      // Old value in GPUREAD remains unchanged
-      return;
-    case 0x2:
-      spdlog::error("GPU {}: Unimplemented GPUREAD Read Texture Window setting",
-                    __func__);
-      std::abort();
-    case 0x3:
-      spdlog::error("GPU {}: Unimplemented GPUREAD Read Draw area top left",
-                    __func__);
-      std::abort();
-    case 0x4:
-      spdlog::error("GPU {}: Unimplemented GPUREAD Read Draw area bottom right",
-                    __func__);
-      std::abort();
-    case 0x5:
-      spdlog::error("GPU {}: Unimplemented GPUREAD Read Draw offset", __func__);
-      std::abort();
-    case 0x7:
-      // // GPU Version
-      m_gpuread_latch = 0x00000002;
-      break;
-    default:
-      spdlog::error(
-          "GPU: {}: Unimplemented Read GPU internal register reg_index={:02x}",
-          __func__, reg_index);
-      std::abort();
-    }
+    ReadInternalRegister(reg_index);
     break;
   }
-
   default:
     spdlog::error("GPU: {}: Unhandled GP1 command {:08x}", __func__, word);
     std::abort();
@@ -264,53 +194,28 @@ GP0State::Variant GPU::HandleGP0Command(u32 word) {
 
   case 7: {
     switch (static_cast<u8>(word >> 24)) {
-    case 0xE1: {
-      m_stat.texture_page_x_base = word & 0xF;
-      m_stat.texture_page_y_base = (word >> 4) & 1;
-      m_stat.semi_transparency = static_cast<SemiTransparency>((word >> 5) & 3);
-      m_stat.texture_color_depth =
-          static_cast<TextureColorDepth>((word >> 7) & 3);
-      m_stat.dither_enable = ((word >> 9) & 1) != 0;
-      m_stat.can_draw_to_display_area = ((word >> 10) & 1) != 0;
-      m_stat.texture_disable = ((word >> 11) & 1) != 0;
-      return GP0State::WaitingForCommand{};
-    }
-
-    case 0xE2: {
-      m_texture_window_mask.x = static_cast<s32>(word & 0x1F);
-      m_texture_window_mask.y = static_cast<s32>((word >> 5) & 0x1F);
-      m_texture_window_offset.x = static_cast<s32>((word >> 10) & 0x1F);
-      m_texture_window_offset.y = static_cast<s32>((word >> 15) & 0x1F);
-      return GP0State::WaitingForCommand{};
-    }
-
-    case 0xE3: {
-      m_drawing_area_start.x = static_cast<s32>(word & 0x3FF);
-      m_drawing_area_start.y = static_cast<s32>((word >> 10) & 0x3FF);
-      return GP0State::WaitingForCommand{};
-    }
-
-    case 0xE4: {
-      m_drawing_area_end.x = static_cast<s32>(word & 0x3FF);
-      m_drawing_area_end.y = static_cast<s32>((word >> 10) & 0x3FF);
-      return GP0State::WaitingForCommand{};
-    }
-
-    case 0xE5: {
-      m_drawing_offset.x = Common::SignExtend<11>(word & 0x7FF);
-      m_drawing_offset.y = Common::SignExtend<11>((word >> 11) & 0x7FF);
-      return GP0State::WaitingForCommand{};
-    }
-
-    case 0xE6: {
-      m_stat.set_mask_while_drawing = (word & 1) != 0;
-      m_stat.check_mask_before_drawing = (word & 2) != 0;
-      return GP0State::WaitingForCommand{};
-    }
-
+    case 0xE1:
+      SetDrawMode(word);
+      break;
+    case 0xE2:
+      SetTextureWindow(word);
+      break;
+    case 0xE3:
+      SetDrawingAreaStart(word);
+      break;
+    case 0xE4:
+      SetDrawingAreaEnd(word);
+      break;
+    case 0xE5:
+      SetDrawingOffset(word);
+      break;
+    case 0xE6:
+      SetMaskBit(word);
+      break;
     default:
       break;
     }
+    return GP0State::WaitingForCommand{};
   }
   default:
     spdlog::error("GPU: {}: Unhandled GP0 command {:08x}", __func__, word);
@@ -634,6 +539,143 @@ void GPU::RasterizePixel(u32 x, u32 y, u16 color, glm::ivec2 clut_index,
   }
 
   SetPixel(x, y, draw_color);
+}
+
+ALWAYS_INLINE void GPU::SetDrawMode(u32 word) {
+  m_stat.texture_page_x_base = word & 0xF;
+  m_stat.texture_page_y_base = (word >> 4) & 1;
+  m_stat.semi_transparency = static_cast<SemiTransparency>((word >> 5) & 3);
+  m_stat.texture_color_depth = static_cast<TextureColorDepth>((word >> 7) & 3);
+  m_stat.dither_enable = ((word >> 9) & 1) != 0;
+  m_stat.can_draw_to_display_area = ((word >> 10) & 1) != 0;
+  m_stat.texture_disable = ((word >> 11) & 1) != 0;
+}
+
+ALWAYS_INLINE void GPU::SetTextureWindow(u32 word) {
+  m_texture_window_mask.x = static_cast<s32>(word & 0x1F);
+  m_texture_window_mask.y = static_cast<s32>((word >> 5) & 0x1F);
+  m_texture_window_offset.x = static_cast<s32>((word >> 10) & 0x1F);
+  m_texture_window_offset.y = static_cast<s32>((word >> 15) & 0x1F);
+}
+
+ALWAYS_INLINE void GPU::SetDrawingAreaStart(u32 word) {
+  m_drawing_area_start.x = static_cast<s32>(word & 0x3FF);
+  m_drawing_area_start.y = static_cast<s32>((word >> 10) & 0x3FF);
+}
+
+ALWAYS_INLINE void GPU::SetDrawingAreaEnd(u32 word) {
+  m_drawing_area_end.x = static_cast<s32>(word & 0x3FF);
+  m_drawing_area_end.y = static_cast<s32>((word >> 10) & 0x3FF);
+}
+
+ALWAYS_INLINE void GPU::SetDrawingOffset(u32 word) {
+  m_drawing_offset.x = Common::SignExtend<11>(word & 0x7FF);
+  m_drawing_offset.y = Common::SignExtend<11>((word >> 11) & 0x7FF);
+}
+
+ALWAYS_INLINE void GPU::SetMaskBit(u32 word) {
+  m_stat.set_mask_while_drawing = (word & 1) != 0;
+  m_stat.check_mask_before_drawing = (word & 2) != 0;
+}
+
+ALWAYS_INLINE void GPU::SoftReset() {
+  m_gp0_state = GP0State::WaitingForCommand{};
+  m_stat.bits = 0;
+  m_texture_window_mask = {0, 0};
+  m_texture_window_offset = {0, 0};
+  m_drawing_area_start = {0, 0};
+  m_drawing_area_end = {0, 0};
+  m_drawing_offset = {0, 0};
+  m_display_vram_start = {0, 0};
+  m_display_start = {0x200, 0x10};
+  m_display_end = {0xC00, 0x100};
+}
+
+ALWAYS_INLINE void GPU::ResetCommandBuffer() {
+  m_gp0_state = GP0State::WaitingForCommand{};
+}
+
+ALWAYS_INLINE void GPU::AcknowledgeInterrupt() {
+  m_stat.interrupt_request = false;
+}
+
+ALWAYS_INLINE void GPU::SetDisplayEnable(u32 word) {
+  m_stat.display_disable = (word & 1) != 0;
+}
+
+ALWAYS_INLINE void GPU::SetDMADirection(u32 word) {
+  m_stat.dma_direction = static_cast<DMADirection>(word & 3);
+}
+
+ALWAYS_INLINE void GPU::SetDisplayVRAMStart(u32 word) {
+  m_display_vram_start.x = static_cast<s16>(word & 0x3FE);
+  m_display_vram_start.y = static_cast<s16>((word >> 10) & 0x1FF);
+}
+
+ALWAYS_INLINE void GPU::SetDisplayRangeHorizontal(u32 word) {
+  m_display_start.x = static_cast<s16>(word & 0xFFF);
+  m_display_end.x = static_cast<s16>((word >> 12) & 0xFFF);
+}
+
+ALWAYS_INLINE void GPU::SetDisplayRangeVertical(u32 word) {
+  m_display_start.y = static_cast<s16>(word & 0x3FF);
+  m_display_end.y = static_cast<s16>((word >> 10) & 0x3FF);
+}
+
+ALWAYS_INLINE void GPU::SetDisplayMode(u32 word) {
+  m_stat.horizontal_resolution_1 = word & 3;
+  m_stat.horizontal_resolution_2 = (word >> 6) & 1;
+  m_stat.vertical_resolution =
+      static_cast<VerticalResolution>(((word >> 2) & 1) != 0);
+  m_stat.video_mode = static_cast<VideoMode>(((word >> 3) & 1) != 0);
+  m_stat.display_area_color_depth =
+      static_cast<DisplayAreaColorDepth>(((word >> 4) & 1) != 0);
+  m_stat.vertical_interlace = ((word >> 5) & 1) != 0;
+  if (((word >> 7) & 1) != 0) {
+    spdlog::error("GPU: Unsupported display mode");
+    std::abort();
+  }
+}
+
+ALWAYS_INLINE void GPU::ReadInternalRegister(u8 reg_index) {
+  switch (reg_index) {
+  case 0x0:
+  case 0x1:
+  case 0x6:
+  case 0x9:
+  case 0xA:
+  case 0xB:
+  case 0xC:
+  case 0xD:
+  case 0xE:
+  case 0xF:
+    // Old value in GPUREAD remains unchanged
+    return;
+  case 0x2:
+    spdlog::error("GPU {}: Unimplemented GPUREAD Read Texture Window setting",
+                  __func__);
+    std::abort();
+  case 0x3:
+    spdlog::error("GPU {}: Unimplemented GPUREAD Read Draw area top left",
+                  __func__);
+    std::abort();
+  case 0x4:
+    spdlog::error("GPU {}: Unimplemented GPUREAD Read Draw area bottom right",
+                  __func__);
+    std::abort();
+  case 0x5:
+    spdlog::error("GPU {}: Unimplemented GPUREAD Read Draw offset", __func__);
+    std::abort();
+  case 0x7:
+    // // GPU Version
+    m_gpuread_latch = 0x00000002;
+    break;
+  default:
+    spdlog::error(
+        "GPU: {}: Unimplemented Read GPU internal register reg_index={:02x}",
+        __func__, reg_index);
+    std::abort();
+  }
 }
 
 } // namespace Core::GPU
