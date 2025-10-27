@@ -7,20 +7,20 @@
 #include "common/types.hpp"
 #include "core/gpu.hpp"
 
-namespace Core::DMA {
+namespace Core::Dma {
 
 enum : u32 {
   CHANNEL_COUNT = 7,
 };
 
 enum class Port : u32 {
-  MDECin = 0,
-  MDECout = 1,
-  GPU = 2,
-  CDROM = 3,
-  SPU = 4,
-  PIO = 5,
-  OTC = 6,
+  MdecIn = 0,
+  MdecOut = 1,
+  Gpu = 2,
+  Cdrom = 3,
+  Spu = 4,
+  Pio = 5,
+  Otc = 6,
 };
 
 union ControlRegister {
@@ -81,8 +81,8 @@ enum class SyncMode : u32 {
 };
 
 enum class TransferDirection : u32 {
-  ToRAM = 0,
-  FromRAM = 1,
+  ToRam = 0,
+  FromRam = 1,
 };
 
 union ChannelControlRegister {
@@ -104,7 +104,7 @@ union BlockControlRegister {
   union {
     BitField<0, 16, u32> word_count;
 
-    [[nodiscard]] u32 GetWordCount() const {
+    [[nodiscard]] u32 WordCount() const {
       return (word_count == 0) ? 0x10000 : word_count.Value();
     }
   } manual;
@@ -113,11 +113,11 @@ union BlockControlRegister {
     BitField<0, 16, u32> block_size;
     BitField<16, 16, u32> block_count;
 
-    [[nodiscard]] u32 GetBlockSize() const {
+    [[nodiscard]] u32 BlockSize() const {
       return (block_size == 0) ? 0x10000 : block_size.Value();
     }
 
-    [[nodiscard]] u32 GetBlockCount() const {
+    [[nodiscard]] u32 BlockCount() const {
       return (block_count == 0) ? 0x10000 : block_count.Value();
     }
   } request;
@@ -131,7 +131,7 @@ struct Channel {
   [[nodiscard]] bool IsActive() const {
     return channel_control.started_or_busy &&
            (channel_control.sync_mode == SyncMode::Manual
-                ? channel_control.force_start
+                ? channel_control.force_start.Value()
                 : true);
   }
 
@@ -141,24 +141,24 @@ struct Channel {
   }
 };
 
-struct DMAControl {
+struct DmaControl {
   std::array<Channel, CHANNEL_COUNT> channels{};
   ControlRegister dpcr{0x07654321};
   InterruptRegister dicr{};
 };
 
 template <Port port>
-void Transfer(DMAControl& dma, GPU::GPU& gpu, std::span<u8> ram) noexcept;
+void Transfer(DmaControl& dma, Gpu::Gpu& gpu, std::span<u8> ram) noexcept;
 
-using TransferFn = void (*)(DMAControl&, GPU::GPU&, std::span<u8>);
+using TransferFn = void (*)(DmaControl&, Gpu::Gpu&, std::span<u8>);
 inline constexpr std::array<TransferFn, CHANNEL_COUNT> CHANNEL_HANDLERS = {{
-    &Transfer<Port::MDECin>,
-    &Transfer<Port::MDECout>,
-    &Transfer<Port::GPU>,
-    &Transfer<Port::CDROM>,
-    &Transfer<Port::SPU>,
-    &Transfer<Port::PIO>,
-    &Transfer<Port::OTC>,
+    &Transfer<Port::MdecIn>,
+    &Transfer<Port::MdecOut>,
+    &Transfer<Port::Gpu>,
+    &Transfer<Port::Cdrom>,
+    &Transfer<Port::Spu>,
+    &Transfer<Port::Pio>,
+    &Transfer<Port::Otc>,
 }};
 
-} // namespace Core::DMA
+} // namespace Core::Dma

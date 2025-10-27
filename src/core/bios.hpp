@@ -6,7 +6,7 @@
 
 #include "common/types.hpp"
 
-namespace Core::BIOS {
+namespace Core::Bios {
 
 struct Image {
   std::vector<u8> data;
@@ -14,7 +14,7 @@ struct Image {
 
 [[nodiscard]] std::optional<Image> FromFile(const std::filesystem::path& file);
 
-struct __attribute__((packed)) EXEHeader {
+struct __attribute__((packed)) ExeHeader {
   std::array<char, 8> ascii_id;         // "PS-X EXE"
   std::array<char, 8> pad;              // Zerofill
   u32 initial_pc;                       // Initial program counter
@@ -30,8 +30,8 @@ struct __attribute__((packed)) EXEHeader {
   std::array<u32, 5> reserved;          // Reserved for A(43h) Function
   std::array<char, 0x7b4> ascii_marker; // ASCII Marker
 };
-static_assert(sizeof(EXEHeader) == 2048);
-static_assert(std::is_trivially_copyable_v<EXEHeader>);
-static_assert(std::is_standard_layout_v<EXEHeader>);
+static_assert(sizeof(ExeHeader) == 2048);
+static_assert(std::is_trivially_copyable_v<ExeHeader>);
+static_assert(std::is_standard_layout_v<ExeHeader>);
 
-} // namespace Core::BIOS
+} // namespace Core::Bios

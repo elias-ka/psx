@@ -7,17 +7,17 @@
 
 namespace Core {
 
-namespace MIPS {
+namespace Mips {
 class Interpreter;
-} // namespace MIPS
+} // namespace Mips
 
-namespace BIOS {
+namespace Bios {
 struct Image;
-} // namespace BIOS
+} // namespace Bios
 
-namespace GPU {
-class GPU;
-} // namespace GPU
+namespace Gpu {
+class Gpu;
+} // namespace Gpu
 
 enum : u32 {
   BIOS_BASE = 0x1FC00000,
@@ -54,7 +54,7 @@ enum : u32 {
 
 class System {
 public:
-  explicit System(BIOS::Image bios);
+  explicit System(Bios::Image bios);
   ~System();
 
   System(const System&) = delete;
@@ -63,8 +63,8 @@ public:
   System(System&&) = delete;
   System& operator=(System&&) = delete;
 
-  MIPS::Interpreter& GetInterpreter() const noexcept;
-  GPU::GPU& GetGPU() const noexcept;
+  Mips::Interpreter& Interpreter() const noexcept;
+  Gpu::Gpu& Gpu() const noexcept;
 
   [[nodiscard]] u32 ReadMemory32(u32 addr) const noexcept;
   [[nodiscard]] u16 ReadMemory16(u32 addr) const noexcept;
@@ -76,8 +76,8 @@ public:
 
   void RunFrame() const noexcept;
 
-  void SideloadEXE(std::span<const u8> exe) const noexcept;
-  void CheckForTTYOutput() const noexcept;
+  void SideloadExe(std::span<const u8> exe) const noexcept;
+  void CheckForTtyOutput() const noexcept;
 
 private:
   struct Impl;

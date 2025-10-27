@@ -7,7 +7,7 @@
 #include "common/filesystem.hpp"
 #include "core/system.hpp"
 
-namespace Core::BIOS {
+namespace Core::Bios {
 
 std::optional<Image> FromFile(const std::filesystem::path& file) {
   const auto file_size = std::filesystem::file_size(file);
@@ -16,11 +16,11 @@ std::optional<Image> FromFile(const std::filesystem::path& file) {
                   file_size / 1024);
     return {};
   }
-  const auto data = Common::FS::ReadBinaryFile(file);
+  const auto data = Common::Fs::ReadBinaryFile(file);
   if (!data) {
     return {};
   }
   return Image{*data};
 }
 
-} // namespace Core::BIOS
+} // namespace Core::Bios

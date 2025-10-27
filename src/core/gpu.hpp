@@ -11,7 +11,7 @@
 #include "common/types.hpp"
 #include "core/gpu_registers.hpp"
 
-namespace Core::GPU {
+namespace Core::Gpu {
 
 enum : u32 {
   VRAM_WIDTH = 1024,
@@ -19,7 +19,7 @@ enum : u32 {
   VRAM_SIZE = VRAM_WIDTH * VRAM_HEIGHT,
 };
 
-struct VRAMCopyFields {
+struct VramCopyFields {
   glm::u16vec2 vram_dest{};
   glm::u16vec2 copy_size{};
   glm::u16vec2 curr_pos{};
@@ -31,12 +31,12 @@ enum class RenderCommand {
   RenderPolygon,
   RenderLine,
   RenderRectangle,
-  VRAMToVRAMBlit,
-  CPUToVRAMBlit,
-  VRAMToCPUBlit
+  VRAMToVRAMCopy,
+  CPUToVRAMCopy,
+  VRAMToCPUCopy
 };
 
-namespace GP0State {
+namespace Gp0State {
 struct WaitingForCommand {};
 struct ReceivingArguments {
   RenderCommand cmd{};
@@ -44,14 +44,14 @@ struct ReceivingArguments {
   u32 args_remaining{};
 };
 struct ReceivingData {
-  VRAMCopyFields copy_fields{};
+  VramCopyFields copy_fields{};
 };
 struct SendingData {
-  VRAMCopyFields copy_fields{};
+  VramCopyFields copy_fields{};
 };
 using Variant = std::variant<WaitingForCommand, ReceivingArguments,
                              ReceivingData, SendingData>;
-} // namespace GP0State
+} // namespace Gp0State
 
 enum class RectangleSize {
   Variable = 0,
@@ -89,15 +89,17 @@ struct Color {
   }
 };
 
-class GPU {
+class Gpu {
 public:
-  [[nodiscard]] u32 ReadGP0() noexcept;
-  [[nodiscard]] u32 ReadGP1() noexcept;
+  Gpu() = default;
 
-  void WriteGP0(u32 word) noexcept;
-  void WriteGP1(u32 word) noexcept;
+  [[nodiscard]] u32 ReadGp0() noexcept;
+  [[nodiscard]] u32 ReadGp1() const noexcept;
 
-  const std::array<u16, VRAM_SIZE>& GetVRAM() const noexcept {
+  void WriteGp0(u32 word) noexcept;
+  void WriteGp1(u32 word) noexcept;
+
+  const std::array<u16, VRAM_SIZE>& Vram() const noexcept {
     static constexpr std::array<u16, VRAM_SIZE> EMPTY_VRAM{};
     if (m_stat.display_disable) {
       return EMPTY_VRAM;
@@ -106,24 +108,28 @@ public:
   }
 
 private:
-  enum class IsTextured { No, Yes };
-  enum class IsTransparent { No, Yes };
+  enum class IsTextured : bool { No, Yes };
+  enum class IsTransparent : bool { No, Yes };
+  enum class IsRawTexture : bool { No, Yes };
 
   u16 GetPixel(u32 x, u32 y) const;
   void SetPixel(u32 x, u32 y, u16 color);
 
-  GP0State::Variant HandleGP0Command(u32 word);
-  GP0State::Variant HandleRenderCommand(RenderCommand cmd);
+  u16 GetTexel(glm::ivec2 texcoord, glm::ivec2 clut,
+               TextureColorDepth dept) const;
 
-  VRAMCopyFields InitializeDMA() const;
-  void ProcessVRAMToVRAMDMA();
-  GP0State::Variant ProcessCPUToVRAMCopy(u32 word, VRAMCopyFields& fields);
-  u32 ProcessVRAMToCPUDMA(VRAMCopyFields& fields);
+  Gp0State::Variant HandleGp0Command(u32 word);
+  Gp0State::Variant HandleRenderCommand(RenderCommand cmd);
+
+  VramCopyFields InitializeDma() const;
+  void ProcessVramToVramCopy();
+  Gp0State::Variant ProcessCpuToVramCopy(u32 word, VramCopyFields& fields);
+  u32 ProcessVramToCpuCopy(VramCopyFields& fields);
 
   void QuickFill(const RenderCommandBits& cmd);
-  template <IsTextured, IsTransparent>
+  template <IsTextured, IsRawTexture, IsTransparent>
   void RenderRectangle(const RenderCommandBits& cmd);
-  template <IsTextured, IsTransparent>
+  template <IsTextured, IsRawTexture, IsTransparent>
   void RasterizePixel(u32 x, u32 y, u16 color, glm::ivec2 clut_index,
                       glm::ivec2 texcoord);
 
@@ -138,8 +144,8 @@ private:
   void ResetCommandBuffer();
   void AcknowledgeInterrupt();
   void SetDisplayEnable(u32 word);
-  void SetDMADirection(u32 word);
-  void SetDisplayVRAMStart(u32 word);
+  void SetDmaDirection(u32 word);
+  void SetDisplayVramStart(u32 word);
   void SetDisplayRangeHorizontal(u32 word);
   void SetDisplayRangeVertical(u32 word);
   void SetDisplayMode(u32 word);
@@ -148,20 +154,20 @@ private:
 
   std::array<u16, VRAM_SIZE> m_vram{};
   std::array<u32, 16> m_gp0_cmd{};
-  GP0State::Variant m_gp0_state{GP0State::WaitingForCommand{}};
+  Gp0State::Variant m_gp0_state{Gp0State::WaitingForCommand{}};
 
   u32 m_gpuread{};
   std::optional<u32> m_gpuread_latch;
 
-  GPUSTAT m_stat{.bits = 0x14802000};
-  glm::ivec2 m_texture_window_mask;
-  glm::ivec2 m_texture_window_offset;
-  glm::ivec2 m_drawing_area_start;
-  glm::ivec2 m_drawing_area_end;
-  glm::ivec2 m_drawing_offset;
-  glm::ivec2 m_display_vram_start;
-  glm::ivec2 m_display_start;
-  glm::ivec2 m_display_end;
+  GpuStat m_stat{.bits = 0x14802000};
+  glm::ivec2 m_texture_window_mask{};
+  glm::ivec2 m_texture_window_offset{};
+  glm::ivec2 m_drawing_area_start{};
+  glm::ivec2 m_drawing_area_end{};
+  glm::ivec2 m_drawing_offset{};
+  glm::ivec2 m_display_vram_start{};
+  glm::ivec2 m_display_start{};
+  glm::ivec2 m_display_end{};
 };
 
-} // namespace Core::GPU
+} // namespace Core::Gpu

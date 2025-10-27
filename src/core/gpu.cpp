@@ -1,30 +1,30 @@
 #include "core/gpu.hpp"
 
 #include <glm/common.hpp>
+#include <glm/vec2.hpp>
 
 #include <algorithm>
-#include <cstddef>
 #include <cstring>
 
+#include "common/bit_ops.hpp"
 #include "common/defs.hpp"
-#include "common/numeric.hpp"
 #include "common/types.hpp"
 #include "common/variant_helper.hpp"
 #include "core/gpu_registers.hpp"
 
-namespace Core::GPU {
+namespace Core::Gpu {
 
-u32 GPU::ReadGP0() noexcept {
-  if (auto* state = std::get_if<GP0State::SendingData>(&m_gp0_state); state) {
-    m_gpuread = ProcessVRAMToCPUDMA(state->copy_fields);
+u32 Gpu::ReadGp0() noexcept {
+  if (auto* state = std::get_if<Gp0State::SendingData>(&m_gp0_state); state) {
+    m_gpuread = ProcessVramToCpuCopy(state->copy_fields);
   } else if (m_gpuread_latch.has_value()) {
     m_gpuread = *std::exchange(m_gpuread_latch, std::nullopt);
   }
   return m_gpuread;
 }
 
-u32 GPU::ReadGP1() noexcept {
-  GPUSTAT ret = m_stat;
+u32 Gpu::ReadGp1() const noexcept {
+  GpuStat ret = m_stat;
   ret.ready_to_receive_cmd = true;
   ret.ready_to_receive_dma = true;
   ret.ready_to_send_vram = true;
@@ -32,43 +32,41 @@ u32 GPU::ReadGP1() noexcept {
   return ret.bits;
 }
 
-void GPU::WriteGP0(u32 word) noexcept {
-  const auto visitor = Common::Overloads{
-      [&](GP0State::WaitingForCommand& /*unused*/) -> GP0State::Variant {
+void Gpu::WriteGp0(u32 word) noexcept {
+  m_gp0_state = Common::Match(
+      m_gp0_state,
+      [&](Gp0State::WaitingForCommand& /*unused*/) -> Gp0State::Variant {
         m_gp0_cmd[0] = word;
-        return HandleGP0Command(word);
+        return HandleGp0Command(word);
       },
 
-      [&](GP0State::ReceivingArguments& state) -> GP0State::Variant {
+      [&](const Gp0State::ReceivingArguments& state) -> Gp0State::Variant {
         m_gp0_cmd[state.arg_idx] = word;
 
-        const u32 remaining = state.args_remaining - 1;
+        const u32 args_remaining = state.args_remaining - 1;
 
-        if (remaining == 0) {
+        if (args_remaining == 0) {
           return HandleRenderCommand(state.cmd);
         }
 
-        return GP0State::ReceivingArguments{
+        return Gp0State::ReceivingArguments{
             .cmd = state.cmd,
             .arg_idx = state.arg_idx + 1,
-            .args_remaining = remaining,
+            .args_remaining = args_remaining,
         };
       },
 
-      [&](GP0State::ReceivingData& state) -> GP0State::Variant {
-        return ProcessCPUToVRAMCopy(word, state.copy_fields);
+      [&](Gp0State::ReceivingData& state) -> Gp0State::Variant {
+        return ProcessCpuToVramCopy(word, state.copy_fields);
       },
 
-      [&](GP0State::SendingData& /*unused*/) -> GP0State::Variant {
+      [&](Gp0State::SendingData& /*unused*/) -> Gp0State::Variant {
         spdlog::error("GPU: Attempted to write to GP0 during VRAM-to-CPU DMA");
         std::abort();
-      },
-  };
-
-  m_gp0_state = std::visit(visitor, m_gp0_state);
+      });
 }
 
-void GPU::WriteGP1(u32 word) noexcept {
+void Gpu::WriteGp1(u32 word) noexcept {
   // spdlog::debug("GPU: GP1 {:08x}", word);
   const u8 opcode = (word >> 24) & 0x3F;
   switch (opcode) {
@@ -85,10 +83,10 @@ void GPU::WriteGP1(u32 word) noexcept {
     SetDisplayEnable(word);
     break;
   case 0x04:
-    SetDMADirection(word);
+    SetDmaDirection(word);
     break;
   case 0x05:
-    SetDisplayVRAMStart(word);
+    SetDisplayVramStart(word);
     break;
   case 0x06:
     SetDisplayRangeHorizontal(word);
@@ -125,18 +123,18 @@ void GPU::WriteGP1(u32 word) noexcept {
   }
 }
 
-GP0State::Variant GPU::HandleGP0Command(u32 word) {
+Gp0State::Variant Gpu::HandleGp0Command(u32 word) {
   switch (static_cast<u8>(word >> 29)) {
   case 0: {
     switch (static_cast<u8>(word >> 24)) {
     case 0x00:
-      return GP0State::WaitingForCommand{};
+      return Gp0State::WaitingForCommand{};
     case 0x01:
       spdlog::error("GPU: {}: texture cache clear", __func__);
       std::abort();
-      return GP0State::WaitingForCommand{};
+      return Gp0State::WaitingForCommand{};
     case 0x02:
-      return GP0State::ReceivingArguments{
+      return Gp0State::ReceivingArguments{
           .cmd = RenderCommand::QuickFill,
           .arg_idx = 1,
           .args_remaining = 2,
@@ -163,7 +161,7 @@ GP0State::Variant GPU::HandleGP0Command(u32 word) {
 
   case 3: {
     const RenderCommandBits bits{word};
-    return GP0State::ReceivingArguments{
+    return Gp0State::ReceivingArguments{
         .cmd = RenderCommand::RenderRectangle,
         .arg_idx = 1,
         .args_remaining =
@@ -172,22 +170,22 @@ GP0State::Variant GPU::HandleGP0Command(u32 word) {
   }
 
   case 4:
-    return GP0State::ReceivingArguments{
-        .cmd = RenderCommand::VRAMToVRAMBlit,
+    return Gp0State::ReceivingArguments{
+        .cmd = RenderCommand::VRAMToVRAMCopy,
         .arg_idx = 1,
         .args_remaining = 3,
     };
 
   case 5:
-    return GP0State::ReceivingArguments{
-        .cmd = RenderCommand::CPUToVRAMBlit,
+    return Gp0State::ReceivingArguments{
+        .cmd = RenderCommand::CPUToVRAMCopy,
         .arg_idx = 1,
         .args_remaining = 2,
     };
 
   case 6:
-    return GP0State::ReceivingArguments{
-        .cmd = RenderCommand::VRAMToCPUBlit,
+    return Gp0State::ReceivingArguments{
+        .cmd = RenderCommand::VRAMToCPUCopy,
         .arg_idx = 1,
         .args_remaining = 2,
     };
@@ -215,7 +213,7 @@ GP0State::Variant GPU::HandleGP0Command(u32 word) {
     default:
       break;
     }
-    return GP0State::WaitingForCommand{};
+    return Gp0State::WaitingForCommand{};
   }
   default:
     spdlog::error("GPU: {}: Unhandled GP0 command {:08x}", __func__, word);
@@ -223,13 +221,13 @@ GP0State::Variant GPU::HandleGP0Command(u32 word) {
   }
 }
 
-GP0State::Variant GPU::HandleRenderCommand(RenderCommand cmd) {
+Gp0State::Variant Gpu::HandleRenderCommand(RenderCommand cmd) {
   const auto cmd_bits = RenderCommandBits{m_gp0_cmd[0]};
 
   switch (cmd) {
   case RenderCommand::QuickFill: {
     QuickFill(cmd_bits);
-    return GP0State::WaitingForCommand{};
+    return Gp0State::WaitingForCommand{};
   }
 
   case RenderCommand::RenderPolygon: {
@@ -246,40 +244,45 @@ GP0State::Variant GPU::HandleRenderCommand(RenderCommand cmd) {
     // FIXME: Figure out a better way to handle this as it'll get even worse.
     if (cmd_bits.is_semi_transparent) {
       if (cmd_bits.is_textured) {
-        RenderRectangle<IsTextured::Yes, IsTransparent::Yes>(cmd_bits);
+        if (cmd_bits.texture_mode == TextureMode::Raw) {
+          RenderRectangle<IsTextured::Yes, IsRawTexture::Yes,
+                          IsTransparent::Yes>(cmd_bits);
+        }
+        RenderRectangle<IsTextured::Yes, IsRawTexture::No, IsTransparent::Yes>(
+            cmd_bits);
       } else {
-        RenderRectangle<IsTextured::No, IsTransparent::Yes>(cmd_bits);
+        RenderRectangle<IsTextured::No, IsRawTexture::No, IsTransparent::Yes>(
+            cmd_bits);
       }
     } else {
-      RenderRectangle<IsTextured::No, IsTransparent::No>(cmd_bits);
+      RenderRectangle<IsTextured::No, IsRawTexture::No, IsTransparent::No>(
+          cmd_bits);
     }
-    return GP0State::WaitingForCommand{};
+    return Gp0State::WaitingForCommand{};
   }
 
-  case RenderCommand::VRAMToVRAMBlit: {
-    ProcessVRAMToVRAMDMA();
-    return GP0State::WaitingForCommand{};
+  case RenderCommand::VRAMToVRAMCopy: {
+    ProcessVramToVramCopy();
+    return Gp0State::WaitingForCommand{};
   }
 
-  case RenderCommand::CPUToVRAMBlit: {
-    return GP0State::ReceivingData{.copy_fields = InitializeDMA()};
+  case RenderCommand::CPUToVRAMCopy: {
+    return Gp0State::ReceivingData{.copy_fields = InitializeDma()};
   }
 
-  case RenderCommand::VRAMToCPUBlit: {
-    return GP0State::SendingData{.copy_fields = InitializeDMA()};
+  case RenderCommand::VRAMToCPUCopy: {
+    return Gp0State::SendingData{.copy_fields = InitializeDma()};
   }
   }
 }
 
-namespace {
-glm::u16vec2 UnpackCoord(u32 word) {
+static glm::u16vec2 UnpackCoord(u32 word) {
   const auto x = word & 0x3FF;
   const auto y = (word >> 16) & 0x1FF;
   return {x, y};
 };
-}; // namespace
 
-VRAMCopyFields GPU::InitializeDMA() const {
+VramCopyFields Gpu::InitializeDma() const {
   glm::u16vec2 copy_size = UnpackCoord(m_gp0_cmd[2]);
   if (copy_size.x == 0) {
     copy_size.x = 1024;
@@ -288,7 +291,7 @@ VRAMCopyFields GPU::InitializeDMA() const {
     copy_size.y = 512;
   }
 
-  return VRAMCopyFields{
+  return VramCopyFields{
       .vram_dest = UnpackCoord(m_gp0_cmd[1]),
       .copy_size = copy_size,
       .curr_pos = {0, 0},
@@ -297,7 +300,7 @@ VRAMCopyFields GPU::InitializeDMA() const {
   };
 }
 
-void GPU::ProcessVRAMToVRAMDMA() {
+void Gpu::ProcessVramToVramCopy() {
   const glm::u16vec2 src = UnpackCoord(m_gp0_cmd[1]);
   const glm::u16vec2 dst = UnpackCoord(m_gp0_cmd[2]);
 
@@ -316,7 +319,7 @@ void GPU::ProcessVRAMToVRAMDMA() {
   }
 }
 
-GP0State::Variant GPU::ProcessCPUToVRAMCopy(u32 word, VRAMCopyFields& fields) {
+Gp0State::Variant Gpu::ProcessCpuToVramCopy(u32 word, VramCopyFields& fields) {
   for (int i = 0; i < 2; ++i) {
     const u16 halfword = word >> (16 * i);
     const size_t vram_x = (fields.vram_dest.x + fields.curr_pos.x) & 0x3FF;
@@ -330,19 +333,19 @@ GP0State::Variant GPU::ProcessCPUToVRAMCopy(u32 word, VRAMCopyFields& fields) {
       fields.curr_pos.x = 0;
 
       if (++fields.curr_pos.y == fields.copy_size.y) {
-        return GP0State::WaitingForCommand{};
+        return Gp0State::WaitingForCommand{};
       }
     }
   }
 
   if (fields.halfwords_remaining == 0) {
-    return GP0State::WaitingForCommand{};
+    return Gp0State::WaitingForCommand{};
   }
 
-  return GP0State::ReceivingData{fields};
+  return Gp0State::ReceivingData{fields};
 }
 
-u32 GPU::ProcessVRAMToCPUDMA(VRAMCopyFields& fields) {
+u32 Gpu::ProcessVramToCpuCopy(VramCopyFields& fields) {
   u32 word{};
 
   for (int i = 0; i < 2; ++i) {
@@ -365,25 +368,23 @@ u32 GPU::ProcessVRAMToCPUDMA(VRAMCopyFields& fields) {
   }
 
   if (fields.halfwords_remaining == 0) {
-    m_gp0_state = GP0State::WaitingForCommand{};
+    m_gp0_state = Gp0State::WaitingForCommand{};
   } else {
-    m_gp0_state = GP0State::SendingData(fields);
+    m_gp0_state = Gp0State::SendingData(fields);
   }
 
   return word;
 }
 
-namespace {
-u16 RGB24To15(u32 color) {
+static u16 RGB24To15(u32 color) {
   const u8 r5 = ((color >> 0) & 0xFF) >> 3;
   const u8 g5 = ((color >> 8) & 0xFF) >> 3;
   const u8 b5 = ((color >> 16) & 0xFF) >> 3;
 
   return r5 | (g5 << 5) | (b5 << 10);
 }
-} // namespace
 
-void GPU::QuickFill(const RenderCommandBits& cmd) {
+void Gpu::QuickFill(const RenderCommandBits& cmd) {
   const glm::uvec2 pos = {(m_gp0_cmd[1] & 0xFFFF) & 0x3F0,
                           (m_gp0_cmd[1] >> 16) & 0x1FF};
   const glm::uvec2 size = {(((m_gp0_cmd[2] & 0xFFFF) & 0x3FF) + 0x0F) & ~0x0F,
@@ -393,23 +394,22 @@ void GPU::QuickFill(const RenderCommandBits& cmd) {
 
   for (u32 y = pos.y; y < (pos.y + size.y); ++y) {
     for (u32 x = pos.x; x < (pos.x + size.x); ++x) {
-      if ((0 <= x && x < VRAM_WIDTH) && (0 <= y && y < VRAM_HEIGHT)) {
+      if (x < VRAM_WIDTH && y < VRAM_HEIGHT) {
         SetPixel(x, y, color);
       }
     }
   }
 }
 
-namespace {
-std::pair<glm::ivec2, glm::ivec2> UnpackCLUTIndexAndUV(u32 word) {
+static std::pair<glm::ivec2, glm::ivec2> UnpackClutIndexAndUv(u32 word) {
   const glm::ivec2 clut_index = {(((word >> 16)) & 0x3F) << 4, (word >> 16)};
   const glm::ivec2 uv = {word & 0xFF, (word >> 8) & 0xFF};
   return {clut_index, uv};
 };
-}; // namespace
 
-template <GPU::IsTextured textured, GPU::IsTransparent transparent>
-void GPU::RenderRectangle(const RenderCommandBits& cmd) {
+template <Gpu::IsTextured textured, Gpu::IsRawTexture raw_texture,
+          Gpu::IsTransparent transparent>
+void Gpu::RenderRectangle(const RenderCommandBits& cmd) {
   const glm::ivec2 pos = {Common::SignExtend<11>(m_gp0_cmd[1]),
                           Common::SignExtend<11>(m_gp0_cmd[1] >> 16)};
 
@@ -439,29 +439,69 @@ void GPU::RenderRectangle(const RenderCommandBits& cmd) {
 
   const u16 color = RGB24To15(cmd.first_vertex_color);
 
+  [[maybe_unused]] glm::ivec2 clut{};
+  [[maybe_unused]] glm::ivec2 uv{};
+  if constexpr (textured == IsTextured::Yes) {
+    std::tie(clut, uv) = UnpackClutIndexAndUv(m_gp0_cmd[3]);
+  }
+
   for (s32 y = start.y; y <= end.y; ++y) {
     for (s32 x = start.x; x <= end.x; ++x) {
-      if constexpr (textured == IsTextured::Yes) {
-        const auto [clut_index, uv] = UnpackCLUTIndexAndUV(m_gp0_cmd[3]);
-        RasterizePixel<textured, transparent>(x, y, color, clut_index, uv);
-      } else {
-        RasterizePixel<textured, transparent>(x, y, color, {}, {});
-      }
+      RasterizePixel<textured, raw_texture, transparent>(x, y, color, clut, uv);
     }
   }
-} // namespace Core::GPU
+}
 
-ALWAYS_INLINE u16 GPU::GetPixel(u32 x, u32 y) const {
+FORCE_INLINE u16 Gpu::GetPixel(u32 x, u32 y) const {
   return m_vram[(y * VRAM_WIDTH) + x];
 }
 
-ALWAYS_INLINE void GPU::SetPixel(u32 x, u32 y, u16 color) {
+FORCE_INLINE void Gpu::SetPixel(u32 x, u32 y, u16 color) {
   m_vram[(y * VRAM_WIDTH) + x] = color;
 }
 
-namespace {
-u16 ApplySemiTransparency(u16 back_color, u16 front_color,
-                          SemiTransparency mode) {
+u16 Gpu::GetTexel(glm::ivec2 texcoord, glm::ivec2 clut,
+                  TextureColorDepth depth) const {
+  const s32 off_x = m_texture_window_offset.x;
+  const s32 off_y = m_texture_window_offset.y;
+  const s32 mask_x = m_texture_window_mask.x;
+  const s32 mask_y = m_texture_window_mask.y;
+
+  texcoord.x = (texcoord.x & ~mask_x) | (off_x & mask_x);
+  texcoord.y = (texcoord.y & ~mask_y) | (off_y & mask_y);
+
+  const u32 base_x = m_stat.TexturePageBaseX();
+  const u32 base_y = m_stat.TexturePageBaseY();
+
+  switch (depth) {
+  case TextureColorDepth::Bits4: {
+    const u16 tex_x = (base_x + (texcoord.x / 4)) % VRAM_WIDTH;
+    const u16 tex_y = (base_y + texcoord.y) % VRAM_HEIGHT;
+    const u16 texel = GetPixel(tex_x, tex_y);
+    const u16 palette_index = (texel >> (texcoord.x & 3) * 4) & 0xF;
+    return GetPixel(clut.x + palette_index, clut.y);
+  }
+  case TextureColorDepth::Bits8: {
+    const u16 tex_x = (base_x + (texcoord.x / 2)) % VRAM_WIDTH;
+    const u16 tex_y = (base_y + texcoord.y) % VRAM_HEIGHT;
+    const u16 texel = GetPixel(tex_x, tex_y);
+    const u16 palette_index = (texel >> (texcoord.x & 1) * 8) & 0xFF;
+    return GetPixel(clut.x + palette_index, clut.y);
+  }
+  case TextureColorDepth::Bits15: {
+    const u16 tex_x = (base_x + texcoord.x) % VRAM_WIDTH;
+    const u16 tex_y = (base_y + texcoord.y) % VRAM_HEIGHT;
+    return GetPixel(tex_x, tex_y);
+  }
+  default: {
+    spdlog::error("GPU: {}: Invalid TextureColorDepth value", __func__);
+    std::abort();
+  }
+  }
+}
+
+static u16 ApplySemiTransparency(u16 back_color, u16 front_color,
+                                 SemiTransparency mode) {
   // FIXME: I think these calculations should be done in RGB24 instead of RGB15.
   const s32 br = (back_color >> 0) & 0x1F;
   const s32 bg = (back_color >> 5) & 0x1F;
@@ -500,36 +540,24 @@ u16 ApplySemiTransparency(u16 back_color, u16 front_color,
 
   return (r & 0x1F) | ((g & 0x1F) << 5) | ((b & 0x1F) << 10);
 }
-} // namespace
 
-template <GPU::IsTextured is_textured, GPU::IsTransparent is_transparent>
-void GPU::RasterizePixel(u32 x, u32 y, u16 color, glm::ivec2 clut_index,
+template <Gpu::IsTextured is_textured, Gpu::IsRawTexture is_raw_texture,
+          Gpu::IsTransparent is_transparent>
+void Gpu::RasterizePixel(u32 x, u32 y, u16 color, glm::ivec2 clut,
                          glm::ivec2 texcoord) {
   u16 draw_color = color;
 
   if constexpr (is_textured == IsTextured::Yes) {
-    texcoord &= ~(m_texture_window_mask << 3) |
-                ((m_texture_window_offset & m_texture_window_mask) << 3);
-
-    u16 texture_color{};
-    switch (m_stat.texture_color_depth) {
-    case TextureColorDepth::Bits4: {
-      break;
-    }
-    case TextureColorDepth::Bits8: {
-      break;
-    }
-    case TextureColorDepth::Bits15: {
-      const u32 x = (m_stat.GetTexturePageXBase() + texcoord.x) % VRAM_WIDTH;
-      const u32 y = (m_stat.GetTexturePageYBase() + texcoord.y) % VRAM_HEIGHT;
-      texture_color = GetPixel(x, y);
-      break;
-    }
-    default:
-      break;
+    const u16 texel = GetTexel(texcoord, clut, m_stat.texture_color_depth);
+    if (texel == 0) {
+      return;
     }
 
-    draw_color = texture_color;
+    if constexpr (is_raw_texture == IsRawTexture::Yes) {
+      draw_color = texel;
+    } else {
+      // dither
+    }
   }
 
   if constexpr (is_transparent == IsTransparent::Yes) {
@@ -538,10 +566,20 @@ void GPU::RasterizePixel(u32 x, u32 y, u16 color, glm::ivec2 clut_index,
         ApplySemiTransparency(back_color, draw_color, m_stat.semi_transparency);
   }
 
+  if (m_stat.check_mask_before_drawing) {
+    if ((draw_color & 0x8000) != 0) {
+      return;
+    }
+  }
+
+  if (m_stat.set_mask_while_drawing) {
+    draw_color |= 0x8000;
+  }
+
   SetPixel(x, y, draw_color);
 }
 
-ALWAYS_INLINE void GPU::SetDrawMode(u32 word) {
+FORCE_INLINE void Gpu::SetDrawMode(u32 word) {
   m_stat.texture_page_x_base = word & 0xF;
   m_stat.texture_page_y_base = (word >> 4) & 1;
   m_stat.semi_transparency = static_cast<SemiTransparency>((word >> 5) & 3);
@@ -551,35 +589,35 @@ ALWAYS_INLINE void GPU::SetDrawMode(u32 word) {
   m_stat.texture_disable = ((word >> 11) & 1) != 0;
 }
 
-ALWAYS_INLINE void GPU::SetTextureWindow(u32 word) {
+FORCE_INLINE void Gpu::SetTextureWindow(u32 word) {
   m_texture_window_mask.x = static_cast<s32>(word & 0x1F);
   m_texture_window_mask.y = static_cast<s32>((word >> 5) & 0x1F);
   m_texture_window_offset.x = static_cast<s32>((word >> 10) & 0x1F);
   m_texture_window_offset.y = static_cast<s32>((word >> 15) & 0x1F);
 }
 
-ALWAYS_INLINE void GPU::SetDrawingAreaStart(u32 word) {
+FORCE_INLINE void Gpu::SetDrawingAreaStart(u32 word) {
   m_drawing_area_start.x = static_cast<s32>(word & 0x3FF);
   m_drawing_area_start.y = static_cast<s32>((word >> 10) & 0x3FF);
 }
 
-ALWAYS_INLINE void GPU::SetDrawingAreaEnd(u32 word) {
+FORCE_INLINE void Gpu::SetDrawingAreaEnd(u32 word) {
   m_drawing_area_end.x = static_cast<s32>(word & 0x3FF);
   m_drawing_area_end.y = static_cast<s32>((word >> 10) & 0x3FF);
 }
 
-ALWAYS_INLINE void GPU::SetDrawingOffset(u32 word) {
+FORCE_INLINE void Gpu::SetDrawingOffset(u32 word) {
   m_drawing_offset.x = Common::SignExtend<11>(word & 0x7FF);
   m_drawing_offset.y = Common::SignExtend<11>((word >> 11) & 0x7FF);
 }
 
-ALWAYS_INLINE void GPU::SetMaskBit(u32 word) {
+FORCE_INLINE void Gpu::SetMaskBit(u32 word) {
   m_stat.set_mask_while_drawing = (word & 1) != 0;
   m_stat.check_mask_before_drawing = (word & 2) != 0;
 }
 
-ALWAYS_INLINE void GPU::SoftReset() {
-  m_gp0_state = GP0State::WaitingForCommand{};
+FORCE_INLINE void Gpu::SoftReset() {
+  m_gp0_state = Gp0State::WaitingForCommand{};
   m_stat.bits = 0;
   m_texture_window_mask = {0, 0};
   m_texture_window_offset = {0, 0};
@@ -591,38 +629,38 @@ ALWAYS_INLINE void GPU::SoftReset() {
   m_display_end = {0xC00, 0x100};
 }
 
-ALWAYS_INLINE void GPU::ResetCommandBuffer() {
-  m_gp0_state = GP0State::WaitingForCommand{};
+FORCE_INLINE void Gpu::ResetCommandBuffer() {
+  m_gp0_state = Gp0State::WaitingForCommand{};
 }
 
-ALWAYS_INLINE void GPU::AcknowledgeInterrupt() {
+FORCE_INLINE void Gpu::AcknowledgeInterrupt() {
   m_stat.interrupt_request = false;
 }
 
-ALWAYS_INLINE void GPU::SetDisplayEnable(u32 word) {
+FORCE_INLINE void Gpu::SetDisplayEnable(u32 word) {
   m_stat.display_disable = (word & 1) != 0;
 }
 
-ALWAYS_INLINE void GPU::SetDMADirection(u32 word) {
-  m_stat.dma_direction = static_cast<DMADirection>(word & 3);
+FORCE_INLINE void Gpu::SetDmaDirection(u32 word) {
+  m_stat.dma_direction = static_cast<DmaDirection>(word & 3);
 }
 
-ALWAYS_INLINE void GPU::SetDisplayVRAMStart(u32 word) {
+FORCE_INLINE void Gpu::SetDisplayVramStart(u32 word) {
   m_display_vram_start.x = static_cast<s16>(word & 0x3FE);
   m_display_vram_start.y = static_cast<s16>((word >> 10) & 0x1FF);
 }
 
-ALWAYS_INLINE void GPU::SetDisplayRangeHorizontal(u32 word) {
+FORCE_INLINE void Gpu::SetDisplayRangeHorizontal(u32 word) {
   m_display_start.x = static_cast<s16>(word & 0xFFF);
   m_display_end.x = static_cast<s16>((word >> 12) & 0xFFF);
 }
 
-ALWAYS_INLINE void GPU::SetDisplayRangeVertical(u32 word) {
+FORCE_INLINE void Gpu::SetDisplayRangeVertical(u32 word) {
   m_display_start.y = static_cast<s16>(word & 0x3FF);
   m_display_end.y = static_cast<s16>((word >> 10) & 0x3FF);
 }
 
-ALWAYS_INLINE void GPU::SetDisplayMode(u32 word) {
+FORCE_INLINE void Gpu::SetDisplayMode(u32 word) {
   m_stat.horizontal_resolution_1 = word & 3;
   m_stat.horizontal_resolution_2 = (word >> 6) & 1;
   m_stat.vertical_resolution =
@@ -637,7 +675,7 @@ ALWAYS_INLINE void GPU::SetDisplayMode(u32 word) {
   }
 }
 
-ALWAYS_INLINE void GPU::ReadInternalRegister(u8 reg_index) {
+FORCE_INLINE void Gpu::ReadInternalRegister(u8 reg_index) {
   switch (reg_index) {
   case 0x0:
   case 0x1:
@@ -678,4 +716,4 @@ ALWAYS_INLINE void GPU::ReadInternalRegister(u8 reg_index) {
   }
 }
 
-} // namespace Core::GPU
+} // namespace Core::Gpu

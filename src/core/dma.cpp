@@ -8,16 +8,13 @@
 #include "common/mem_access.hpp"
 #include "core/gpu.hpp"
 
-namespace Core::DMA {
+namespace Core::Dma {
 
-namespace {
-constexpr u32 END_OF_LIST_MARKER = 0x00FFFFFF;
-constexpr u32 RAM_ADDR_MASK = 0x1FFFFC;
-
-} // namespace
+static constexpr u32 END_OF_LIST_MARKER = 0x00FFFFFF;
+static constexpr u32 RAM_ADDR_MASK = 0x1FFFFC;
 
 template <Port port>
-void Transfer(DMAControl& dma, GPU::GPU& gpu, std::span<u8> ram) noexcept {
+void Transfer(DmaControl& dma, Gpu::Gpu& gpu, std::span<u8> ram) noexcept {
   Channel& c = dma.channels[std::to_underlying(port)];
   c.channel_control.force_start = false;
 
@@ -29,10 +26,10 @@ void Transfer(DMAControl& dma, GPU::GPU& gpu, std::span<u8> ram) noexcept {
 
     u32 transfer_size{};
     if (c.channel_control.sync_mode == SyncMode::Manual) {
-      transfer_size = c.block_control.manual.GetWordCount();
+      transfer_size = c.block_control.manual.WordCount();
     } else {
-      const u32 block_count = c.block_control.request.GetBlockCount();
-      const u32 block_size = c.block_control.request.GetBlockSize();
+      const u32 block_count = c.block_control.request.BlockCount();
+      const u32 block_size = c.block_control.request.BlockSize();
       transfer_size = block_count * block_size;
     }
 
@@ -41,11 +38,11 @@ void Transfer(DMAControl& dma, GPU::GPU& gpu, std::span<u8> ram) noexcept {
     while (transfer_size > 0) {
       u32 cur_addr = addr & RAM_ADDR_MASK;
 
-      if (c.channel_control.transfer_direction == TransferDirection::FromRAM) {
+      if (c.channel_control.transfer_direction == TransferDirection::FromRam) {
         const u32 src_word = Common::Load<u32>(&ram[cur_addr]);
 
-        if constexpr (port == Port::GPU) {
-          gpu.WriteGP0(src_word);
+        if constexpr (port == Port::Gpu) {
+          gpu.WriteGp0(src_word);
         } else {
           spdlog::error("Unhandled DMA ram to device transfer on port {}",
                         std::to_underlying(port));
@@ -53,7 +50,7 @@ void Transfer(DMAControl& dma, GPU::GPU& gpu, std::span<u8> ram) noexcept {
         }
       } else {
         u32 src_word{};
-        if constexpr (port == Port::OTC) {
+        if constexpr (port == Port::Otc) {
           src_word = (transfer_size == 1) ? END_OF_LIST_MARKER
                                           : ((addr - 4) & 0x1FFFFF);
         } else {
@@ -72,12 +69,12 @@ void Transfer(DMAControl& dma, GPU::GPU& gpu, std::span<u8> ram) noexcept {
     break;
   }
   case SyncMode::LinkedList: {
-    if (c.channel_control.transfer_direction == TransferDirection::ToRAM) {
+    if (c.channel_control.transfer_direction == TransferDirection::ToRam) {
       spdlog::error("Invalid DMA direction for linked list mode");
       std::abort();
     }
 
-    if constexpr (port != Port::GPU) {
+    if constexpr (port != Port::Gpu) {
       spdlog::error("Attempted linked list DMA transfer on port {}",
                     std::to_underlying(port));
       std::abort();
@@ -91,7 +88,7 @@ void Transfer(DMAControl& dma, GPU::GPU& gpu, std::span<u8> ram) noexcept {
       for (u32 transfer_size = header >> 24; transfer_size; --transfer_size) {
         addr = (addr + 4) & RAM_ADDR_MASK;
         const u32 command = Common::Load<u32>(&ram[addr]);
-        gpu.WriteGP0(command);
+        gpu.WriteGp0(command);
       }
 
       if ((header & 0x800000) != 0) {
@@ -112,12 +109,12 @@ void Transfer(DMAControl& dma, GPU::GPU& gpu, std::span<u8> ram) noexcept {
   }
 }
 
-template void Transfer<Port::MDECin>(DMAControl&, GPU::GPU&, std::span<u8>);
-template void Transfer<Port::MDECout>(DMAControl&, GPU::GPU&, std::span<u8>);
-template void Transfer<Port::GPU>(DMAControl&, GPU::GPU&, std::span<u8>);
-template void Transfer<Port::CDROM>(DMAControl&, GPU::GPU&, std::span<u8>);
-template void Transfer<Port::SPU>(DMAControl&, GPU::GPU&, std::span<u8>);
-template void Transfer<Port::PIO>(DMAControl&, GPU::GPU&, std::span<u8>);
-template void Transfer<Port::OTC>(DMAControl&, GPU::GPU&, std::span<u8>);
+template void Transfer<Port::MdecIn>(DmaControl&, Gpu::Gpu&, std::span<u8>);
+template void Transfer<Port::MdecOut>(DmaControl&, Gpu::Gpu&, std::span<u8>);
+template void Transfer<Port::Gpu>(DmaControl&, Gpu::Gpu&, std::span<u8>);
+template void Transfer<Port::Cdrom>(DmaControl&, Gpu::Gpu&, std::span<u8>);
+template void Transfer<Port::Spu>(DmaControl&, Gpu::Gpu&, std::span<u8>);
+template void Transfer<Port::Pio>(DmaControl&, Gpu::Gpu&, std::span<u8>);
+template void Transfer<Port::Otc>(DmaControl&, Gpu::Gpu&, std::span<u8>);
 
-} // namespace Core::DMA
+} // namespace Core::Dma

@@ -83,7 +83,7 @@ set(COMMON_SRC
   "src/common/filesystem.hpp"
   "src/common/filesystem.cpp"
   "src/common/mem_access.hpp"
-  "src/common/numeric.hpp"
+  "src/common/bit_ops.hpp"
   "src/common/types.hpp"
   "src/common/variant_helper.hpp"
 )

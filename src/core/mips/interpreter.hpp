@@ -5,13 +5,14 @@
 #include <array>
 #include <utility>
 
+#include "common/defs.hpp"
 #include "common/types.hpp"
 #include "core/system.hpp"
 
 namespace Core {
 class System;
 
-namespace MIPS {
+namespace Mips {
 
 union Instruction {
   u32 bits{};
@@ -58,16 +59,15 @@ public:
   Interpreter(Interpreter&&) = delete;
   Interpreter& operator=(Interpreter&&) = delete;
 
-  [[nodiscard]] u32 GetPC() const { return m_pc; }
+  [[nodiscard]] FORCE_INLINE u32 Pc() const { return m_pc; }
+  [[nodiscard]] FORCE_INLINE u32 Gpr(u32 idx) const { return m_gpr[idx]; }
 
-  void SetPC(u32 pc) {
+  FORCE_INLINE void SetPc(u32 pc) {
     m_pc = pc;
     m_next_pc = pc + 4;
   }
 
-  [[nodiscard]] u32 GetGPR(u32 idx) const { return m_gpr[idx]; }
-
-  void SetGPR(u32 idx, u32 val) {
+  FORCE_INLINE void SetGpr(u32 idx, u32 val) {
     m_gpr[idx] = val;
     m_gpr[0] = 0;
   }
@@ -78,11 +78,10 @@ private:
   bool IsCacheIsolated() const;
   void TriggerException(ExcCode cause);
   void Branch(u32 offset);
-  void WriteGPR(u32 index, u32 value);
   void AddPendingLoad(u32 index, u32 value);
   void CommitPendingLoad();
 
-  Core::System* m_system;
+  System* m_system;
   std::array<u32, 32> m_gpr{};
   std::array<u32, 16> m_cop0{};
   std::pair<u32, u32> m_pending_load;
@@ -95,8 +94,8 @@ private:
   bool m_delay_slot{};
 
   using OpHandler = void (*)(Interpreter&, Instruction);
-  static const std::array<OpHandler, 64> PRIMARY_OP_HANDLERS;
-  static const std::array<OpHandler, 64> SPECIAL_OP_HANDLERS;
+  static constinit const std::array<OpHandler, 64> PRIMARY_OP_HANDLERS;
+  static constinit const std::array<OpHandler, 64> SPECIAL_OP_HANDLERS;
 
   static void IllegalInstruction(Interpreter& interp,
                                  Instruction inst) noexcept;
@@ -174,5 +173,5 @@ private:
   static void SLTU(Interpreter& interp, Instruction inst) noexcept;
 };
 
-} // namespace MIPS
+} // namespace Mips
 } // namespace Core

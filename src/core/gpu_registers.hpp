@@ -4,7 +4,7 @@
 
 #include "common/types.hpp"
 
-namespace Core::GPU {
+namespace Core::Gpu {
 
 enum class SemiTransparency : u8 {
   HalfBackPlusHalfFront = 0, // B/2+F/2
@@ -36,17 +36,17 @@ union MaskBit {
   BitField<1, 1, bool, u32> check_mask_before_drawing;
 };
 
-enum class DMADirection : u8 {
+enum class DmaDirection : u8 {
   Off = 0,
-  FIFO = 1,
-  CPUToGP0 = 2,
-  CPUREADToCPU = 3
+  Fifo = 1,
+  CpuToGp0 = 2,
+  CpureadToCpu = 3
 };
-enum class VideoMode : u8 { NTSC = 0, PAL = 1 };
+enum class VideoMode : u8 { Ntsc = 0, Pal = 1 };
 enum class DisplayAreaColorDepth : u8 { Bits15 = 0, Bits24 = 1 };
 enum class VerticalResolution : u8 { Single = 0, Double = 1 };
 
-union GPUSTAT {
+union GpuStat {
   u32 bits{};
 
   BitField<0, 4, u8, u32> texture_page_x_base;
@@ -72,21 +72,21 @@ union GPUSTAT {
   BitField<26, 1, bool, u32> ready_to_receive_cmd;
   BitField<27, 1, bool, u32> ready_to_send_vram;
   BitField<28, 1, bool, u32> ready_to_receive_dma;
-  BitField<29, 2, DMADirection, u32> dma_direction;
+  BitField<29, 2, DmaDirection, u32> dma_direction;
   BitField<31, 1, bool, u32> drawing_odd_lines_in_interlace_mode;
 
-  [[nodiscard]] u32 GetTexturePageXBase() const {
+  [[nodiscard]] u32 TexturePageBaseX() const {
     return texture_page_x_base.Value() * 64;
   }
 
-  [[nodiscard]] u32 GetTexturePageYBase() const {
-    return texture_page_x_base.Value() * 256;
+  [[nodiscard]] u32 TexturePageBaseY() const {
+    return texture_page_y_base.Value() * 256;
   }
 
-  [[nodiscard]] u32 GetHorizontalRes() const {
+  [[nodiscard]] u32 HorizontalResolution() const {
     return static_cast<u32>((horizontal_resolution_2 & 1) |
                             ((horizontal_resolution_1 & 3) << 1));
   }
 };
 
-} // namespace Core::GPU
+} // namespace Core::Gpu

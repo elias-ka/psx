@@ -1,8 +1,5 @@
 #pragma once
 
-#include <bit>
-#include <cstddef>
-#include <cstring>
 #include <type_traits>
 
 namespace Common {
@@ -10,9 +7,9 @@ namespace Common {
 template <typename T>
   requires(std::is_trivially_copyable_v<T>)
 [[nodiscard]] constexpr T Load(const void* ptr) noexcept {
-  std::byte tmp[sizeof(T)];
-  std::memcpy(&tmp, ptr, sizeof(T));
-  return std::bit_cast<T>(tmp);
+  T result;
+  std::memcpy(&result, ptr, sizeof(T));
+  return result;
 }
 
 template <typename T>

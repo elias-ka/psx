@@ -1,7 +1,7 @@
 #pragma once
 
 #ifdef _MSC_VER
-#define ALWAYS_INLINE __forceinline
+#define FORCE_INLINE __forceinline
 #else
-#define ALWAYS_INLINE inline __attribute__((always_inline))
+#define FORCE_INLINE inline __attribute__((always_inline))
 #endif

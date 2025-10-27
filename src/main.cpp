@@ -5,24 +5,20 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb/stb_image_write.h>
 
-#include <cstddef>
-
 #include "common/filesystem.hpp"
 #include "core/bios.hpp"
 #include "core/gpu.hpp"
-#include "core/mips/interpreter.hpp"
 #include "core/system.hpp"
 
-namespace {
-using Color = Core::GPU::Color;
+using Color = Core::Gpu::Color;
 
-void RenderVRAM(const Core::GPU::GPU& gpu,
-                std::span<Color> output_frame_buffer) {
-  const auto& vram = gpu.GetVRAM();
+static void RenderVram(const Core::Gpu::Gpu& gpu,
+                       std::span<Color> output_frame_buffer) {
+  const auto& vram = gpu.Vram();
 
-  for (size_t y = 0; y < Core::GPU::VRAM_HEIGHT; ++y) {
-    for (size_t x = 0; x < Core::GPU::VRAM_WIDTH; ++x) {
-      const size_t pixel_index = (Core::GPU::VRAM_WIDTH * y) + x;
+  for (size_t y = 0; y < Core::Gpu::VRAM_HEIGHT; ++y) {
+    for (size_t x = 0; x < Core::Gpu::VRAM_WIDTH; ++x) {
+      const size_t pixel_index = (Core::Gpu::VRAM_WIDTH * y) + x;
       const u16 pixel = vram[pixel_index];
 
       const u8 r = Color::Convert5BitTo8Bit(pixel & 0x1F);
@@ -34,15 +30,13 @@ void RenderVRAM(const Core::GPU::GPU& gpu,
   }
 }
 
-} // namespace
-
 int main(int argc, char* argv[]) {
   if (argc < 2) {
     fmt::println("Usage: {} <BIOS PATH> [--sideload <EXE PATH>]", argv[0]);
     return 1;
   }
 
-  const auto bios = Core::BIOS::FromFile(argv[1]);
+  const auto bios = Core::Bios::FromFile(argv[1]);
   if (!bios) {
     fmt::println("Could not load BIOS");
     return 1;
@@ -51,16 +45,16 @@ int main(int argc, char* argv[]) {
   spdlog::set_level(spdlog::level::debug);
 
   Core::System system{*bios};
-  auto& gpu = system.GetGPU();
+  auto& gpu = system.Gpu();
 
   if (argc == 4 && std::string_view(argv[2]) == "--sideload") {
     const auto exe_path = std::filesystem::path(argv[3]);
     spdlog::info("Sideloading {} ...", exe_path.filename().string());
-    const auto exe = Common::FS::ReadBinaryFile(exe_path);
+    const auto exe = Common::Fs::ReadBinaryFile(exe_path);
     if (!exe) {
       return 1;
     }
-    system.SideloadEXE(*exe);
+    system.SideloadExe(*exe);
   }
 
   if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -109,7 +103,7 @@ int main(int argc, char* argv[]) {
     system.RunFrame();
 
     std::vector<Color> display_buffer(1024ULL * 512);
-    RenderVRAM(gpu, display_buffer);
+    RenderVram(gpu, display_buffer);
 
     void* pixels = nullptr;
     int pitch = 0;
@@ -118,7 +112,7 @@ int main(int argc, char* argv[]) {
       return 1;
     }
 
-    u8* pixel_data = reinterpret_cast<u8*>(pixels);
+    auto* pixel_data = static_cast<u8*>(pixels);
     for (u32 y = 0; y < 512; ++y) {
       for (u32 x = 0; x < 1024; ++x) {
         const Color& color = display_buffer[(y * 1024) + x];
@@ -132,9 +126,9 @@ int main(int argc, char* argv[]) {
 
     SDL_UnlockTexture(screen_tex);
 
-    const SDL_FRect dst_rect = {0, 0, 1024 * 2, 512 * 2};
+    constexpr SDL_FRect DST_RECT = {0, 0, 1024 * 2, 512 * 2};
 
-    if (!SDL_RenderTexture(renderer, screen_tex, nullptr, &dst_rect)) {
+    if (!SDL_RenderTexture(renderer, screen_tex, nullptr, &DST_RECT)) {
       spdlog::error("SDL_RenderTexture failed: {}", SDL_GetError());
       return 1;
     }

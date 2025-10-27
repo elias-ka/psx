@@ -39,16 +39,17 @@ template <u32 base, u32 size>
 } // namespace
 
 struct System::Impl {
-  MIPS::Interpreter cpu;
-  DMA::DMAControl dma;
-  BIOS::Image bios;
-  GPU::GPU gpu;
+  Mips::Interpreter cpu;
+  Dma::DmaControl dma;
+  Bios::Image bios;
+  Gpu::Gpu gpu;
   std::array<u8, RAM_SIZE> ram{};
-  std::string tty_buffer;
+  std::string tty_line;
   std::array<u8, SCRATCHPAD_SIZE> scratch{};
 
-  explicit Impl(System* system, BIOS::Image bios)
-      : cpu{system}, bios{std::move(bios)} {}
+  explicit Impl(System* system, Bios::Image bios)
+    : cpu{system}, bios{std::move(bios)} {
+  }
 
   u32 ReadDMARegister(u32 offset) const {
     const u32 major = (offset >> 4) & 7;
@@ -63,7 +64,7 @@ struct System::Impl {
     case 4:
     case 5:
     case 6: {
-      const DMA::Channel& channel = dma.channels[major];
+      const Dma::Channel& channel = dma.channels[major];
       switch (minor) {
       case 0:
         return channel.base_address & 0xFFFFFF;
@@ -105,7 +106,7 @@ struct System::Impl {
     case 4:
     case 5:
     case 6: {
-      DMA::Channel& channel = dma.channels[major];
+      Dma::Channel& channel = dma.channels[major];
       switch (minor) {
       case 0:
         channel.base_address = val & 0xFFFFFF;
@@ -121,7 +122,7 @@ struct System::Impl {
       }
 
       if (channel.IsActive()) {
-        DMA::CHANNEL_HANDLERS[major](dma, gpu, ram);
+        Dma::CHANNEL_HANDLERS[major](dma, gpu, ram);
       }
 
       return;
@@ -182,9 +183,9 @@ struct System::Impl {
     if (const auto offset = TryOffset<GPU_BASE, GPU_SIZE>(paddr)) {
       switch (offset->value) {
       case 0:
-        return gpu.ReadGP0();
+        return gpu.ReadGp0();
       case 4:
-        return gpu.ReadGP1();
+        return gpu.ReadGp1();
       default: {
         spdlog::error("{}: Invalid GPU read at offset {}", __func__,
                       offset->value);
@@ -345,10 +346,10 @@ struct System::Impl {
     if (const auto offset = TryOffset<GPU_BASE, GPU_SIZE>(paddr)) {
       switch (offset->value) {
       case 0:
-        gpu.WriteGP0(val);
+        gpu.WriteGp0(val);
         break;
       case 4:
-        gpu.WriteGP1(val);
+        gpu.WriteGp1(val);
         break;
       default: {
         spdlog::error("{}: Invalid GPU write at offset {}", __func__,
@@ -453,22 +454,22 @@ struct System::Impl {
     s32 cpu_cycles = 564480;
     while (cpu_cycles-- > 0) {
       cpu.Step();
-      CheckForTTYOutput();
+      CheckForTtyOutput();
     }
   }
 
-  void SideloadEXE(std::span<const u8> exe) noexcept {
-    if (exe.size() < sizeof(BIOS::EXEHeader)) {
+  void SideloadExe(std::span<const u8> exe) noexcept {
+    if (exe.size() < sizeof(Bios::ExeHeader)) {
       spdlog::error("Sideloaded EXE is too small to contain a header");
       std::abort();
     }
 
     static constexpr u32 EXE_SIDELOAD_ADDR = 0x80030000;
-    while (cpu.GetPC() != EXE_SIDELOAD_ADDR) {
+    while (cpu.Pc() != EXE_SIDELOAD_ADDR) {
       cpu.Step();
     }
 
-    BIOS::EXEHeader header{};
+    Bios::ExeHeader header{};
     std::memcpy(&header, exe.data(), sizeof(header));
 
     const auto ascii_id = std::string(header.ascii_id.data());
@@ -481,46 +482,44 @@ struct System::Impl {
       WriteMemory8(header.exe_load_address + i, exe[sizeof(header) + i]);
     }
 
-    cpu.SetGPR(28, header.initial_r28);
+    cpu.SetGpr(28, header.initial_r28);
 
     if (header.initial_sp_base != 0U) {
       const u32 sp = header.initial_sp_base + header.initial_sp_offset;
-      cpu.SetGPR(29, sp);
-      cpu.SetGPR(30, sp);
+      cpu.SetGpr(29, sp);
+      cpu.SetGpr(30, sp);
     }
 
-    cpu.SetPC(header.initial_pc);
+    cpu.SetPc(header.initial_pc);
 
     spdlog::info("Sideloaded EXE at {:08x} with entry point at {:08x}",
                  EXE_SIDELOAD_ADDR, header.initial_pc);
   }
 
-  ALWAYS_INLINE void CheckForTTYOutput() {
-    const u32 pc = cpu.GetPC() & 0x1FFFFFFF;
-    const u32 gpr9 = cpu.GetGPR(9);
+  FORCE_INLINE void CheckForTtyOutput() {
+    const u32 pc = cpu.Pc() & 0x1FFFFFFF;
+    const u32 gpr9 = cpu.Gpr(9);
 
     if ((pc == 0xA0 && gpr9 == 0x3C) || (pc == 0xB0 && gpr9 == 0x3D)) {
-      const s8 c = static_cast<s8>(cpu.GetGPR(4));
+      const s8 c = static_cast<s8>(cpu.Gpr(4));
       if (c == '\n') {
-        fmt::println("{}", tty_buffer);
-        tty_buffer.clear();
+        fmt::println("{}", tty_line);
+        tty_line.clear();
       } else {
-        tty_buffer.push_back(c);
+        tty_line.push_back(c);
       }
     }
   }
 };
 
-System::System(BIOS::Image bios)
+System::System(Bios::Image bios)
     : m_impl(std::make_unique<Impl>(this, std::move(bios))) {}
 
 System::~System() = default;
 
-MIPS::Interpreter& System::GetInterpreter() const noexcept {
-  return m_impl->cpu;
-}
+Mips::Interpreter& System::Interpreter() const noexcept { return m_impl->cpu; }
 
-GPU::GPU& System::GetGPU() const noexcept { return m_impl->gpu; }
+Gpu::Gpu& System::Gpu() const noexcept { return m_impl->gpu; }
 
 u32 System::ReadMemory32(u32 addr) const noexcept {
   return m_impl->ReadMemory32(addr);
@@ -548,10 +547,10 @@ void System::WriteMemory8(u32 addr, u8 val) const noexcept {
 
 void System::RunFrame() const noexcept { m_impl->RunFrame(); }
 
-void System::SideloadEXE(std::span<const u8> exe) const noexcept {
-  m_impl->SideloadEXE(exe);
+void System::SideloadExe(std::span<const u8> exe) const noexcept {
+  m_impl->SideloadExe(exe);
 }
 
-void System::CheckForTTYOutput() const noexcept { m_impl->CheckForTTYOutput(); }
+void System::CheckForTtyOutput() const noexcept { m_impl->CheckForTtyOutput(); }
 
 } // namespace Core
