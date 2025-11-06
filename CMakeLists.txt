@@ -22,6 +22,8 @@ if("${CMAKE_BUILD_TYPE}" STREQUAL "")
   set(CMAKE_BUILD_TYPE "RelWithDebInfo")
 endif()
 
+include(cmake/CPM.cmake)
+
 add_subdirectory(externals)
 include_directories(src)
 

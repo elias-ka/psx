@@ -1,3 +1,5 @@
+include(FetchContent)
+
 set(BUILD_SHARED_LIBS OFF)
 set(BUILD_TESTING OFF)
 
@@ -10,18 +12,26 @@ if(MSVC)
   add_definitions(-D_CRT_SECURE_NO_WARNINGS)
 endif()
 
-if(NOT TARGET fmt::fmt)
-    add_subdirectory(fmt)
-endif()
+CPMAddPackage(
+  NAME fmt
+  GIT_REPOSITORY https://github.com/fmtlib/fmt
+  GIT_TAG        407c905e45ad75fc29bf0f9bb7c5c2fd3475976f # 12.1.0
+)
 
-if(NOT TARGET spdlog::spdlog)
-  add_subdirectory(spdlog)
-endif()
+CPMAddPackage(
+  NAME spdlog
+  GIT_REPOSITORY https://github.com/gabime/spdlog
+  GIT_TAG        v1.16.0
+)
 
-if(NOT TARGET glm::glm)
-  add_subdirectory(glm)
-endif()
+CPMAddPackage(
+	NAME glm
+	GIT_REPOSITORY https://github.com/g-truc/glm
+	GIT_TAG 	     1.0.2
+)
 
-if(NOT TARGET SDL3::SDl3)
-  add_subdirectory(SDL)
-endif()
+CPMAddPackage(
+	NAME SDL3
+	GIT_REPOSITORY https://github.com/libsdl-org/SDL
+	GIT_TAG 	     release-3.2.26
+)
