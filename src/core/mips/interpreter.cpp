@@ -288,6 +288,7 @@ FORCE_INLINE void Interpreter::BXX(Interpreter& interp,
                                    Instruction inst) noexcept {
   const auto is_bgez = ((inst.bits >> 16) & 1) != 0;
   const auto is_link = ((inst.bits >> 17) & 0xF) == 0x8;
+  const auto rs = static_cast<s32>(interp.m_gpr[inst.rs]);
 
   interp.CommitPendingLoad();
 
@@ -295,9 +296,10 @@ FORCE_INLINE void Interpreter::BXX(Interpreter& interp,
     interp.SetGpr(31, interp.m_next_pc);
   }
 
-  const auto rs = static_cast<s32>(interp.m_gpr[inst.rs]);
-  const bool cond = is_bgez ? (rs >= 0) : (rs < 0);
-  if (cond) {
+  auto test = rs < 0;
+  test ^= static_cast<int>(is_bgez);
+
+  if (test) {
     interp.Branch(inst.Imm16SE());
   }
 }
