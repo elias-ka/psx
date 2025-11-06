@@ -148,7 +148,7 @@ struct DmaControl {
 };
 
 template <Port port>
-void Transfer(DmaControl& dma, Gpu::Gpu& gpu, std::span<u8> ram) noexcept;
+void Transfer(DmaControl& dma, Gpu::Gpu& gpu, std::span<u8> ram);
 
 using TransferFn = void (*)(DmaControl&, Gpu::Gpu&, std::span<u8>);
 inline constexpr std::array<TransferFn, CHANNEL_COUNT> CHANNEL_HANDLERS = {{

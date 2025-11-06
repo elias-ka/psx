@@ -14,7 +14,7 @@ static constexpr u32 END_OF_LIST_MARKER = 0x00FFFFFF;
 static constexpr u32 RAM_ADDR_MASK = 0x1FFFFC;
 
 template <Port port>
-void Transfer(DmaControl& dma, Gpu::Gpu& gpu, std::span<u8> ram) noexcept {
+void Transfer(DmaControl& dma, Gpu::Gpu& gpu, std::span<u8> ram) {
   Channel& c = dma.channels[std::to_underlying(port)];
   c.channel_control.force_start = false;
 
