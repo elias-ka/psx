@@ -36,12 +36,13 @@ void Gpu::WriteGp0(u32 word) noexcept {
   m_gp0_state = Common::Match(
       m_gp0_state,
       [&](Gp0State::WaitingForCommand& /*unused*/) -> Gp0State::Variant {
-        m_gp0_cmd[0] = word;
-        return HandleGp0Command(word);
+        m_command_fifo.Clear();
+        m_command_fifo.Push(word);
+        return HandleGp0Command();
       },
 
       [&](const Gp0State::ReceivingArguments& state) -> Gp0State::Variant {
-        m_gp0_cmd[state.arg_idx] = word;
+        m_command_fifo.Push(word);
 
         const u32 args_remaining = state.args_remaining - 1;
 
@@ -51,7 +52,6 @@ void Gpu::WriteGp0(u32 word) noexcept {
 
         return Gp0State::ReceivingArguments{
             .cmd = state.cmd,
-            .arg_idx = state.arg_idx + 1,
             .args_remaining = args_remaining,
         };
       },
@@ -123,7 +123,8 @@ void Gpu::WriteGp1(u32 word) noexcept {
   }
 }
 
-Gp0State::Variant Gpu::HandleGp0Command(u32 word) {
+Gp0State::Variant Gpu::HandleGp0Command() {
+  const u32 word = m_command_fifo.Peek();
   switch (static_cast<u8>(word >> 29)) {
   case 0: {
     switch (static_cast<u8>(word >> 24)) {
@@ -136,7 +137,6 @@ Gp0State::Variant Gpu::HandleGp0Command(u32 word) {
     case 0x02:
       return Gp0State::ReceivingArguments{
           .cmd = RenderCommand::QuickFill,
-          .arg_idx = 1,
           .args_remaining = 2,
       };
     case 0x1F:
@@ -163,7 +163,6 @@ Gp0State::Variant Gpu::HandleGp0Command(u32 word) {
     const RenderCommandBits bits{word};
     return Gp0State::ReceivingArguments{
         .cmd = RenderCommand::RenderRectangle,
-        .arg_idx = 1,
         .args_remaining =
             1 + static_cast<u32>(bits.rect_size == RectangleSize::Variable) +
             static_cast<u32>(bits.is_textured)};
@@ -172,21 +171,18 @@ Gp0State::Variant Gpu::HandleGp0Command(u32 word) {
   case 4:
     return Gp0State::ReceivingArguments{
         .cmd = RenderCommand::VRAMToVRAMCopy,
-        .arg_idx = 1,
         .args_remaining = 3,
     };
 
   case 5:
     return Gp0State::ReceivingArguments{
         .cmd = RenderCommand::CPUToVRAMCopy,
-        .arg_idx = 1,
         .args_remaining = 2,
     };
 
   case 6:
     return Gp0State::ReceivingArguments{
         .cmd = RenderCommand::VRAMToCPUCopy,
-        .arg_idx = 1,
         .args_remaining = 2,
     };
 
@@ -222,7 +218,7 @@ Gp0State::Variant Gpu::HandleGp0Command(u32 word) {
 }
 
 Gp0State::Variant Gpu::HandleRenderCommand(RenderCommand cmd) {
-  const auto cmd_bits = RenderCommandBits{m_gp0_cmd[0]};
+  const auto cmd_bits = RenderCommandBits{m_command_fifo.Pop()};
 
   switch (cmd) {
   case RenderCommand::QuickFill: {
@@ -245,18 +241,17 @@ Gp0State::Variant Gpu::HandleRenderCommand(RenderCommand cmd) {
     if (cmd_bits.is_semi_transparent) {
       if (cmd_bits.is_textured) {
         if (cmd_bits.texture_mode == TextureMode::Raw) {
-          RenderRectangle<IsTextured::Yes, IsRawTexture::Yes,
-                          IsTransparent::Yes>(cmd_bits);
+          RenderRectangle<Textured::Yes, RawTexture::Yes, Transparent::Yes>(
+              cmd_bits);
         }
-        RenderRectangle<IsTextured::Yes, IsRawTexture::No, IsTransparent::Yes>(
+        RenderRectangle<Textured::Yes, RawTexture::No, Transparent::Yes>(
             cmd_bits);
       } else {
-        RenderRectangle<IsTextured::No, IsRawTexture::No, IsTransparent::Yes>(
+        RenderRectangle<Textured::No, RawTexture::No, Transparent::Yes>(
             cmd_bits);
       }
     } else {
-      RenderRectangle<IsTextured::No, IsRawTexture::No, IsTransparent::No>(
-          cmd_bits);
+      RenderRectangle<Textured::No, RawTexture::No, Transparent::No>(cmd_bits);
     }
     return Gp0State::WaitingForCommand{};
   }
@@ -282,8 +277,10 @@ static glm::u16vec2 UnpackCoord(u32 word) {
   return {x, y};
 };
 
-VramCopyFields Gpu::InitializeDma() const {
-  glm::u16vec2 copy_size = UnpackCoord(m_gp0_cmd[2]);
+VramCopyFields Gpu::InitializeDma() {
+  const glm::u16vec2 vram_dest = UnpackCoord(m_command_fifo.Pop());
+
+  glm::u16vec2 copy_size = UnpackCoord(m_command_fifo.Pop());
   if (copy_size.x == 0) {
     copy_size.x = 1024;
   }
@@ -292,7 +289,7 @@ VramCopyFields Gpu::InitializeDma() const {
   }
 
   return VramCopyFields{
-      .vram_dest = UnpackCoord(m_gp0_cmd[1]),
+      .vram_dest = vram_dest,
       .copy_size = copy_size,
       .curr_pos = {0, 0},
       .halfwords_remaining =
@@ -301,10 +298,10 @@ VramCopyFields Gpu::InitializeDma() const {
 }
 
 void Gpu::ProcessVramToVramCopy() {
-  const glm::u16vec2 src = UnpackCoord(m_gp0_cmd[1]);
-  const glm::u16vec2 dst = UnpackCoord(m_gp0_cmd[2]);
+  const glm::u16vec2 src = UnpackCoord(m_command_fifo.Pop());
+  const glm::u16vec2 dst = UnpackCoord(m_command_fifo.Pop());
 
-  glm::u16vec2 size = UnpackCoord(m_gp0_cmd[3]);
+  glm::u16vec2 size = UnpackCoord(m_command_fifo.Pop());
   size.x = ((size.x - 1) & 0x3FF) + 1;
   size.y = ((size.y - 1) & 0x1FF) + 1;
 
@@ -385,10 +382,13 @@ static u16 RGB24To15(u32 color) {
 }
 
 void Gpu::QuickFill(const RenderCommandBits& cmd) {
-  const glm::uvec2 pos = {(m_gp0_cmd[1] & 0xFFFF) & 0x3F0,
-                          (m_gp0_cmd[1] >> 16) & 0x1FF};
-  const glm::uvec2 size = {(((m_gp0_cmd[2] & 0xFFFF) & 0x3FF) + 0x0F) & ~0x0F,
-                           (m_gp0_cmd[2] >> 16) & 0x1FF};
+  const u32 pos_word = m_command_fifo.Pop();
+  const glm::uvec2 pos = {(pos_word & 0xFFFF) & 0x3F0,
+                          (pos_word >> 16) & 0x1FF};
+
+  const u32 size_word = m_command_fifo.Pop();
+  const glm::uvec2 size = {(((size_word & 0xFFFF) & 0x3FF) + 0x0F) & ~0x0F,
+                           (size_word >> 16) & 0x1FF};
 
   const u16 color = RGB24To15(cmd.first_vertex_color);
 
@@ -407,11 +407,12 @@ static std::pair<glm::ivec2, glm::ivec2> UnpackClutIndexAndUv(u32 word) {
   return {clut_index, uv};
 };
 
-template <Gpu::IsTextured textured, Gpu::IsRawTexture raw_texture,
-          Gpu::IsTransparent transparent>
+template <Gpu::Textured textured, Gpu::RawTexture raw_texture,
+          Gpu::Transparent transparent>
 void Gpu::RenderRectangle(const RenderCommandBits& cmd) {
-  const glm::ivec2 pos = {Common::SignExtend<11>(m_gp0_cmd[1]),
-                          Common::SignExtend<11>(m_gp0_cmd[1] >> 16)};
+  const u32 pos_word = m_command_fifo.Pop();
+  const glm::ivec2 pos = {Common::SignExtend<11>(pos_word),
+                          Common::SignExtend<11>(pos_word >> 16)};
 
   if ((pos.x <= -1024 || pos.x >= 1024) || (pos.y <= -512 || pos.y >= 512)) {
     return;
@@ -420,8 +421,9 @@ void Gpu::RenderRectangle(const RenderCommandBits& cmd) {
   const auto size = [&] -> glm::ivec2 {
     switch (cmd.rect_size.Value()) {
     case RectangleSize::Variable: {
-      const auto x = static_cast<s32>(m_gp0_cmd[2] & 0xFFFF);
-      const auto y = static_cast<s32>(m_gp0_cmd[2] >> 16);
+      const auto yx = m_command_fifo.Pop();
+      const auto x = static_cast<s32>(yx & 0xFFFF);
+      const auto y = static_cast<s32>(yx >> 16);
       return {std::clamp(x, 0, 1023), std::clamp(y, 0, 511)};
     }
     case RectangleSize::SinglePixel:
@@ -441,8 +443,8 @@ void Gpu::RenderRectangle(const RenderCommandBits& cmd) {
 
   [[maybe_unused]] glm::ivec2 clut{};
   [[maybe_unused]] glm::ivec2 uv{};
-  if constexpr (textured == IsTextured::Yes) {
-    std::tie(clut, uv) = UnpackClutIndexAndUv(m_gp0_cmd[3]);
+  if constexpr (textured == Textured::Yes) {
+    std::tie(clut, uv) = UnpackClutIndexAndUv(m_command_fifo.Pop());
   }
 
   for (s32 y = start.y; y <= end.y; ++y) {
@@ -541,26 +543,26 @@ static u16 ApplySemiTransparency(u16 back_color, u16 front_color,
   return (r & 0x1F) | ((g & 0x1F) << 5) | ((b & 0x1F) << 10);
 }
 
-template <Gpu::IsTextured is_textured, Gpu::IsRawTexture is_raw_texture,
-          Gpu::IsTransparent is_transparent>
+template <Gpu::Textured textured, Gpu::RawTexture raw_texture,
+          Gpu::Transparent transparent>
 void Gpu::RasterizePixel(u32 x, u32 y, u16 color, glm::ivec2 clut,
                          glm::ivec2 texcoord) {
   u16 draw_color = color;
 
-  if constexpr (is_textured == IsTextured::Yes) {
+  if constexpr (textured == Textured::Yes) {
     const u16 texel = GetTexel(texcoord, clut, m_stat.texture_color_depth);
     if (texel == 0) {
       return;
     }
 
-    if constexpr (is_raw_texture == IsRawTexture::Yes) {
+    if constexpr (raw_texture == RawTexture::Yes) {
       draw_color = texel;
     } else {
       // dither
     }
   }
 
-  if constexpr (is_transparent == IsTransparent::Yes) {
+  if constexpr (transparent == Transparent::Yes) {
     const u16 back_color = GetPixel(x, y);
     draw_color =
         ApplySemiTransparency(back_color, draw_color, m_stat.semi_transparency);
