@@ -1,4 +1,4 @@
-#include "core/gpu.hpp"
+#include "core/gpu/gpu.hpp"
 
 #include <glm/common.hpp>
 #include <glm/vec2.hpp>
@@ -10,7 +10,7 @@
 #include "common/defs.hpp"
 #include "common/types.hpp"
 #include "common/variant_helper.hpp"
-#include "core/gpu_registers.hpp"
+#include "core/gpu/registers.hpp"
 
 namespace Core::Gpu {
 

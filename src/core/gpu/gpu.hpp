@@ -10,11 +10,10 @@
 #include <variant>
 
 #include "common/types.hpp"
-#include "core/gpu_registers.hpp"
+#include "core/gpu/command_fifo.hpp"
+#include "core/gpu/registers.hpp"
 
 namespace Core::Gpu {
-
-constexpr size_t COMMAND_FIFO_SIZE = 16;
 
 enum : u32 {
   VRAM_WIDTH = 1024,
@@ -89,45 +88,6 @@ struct Color {
   [[nodiscard]] static u8 Convert5BitTo8Bit(u16 color) {
     return (color << 3) | ((color >> 2) & 0b111);
   }
-};
-
-class CommandFifo {
-public:
-  CommandFifo() = default;
-
-  [[nodiscard]] bool IsEmpty() const noexcept {
-    return m_read_index == m_write_index;
-  }
-
-  [[nodiscard]] bool IsFull() const noexcept {
-    return Size() == COMMAND_FIFO_SIZE;
-  }
-
-  [[nodiscard]] size_t Size() const noexcept {
-    return m_write_index - m_read_index;
-  }
-
-  [[nodiscard]] u32 Peek() const {
-    assert(!IsEmpty());
-    return m_buf.at(m_read_index % COMMAND_FIFO_SIZE);
-  }
-
-  void Push(u32 value) {
-    assert(!IsFull());
-    m_buf.at(m_write_index++ % COMMAND_FIFO_SIZE) = value;
-  }
-
-  u32 Pop() {
-    assert(!IsEmpty());
-    return m_buf.at(m_read_index++ % COMMAND_FIFO_SIZE);
-  }
-
-  void Clear() noexcept { m_read_index = m_write_index; }
-
-private:
-  std::array<u32, COMMAND_FIFO_SIZE> m_buf{};
-  u8 m_read_index{};
-  u8 m_write_index{};
 };
 
 class Gpu {

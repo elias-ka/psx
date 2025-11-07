@@ -5,7 +5,7 @@
 #include <span>
 
 #include "common/types.hpp"
-#include "core/gpu.hpp"
+#include "core/gpu/gpu.hpp"
 
 namespace Core::Dma {
 

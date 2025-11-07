@@ -44,8 +44,10 @@ set(CORE_SRC
   "src/core/bios.cpp"
   "src/core/dma.hpp"
   "src/core/dma.cpp"
-  "src/core/gpu.hpp"
-  "src/core/gpu.cpp"
+  "src/core/gpu/command_fifo.hpp"
+  "src/core/gpu/gpu.hpp"
+  "src/core/gpu/gpu.cpp"
+  "src/core/gpu/registers.hpp"
   "src/core/system.hpp"
   "src/core/system.cpp"
 )
@@ -55,7 +57,7 @@ add_executable(psx
   ${CORE_SRC}
   "src/main.cpp"
   "externals/dolphin/BitField.h"
-  "externals/stb/stb_image_write.h"
+  # "externals/stb/stb_image_write.h"
 )
 
 target_compile_options(psx PRIVATE

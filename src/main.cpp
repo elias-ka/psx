@@ -7,7 +7,7 @@
 
 #include "common/filesystem.hpp"
 #include "core/bios.hpp"
-#include "core/gpu.hpp"
+#include "core/gpu/gpu.hpp"
 #include "core/system.hpp"
 
 using Color = Core::Gpu::Color;

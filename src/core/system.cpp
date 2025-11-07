@@ -8,7 +8,7 @@
 #include "common/types.hpp"
 #include "core/bios.hpp"
 #include "core/dma.hpp"
-#include "core/gpu.hpp"
+#include "core/gpu/gpu.hpp"
 #include "core/mips/interpreter.hpp"
 
 namespace Core {
@@ -48,10 +48,9 @@ struct System::Impl {
   std::array<u8, SCRATCHPAD_SIZE> scratch{};
 
   explicit Impl(System* system, Bios::Image bios)
-    : cpu{system}, bios{std::move(bios)} {
-  }
+      : cpu{system}, bios{std::move(bios)} {}
 
-  u32 ReadDMARegister(u32 offset) const {
+  [[nodiscard]] u32 ReadDMARegister(u32 offset) const {
     const u32 major = (offset >> 4) & 7;
     const u32 minor = offset & 0xF;
     spdlog::debug("System: ReadDMARegister major={}, minor={}", major, minor);
