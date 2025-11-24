@@ -2,6 +2,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include <filesystem>
 #include <optional>
 
 #include "common/filesystem.hpp"
@@ -17,7 +18,7 @@ std::optional<Image> FromFile(const std::filesystem::path& file) {
     return {};
   }
   const auto data = Common::Fs::ReadBinaryFile(file);
-  if (!data) {
+  if (not data) {
     return {};
   }
   return Image{*data};

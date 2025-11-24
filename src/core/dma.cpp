@@ -2,10 +2,12 @@
 
 #include <spdlog/spdlog.h>
 
+#include <cstdlib>
 #include <span>
 #include <utility>
 
 #include "common/mem_access.hpp"
+#include "common/types.hpp"
 #include "core/gpu/gpu.hpp"
 
 namespace Core::Dma {

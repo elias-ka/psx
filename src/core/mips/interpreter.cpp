@@ -197,7 +197,6 @@ Interpreter::Interpreter(System* system)
     : m_system{system}, m_pc{0xBFC00000}, m_next_pc{m_pc + 4}, m_saved_pc{m_pc},
       m_hi{0xDEADBEEF}, m_lo{0xDEADBEEF} {
   std::ranges::fill(m_gpr, 0xDEADBEEF);
-  std::ranges::fill(m_cop0, 0);
   m_gpr[0] = 0;
   m_cop0[COP0_PRID] = 0x00000002;
 }
@@ -536,6 +535,7 @@ FORCE_INLINE void Interpreter::LH(Interpreter& interp,
                                   Instruction inst) noexcept {
   const auto& gpr = interp.m_gpr;
   const u32 addr = gpr[inst.rs] + inst.Imm16SE();
+
   if (addr % 2 == 0) {
     const s16 val = static_cast<s16>(interp.m_system->ReadMemory16(addr));
     interp.AddPendingLoad(inst.rt, static_cast<s32>(val));
@@ -900,7 +900,7 @@ FORCE_INLINE void Interpreter::DIV(Interpreter& interp,
   if (d == 0) {
     interp.m_hi = static_cast<u32>(n);
     interp.m_lo = (n >= 0) ? 0xFFFFFFFF : 1;
-  } else if ((static_cast<u32>(n) == 0x80000000 && d == -1)) {
+  } else if ((static_cast<u32>(n) == 0x80000000 and d == -1)) {
     interp.m_hi = 0;
     interp.m_lo = 0x80000000;
   } else [[likely]] {

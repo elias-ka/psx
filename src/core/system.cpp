@@ -3,6 +3,14 @@
 #include <fmt/base.h>
 #include <spdlog/spdlog.h>
 
+#include <array>
+#include <cstring>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+
 #include "common/defs.hpp"
 #include "common/mem_access.hpp"
 #include "common/types.hpp"
@@ -31,7 +39,7 @@ struct AddrOffset {
 
 template <u32 base, u32 size>
 [[nodiscard]] constexpr std::optional<AddrOffset> TryOffset(u32 addr) {
-  if ((addr >= base) && (addr < base + size)) {
+  if ((addr >= base) and (addr < base + size)) {
     return AddrOffset{addr - base};
   }
   return {};
@@ -135,7 +143,7 @@ struct System::Impl {
       case 4: {
         const bool prev_irq_pending = dma.dicr.IsInterruptPending();
         dma.dicr.bits = val;
-        if (!prev_irq_pending && dma.dicr.IsInterruptPending()) {
+        if (not prev_irq_pending and dma.dicr.IsInterruptPending()) {
           // TODO: Set DMA interrupt flag
         }
         return;
@@ -472,7 +480,7 @@ struct System::Impl {
     std::memcpy(&header, exe.data(), sizeof(header));
 
     const auto ascii_id = std::string(header.ascii_id.data());
-    if (!ascii_id.starts_with("PS-X EXE")) {
+    if (not ascii_id.starts_with("PS-X EXE")) {
       spdlog::error("Invalid EXE header ID, got '{}'", ascii_id);
       std::abort();
     }
@@ -499,7 +507,7 @@ struct System::Impl {
     const u32 pc = cpu.Pc() & 0x1FFFFFFF;
     const u32 gpr9 = cpu.Gpr(9);
 
-    if ((pc == 0xA0 && gpr9 == 0x3C) || (pc == 0xB0 && gpr9 == 0x3D)) {
+    if ((pc == 0xA0 and gpr9 == 0x3C) or (pc == 0xB0 and gpr9 == 0x3D)) {
       const s8 c = static_cast<s8>(cpu.Gpr(4));
       if (c == '\n') {
         fmt::println("{}", tty_line);

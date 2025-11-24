@@ -33,21 +33,24 @@ public:
   }
 
   [[nodiscard]] constexpr u32 Peek() const {
-    assert(!IsEmpty());
+    assert(not IsEmpty());
     return m_buf[m_read_index % COMMAND_FIFO_SIZE];
   }
 
   constexpr void Push(u32 value) {
-    assert(!IsFull());
+    assert(not IsFull());
     m_buf[m_write_index++ % COMMAND_FIFO_SIZE] = value;
   }
 
   constexpr u32 Pop() {
-    assert(!IsEmpty());
+    assert(not IsEmpty());
     return m_buf[m_read_index++ % COMMAND_FIFO_SIZE];
   }
 
-  constexpr void Clear() noexcept { m_read_index = m_write_index; }
+  constexpr void Clear() noexcept {
+    m_read_index = 0;
+    m_write_index = 0;
+  }
 
 private:
   std::array<u32, COMMAND_FIFO_SIZE> m_buf{};

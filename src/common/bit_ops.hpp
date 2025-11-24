@@ -9,7 +9,7 @@ namespace Common {
 
 template <int bit_width, std::integral T>
 [[nodiscard]] FORCE_INLINE constexpr auto SignExtend(T value) noexcept {
-  static_assert(bit_width > 0 && bit_width < sizeof(T) * 8,
+  static_assert(bit_width > 0 and bit_width < sizeof(T) * 8,
                 "`bit_width` must be within the size of the type T");
   using SignedT = std::make_signed_t<T>;
   struct {

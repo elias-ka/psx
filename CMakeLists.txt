@@ -16,11 +16,6 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
-if("${CMAKE_BUILD_TYPE}" STREQUAL "")
-  message(STATUS "No build type selected, defaulting to RelWithDebInfo.")
-  set(CMAKE_BUILD_TYPE "RelWithDebInfo")
-endif()
-
 include(cmake/CompilerWarnings.cmake)
 include(cmake/CPM.cmake)
 
@@ -44,6 +39,7 @@ set(CORE_SRC
   "src/core/bios.cpp"
   "src/core/dma.hpp"
   "src/core/dma.cpp"
+  "src/core/gpu/color.hpp"
   "src/core/gpu/command_fifo.hpp"
   "src/core/gpu/gpu.hpp"
   "src/core/gpu/gpu.cpp"
@@ -57,7 +53,6 @@ add_executable(psx
   ${CORE_SRC}
   "src/main.cpp"
   "externals/dolphin/BitField.h"
-  # "externals/stb/stb_image_write.h"
 )
 
 target_compile_options(psx PRIVATE

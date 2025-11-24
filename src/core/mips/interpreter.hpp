@@ -75,7 +75,7 @@ public:
   void Step();
 
 private:
-  bool IsCacheIsolated() const;
+  [[nodiscard]] bool IsCacheIsolated() const;
   void TriggerException(ExcCode cause);
   void Branch(u32 offset);
   void AddPendingLoad(u32 index, u32 value);

@@ -69,7 +69,7 @@ union InterruptRegister {
     const u8 channel_irq_pending = (bits >> 24) & 0x7F;
     const bool any_channel_pending =
         (channel_irq_enable & channel_irq_pending) != 0;
-    return bus_error || (master_irq_enable && any_channel_pending);
+    return bus_error or (master_irq_enable and any_channel_pending);
   }
 };
 

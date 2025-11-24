@@ -13,7 +13,7 @@ namespace Common::Fs {
 std::optional<std::vector<u8>>
 ReadBinaryFile(const std::filesystem::path& file) {
   std::ifstream ifs(file, std::ios::binary | std::ios::ate);
-  if (!ifs) {
+  if (not ifs) {
     spdlog::error("{}: Failed to open file '{}'", __func__, file.string());
     return {};
   }

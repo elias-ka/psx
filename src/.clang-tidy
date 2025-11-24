@@ -70,3 +70,7 @@ CheckOptions:
       key: misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic,
       value: true,
     }
+  - {
+      key: readability-operators-representation.BinaryOperators,
+      value: "and;not;or",
+    }
