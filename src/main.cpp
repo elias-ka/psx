@@ -1,80 +1,80 @@
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_surface.h>
-#include <SDL3/SDL_video.h>
+#include <spdlog/common.h>
 #include <spdlog/spdlog.h>
-#define STB_IMAGE_WRITE_IMPLEMENTATION
-#include <stb/stb_image_write.h>
+
+#include <cstdlib>
+#include <cstring>
+#include <span>
 
 #include "common/filesystem.hpp"
 #include "core/bios.hpp"
+#include "core/gpu/color.hpp"
 #include "core/gpu/gpu.hpp"
 #include "core/system.hpp"
 
-using Color = Core::Gpu::Color;
-
-static void RenderVram(const Core::Gpu::Gpu& gpu,
-                       std::span<Color> output_frame_buffer) {
+namespace Core {
+namespace {
+void RenderVram(const Gpu::Gpu& gpu, std::span<Gpu::Rgba> output_frame_buffer) {
   const auto& vram = gpu.Vram();
 
-  for (size_t y = 0; y < Core::Gpu::VRAM_HEIGHT; ++y) {
-    for (size_t x = 0; x < Core::Gpu::VRAM_WIDTH; ++x) {
-      const size_t pixel_index = (Core::Gpu::VRAM_WIDTH * y) + x;
-      const u16 pixel = vram[pixel_index];
-
-      const u8 r = Color::Convert5BitTo8Bit(pixel & 0x1F);
-      const u8 g = Color::Convert5BitTo8Bit((pixel >> 5) & 0x1F);
-      const u8 b = Color::Convert5BitTo8Bit((pixel >> 10) & 0x1F);
-
-      output_frame_buffer[pixel_index] = Color{.r = r, .g = g, .b = b};
+  for (size_t y = 0; y < Gpu::VRAM_HEIGHT; ++y) {
+    for (size_t x = 0; x < Gpu::VRAM_WIDTH; ++x) {
+      const size_t pixel_index = (Gpu::VRAM_WIDTH * y) + x;
+      const auto pixel = Gpu::PsxColor(vram[pixel_index]);
+      output_frame_buffer[pixel_index].bits = pixel.ToRgb().bits;
     }
   }
 }
 
-int main(int argc, char* argv[]) {
-  if (argc < 2) {
-    fmt::println("Usage: {} <BIOS PATH> [--sideload <EXE PATH>]", argv[0]);
-    return 1;
+int PsxMain(int argc, const char** argv) {
+  const std::span<const char*> args{argv, static_cast<size_t>(argc)};
+  if (args.size() < 2) {
+    fmt::println("Usage: {} <BIOS PATH> [--sideload <EXE PATH>]", args[0]);
+    return EXIT_FAILURE;
   }
 
-  const auto bios = Core::Bios::FromFile(argv[1]);
-  if (!bios) {
+  const auto bios = Core::Bios::FromFile(args[1]);
+  if (not bios) {
     fmt::println("Could not load BIOS");
-    return 1;
+    return EXIT_FAILURE;
   }
 
   spdlog::set_level(spdlog::level::debug);
+  spdlog::set_pattern("[%^%l%$] %v");
 
   Core::System system{*bios};
   auto& gpu = system.Gpu();
 
-  if (argc == 4 && std::string_view(argv[2]) == "--sideload") {
-    const auto exe_path = std::filesystem::path(argv[3]);
+  if (args.size() == 4 and std::string_view(args[2]) == "--sideload") {
+    const auto exe_path = std::filesystem::path(args[3]);
     spdlog::info("Sideloading {} ...", exe_path.filename().string());
     const auto exe = Common::Fs::ReadBinaryFile(exe_path);
-    if (!exe) {
-      return 1;
+    if (not exe) {
+      return EXIT_FAILURE;
     }
     system.SideloadExe(*exe);
   }
 
-  if (!SDL_Init(SDL_INIT_VIDEO)) {
+  if (not SDL_Init(SDL_INIT_VIDEO)) {
     spdlog::error("SDL_Init failed: {}", SDL_GetError());
-    return 1;
+    return EXIT_FAILURE;
   }
 
   SDL_Window* window{};
   SDL_Renderer* renderer{};
-  if (!SDL_CreateWindowAndRenderer("psx", 1024, 512, 0, &window, &renderer)) {
+  if (not SDL_CreateWindowAndRenderer("psx", 1024, 512, 0, &window,
+                                      &renderer)) {
     spdlog::error("SDL_CreateWindowAndRenderer failed: {}", SDL_GetError());
-    return 1;
+    return EXIT_FAILURE;
   }
   SDL_SetRenderVSync(renderer, 1);
 
+  static_assert(sizeof(Gpu::Rgba) == 4);
   SDL_Texture* screen_tex = SDL_CreateTexture(
-      renderer, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, 1024, 512);
+      renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, 1024, 512);
   if (screen_tex == nullptr) {
     spdlog::error("SDL_CreateTexture failed: {}", SDL_GetError());
-    return 1;
+    return EXIT_FAILURE;
   }
   SDL_SetTextureScaleMode(screen_tex, SDL_SCALEMODE_NEAREST);
 
@@ -102,40 +102,29 @@ int main(int argc, char* argv[]) {
 
     system.RunFrame();
 
-    std::vector<Color> display_buffer(1024ULL * 512);
+    std::vector<Gpu::Rgba> display_buffer(1024ULL * 512);
     RenderVram(gpu, display_buffer);
 
-    void* pixels = nullptr;
-    int pitch = 0;
-    if (!SDL_LockTexture(screen_tex, nullptr, &pixels, &pitch)) {
+    void* pixels{};
+    int pitch{};
+    if (not SDL_LockTexture(screen_tex, nullptr, &pixels, &pitch)) {
       spdlog::error("SDL_LockTexture failed: {}", SDL_GetError());
-      return 1;
+      return EXIT_FAILURE;
     }
-
     auto* pixel_data = static_cast<u8*>(pixels);
-    for (u32 y = 0; y < 512; ++y) {
-      for (u32 x = 0; x < 1024; ++x) {
-        const Color& color = display_buffer[(y * 1024) + x];
-        const size_t offset =
-            static_cast<size_t>(y * pitch) + (x * sizeof(color));
-        pixel_data[offset] = color.r;
-        pixel_data[offset + 1] = color.g;
-        pixel_data[offset + 2] = color.b;
-      }
-    }
-
+    std::memcpy(pixel_data, display_buffer.data(),
+                display_buffer.size() * sizeof(Gpu::Rgba));
     SDL_UnlockTexture(screen_tex);
 
-    constexpr SDL_FRect DST_RECT = {0, 0, 1024 * 2, 512 * 2};
-
-    if (!SDL_RenderTexture(renderer, screen_tex, nullptr, &DST_RECT)) {
+    const SDL_FRect scaled_rect = {0, 0, 1024 * 2, 512 * 2};
+    if (not SDL_RenderTexture(renderer, screen_tex, nullptr, &scaled_rect)) {
       spdlog::error("SDL_RenderTexture failed: {}", SDL_GetError());
-      return 1;
+      return EXIT_FAILURE;
     }
 
-    if (!SDL_RenderPresent(renderer)) {
+    if (not SDL_RenderPresent(renderer)) {
       spdlog::error("SDL_RenderPresent failed: {}", SDL_GetError());
-      return 1;
+      return EXIT_FAILURE;
     }
   }
 
@@ -143,4 +132,10 @@ int main(int argc, char* argv[]) {
   SDL_DestroyWindow(window);
   SDL_DestroyRenderer(renderer);
   SDL_Quit();
+
+  return EXIT_SUCCESS;
 }
+} // namespace
+} // namespace Core
+
+int main(int argc, const char** argv) { return Core::PsxMain(argc, argv); }

@@ -10,6 +10,7 @@
 #include "common/defs.hpp"
 #include "common/types.hpp"
 #include "common/variant_helper.hpp"
+#include "core/gpu/color.hpp"
 #include "core/gpu/registers.hpp"
 
 namespace Core::Gpu {
@@ -237,22 +238,7 @@ Gp0State::Variant Gpu::HandleRenderCommand(RenderCommand cmd) {
   }
 
   case RenderCommand::RenderRectangle: {
-    // FIXME: Figure out a better way to handle this as it'll get even worse.
-    if (cmd_bits.is_semi_transparent) {
-      if (cmd_bits.is_textured) {
-        if (cmd_bits.texture_mode == TextureMode::Raw) {
-          RenderRectangle<Textured::Yes, RawTexture::Yes, Transparent::Yes>(
-              cmd_bits);
-        }
-        RenderRectangle<Textured::Yes, RawTexture::No, Transparent::Yes>(
-            cmd_bits);
-      } else {
-        RenderRectangle<Textured::No, RawTexture::No, Transparent::Yes>(
-            cmd_bits);
-      }
-    } else {
-      RenderRectangle<Textured::No, RawTexture::No, Transparent::No>(cmd_bits);
-    }
+    RenderRectangle(cmd_bits);
     return Gp0State::WaitingForCommand{};
   }
 
@@ -318,9 +304,9 @@ void Gpu::ProcessVramToVramCopy() {
 
 Gp0State::Variant Gpu::ProcessCpuToVramCopy(u32 word, VramCopyFields& fields) {
   for (int i = 0; i < 2; ++i) {
-    const u16 halfword = word >> (16 * i);
-    const size_t vram_x = (fields.vram_dest.x + fields.curr_pos.x) & 0x3FF;
-    const size_t vram_y = (fields.vram_dest.y + fields.curr_pos.y) & 0x1FF;
+    const auto halfword = static_cast<u16>(word >> (16 * i));
+    const u32 vram_x = (fields.vram_dest.x + fields.curr_pos.x) & 0x3FF;
+    const u32 vram_y = (fields.vram_dest.y + fields.curr_pos.y) & 0x1FF;
 
     SetPixel(vram_x, vram_y, halfword);
 
@@ -346,8 +332,8 @@ u32 Gpu::ProcessVramToCpuCopy(VramCopyFields& fields) {
   u32 word{};
 
   for (int i = 0; i < 2; ++i) {
-    const size_t vram_x = (fields.vram_dest.x + fields.curr_pos.x) & 0x3FF;
-    const size_t vram_y = (fields.vram_dest.y + fields.curr_pos.y) & 0x1FF;
+    const u32 vram_x = (fields.vram_dest.x + fields.curr_pos.x) & 0x3FF;
+    const u32 vram_y = (fields.vram_dest.y + fields.curr_pos.y) & 0x1FF;
 
     const u16 halfword = GetPixel(vram_x, vram_y);
     word |= static_cast<u32>(halfword) << (16 * i);
@@ -373,14 +359,6 @@ u32 Gpu::ProcessVramToCpuCopy(VramCopyFields& fields) {
   return word;
 }
 
-static u16 RGB24To15(u32 color) {
-  const u8 r5 = ((color >> 0) & 0xFF) >> 3;
-  const u8 g5 = ((color >> 8) & 0xFF) >> 3;
-  const u8 b5 = ((color >> 16) & 0xFF) >> 3;
-
-  return r5 | (g5 << 5) | (b5 << 10);
-}
-
 void Gpu::QuickFill(const RenderCommandBits& cmd) {
   const u32 pos_word = m_command_fifo.Pop();
   const glm::uvec2 pos = {(pos_word & 0xFFFF) & 0x3F0,
@@ -390,12 +368,12 @@ void Gpu::QuickFill(const RenderCommandBits& cmd) {
   const glm::uvec2 size = {(((size_word & 0xFFFF) & 0x3FF) + 0x0F) & ~0x0F,
                            (size_word >> 16) & 0x1FF};
 
-  const u16 color = RGB24To15(cmd.first_vertex_color);
+  const auto color = PsxColor(cmd.first_vertex_color);
 
   for (u32 y = pos.y; y < (pos.y + size.y); ++y) {
     for (u32 x = pos.x; x < (pos.x + size.x); ++x) {
-      if (x < VRAM_WIDTH && y < VRAM_HEIGHT) {
-        SetPixel(x, y, color);
+      if (x < VRAM_WIDTH and y < VRAM_HEIGHT) {
+        SetPixel(x, y, static_cast<u16>(color));
       }
     }
   }
@@ -407,14 +385,12 @@ static std::pair<glm::ivec2, glm::ivec2> UnpackClutIndexAndUv(u32 word) {
   return {clut_index, uv};
 };
 
-template <Gpu::Textured textured, Gpu::RawTexture raw_texture,
-          Gpu::Transparent transparent>
 void Gpu::RenderRectangle(const RenderCommandBits& cmd) {
   const u32 pos_word = m_command_fifo.Pop();
   const glm::ivec2 pos = {Common::SignExtend<11>(pos_word),
                           Common::SignExtend<11>(pos_word >> 16)};
 
-  if ((pos.x <= -1024 || pos.x >= 1024) || (pos.y <= -512 || pos.y >= 512)) {
+  if ((pos.x <= -1024 or pos.x >= 1024) or (pos.y <= -512 or pos.y >= 512)) {
     return;
   }
 
@@ -439,17 +415,17 @@ void Gpu::RenderRectangle(const RenderCommandBits& cmd) {
       glm::max(m_drawing_offset + pos, m_drawing_area_start);
   const glm::ivec2 end = glm::min(start + size - 1, m_drawing_area_end);
 
-  const u16 color = RGB24To15(cmd.first_vertex_color);
-
-  [[maybe_unused]] glm::ivec2 clut{};
-  [[maybe_unused]] glm::ivec2 uv{};
-  if constexpr (textured == Textured::Yes) {
+  glm::ivec2 clut;
+  glm::ivec2 uv;
+  if (cmd.is_textured) {
     std::tie(clut, uv) = UnpackClutIndexAndUv(m_command_fifo.Pop());
   }
 
   for (s32 y = start.y; y <= end.y; ++y) {
     for (s32 x = start.x; x <= end.x; ++x) {
-      RasterizePixel<textured, raw_texture, transparent>(x, y, color, clut, uv);
+      RasterizePixel(x, y, cmd.first_vertex_color, clut, uv, cmd.is_textured,
+                     cmd.texture_mode == TextureMode::Raw,
+                     cmd.is_semi_transparent);
     }
   }
 }
@@ -502,83 +478,70 @@ u16 Gpu::GetTexel(glm::ivec2 texcoord, glm::ivec2 clut,
   }
 }
 
-static u16 ApplySemiTransparency(u16 back_color, u16 front_color,
-                                 SemiTransparency mode) {
-  // FIXME: I think these calculations should be done in RGB24 instead of RGB15.
-  const s32 br = (back_color >> 0) & 0x1F;
-  const s32 bg = (back_color >> 5) & 0x1F;
-  const s32 bb = (back_color >> 10) & 0x1F;
-
-  const s32 fr = (front_color >> 0) & 0x1F;
-  const s32 fg = (front_color >> 5) & 0x1F;
-  const s32 fb = (front_color >> 10) & 0x1F;
-
-  s32 r = 0;
-  s32 g = 0;
-  s32 b = 0;
-
-  switch (mode) {
+static Rgba ApplySemiTransparency(Rgba back, Rgba front,
+                                  SemiTransparency transparency) {
+  Rgba out;
+  switch (transparency) {
   case SemiTransparency::HalfBackPlusHalfFront:
-    r = std::min((br + fr) / 2, 31);
-    g = std::min((bg + fg) / 2, 31);
-    b = std::min((bb + fb) / 2, 31);
+    out.r = std::min<int>((back.r + front.r) / 2, 0xFF);
+    out.g = std::min<int>((back.g + front.g) / 2, 0xFF);
+    out.b = std::min<int>((back.b + front.b) / 2, 0xFF);
     break;
   case SemiTransparency::BackPlusFront:
-    r = std::min(br + fr, 31);
-    g = std::min(bg + fg, 31);
-    b = std::min(bb + fb, 31);
+    out.r = std::min<int>(back.r + front.r, 0xFF);
+    out.g = std::min<int>(back.g + front.g, 0xFF);
+    out.b = std::min<int>(back.b + front.b, 0xFF);
     break;
   case SemiTransparency::BackMinusFront:
-    r = std::max(br - fr, 0);
-    g = std::max(bg - fg, 0);
-    b = std::max(bb - fb, 0);
+    out.r = std::max<int>(back.r - front.r, 0);
+    out.g = std::max<int>(back.g - front.g, 0);
+    out.b = std::max<int>(back.b - front.b, 0);
     break;
   case SemiTransparency::BackPlusQuarterFront:
-    r = std::min(br + (fr / 4), 31);
-    g = std::min(bg + (fg / 4), 31);
-    b = std::min(bb + (fb / 4), 31);
+    out.r = std::min<int>(back.r + (front.r / 4), 0xFF);
+    out.g = std::min<int>(back.g + (front.g / 4), 0xFF);
+    out.b = std::min<int>(back.b + (front.b / 4), 0xFF);
     break;
   }
-
-  return (r & 0x1F) | ((g & 0x1F) << 5) | ((b & 0x1F) << 10);
+  return out;
 }
 
-template <Gpu::Textured textured, Gpu::RawTexture raw_texture,
-          Gpu::Transparent transparent>
-void Gpu::RasterizePixel(u32 x, u32 y, u16 color, glm::ivec2 clut,
-                         glm::ivec2 texcoord) {
-  u16 draw_color = color;
+void Gpu::RasterizePixel(u32 x, u32 y, Rgba color, glm::ivec2 clut,
+                         glm::ivec2 texcoord, bool is_textured,
+                         bool is_raw_texture, bool is_transparent) {
+  auto draw_color = PsxColor(color);
 
-  if constexpr (textured == Textured::Yes) {
+  if (is_textured) {
     const u16 texel = GetTexel(texcoord, clut, m_stat.texture_color_depth);
     if (texel == 0) {
       return;
     }
 
-    if constexpr (raw_texture == RawTexture::Yes) {
-      draw_color = texel;
+    if (is_raw_texture) {
+      draw_color.bits = texel;
     } else {
       // dither
     }
   }
 
-  if constexpr (transparent == Transparent::Yes) {
-    const u16 back_color = GetPixel(x, y);
-    draw_color =
-        ApplySemiTransparency(back_color, draw_color, m_stat.semi_transparency);
+  if (is_transparent) {
+    const auto back_color = Rgba(GetPixel(x, y));
+    const auto transparent_color = PsxColor(ApplySemiTransparency(
+        back_color, draw_color.ToRgb(), m_stat.semi_transparency));
+    draw_color.bits = transparent_color.bits;
   }
 
   if (m_stat.check_mask_before_drawing) {
-    if ((draw_color & 0x8000) != 0) {
+    if (draw_color.mask) {
       return;
     }
   }
 
   if (m_stat.set_mask_while_drawing) {
-    draw_color |= 0x8000;
+    draw_color.mask = true;
   }
 
-  SetPixel(x, y, draw_color);
+  SetPixel(x, y, draw_color.bits);
 }
 
 FORCE_INLINE void Gpu::SetDrawMode(u32 word) {

@@ -10,6 +10,7 @@
 #include <variant>
 
 #include "common/types.hpp"
+#include "core/gpu/color.hpp"
 #include "core/gpu/command_fifo.hpp"
 #include "core/gpu/registers.hpp"
 
@@ -69,7 +70,7 @@ enum class Primitive { Polygon = 1, Line = 2, Rectangle = 3 };
 union RenderCommandBits {
   u32 bits{};
 
-  BitField<0, 24, u32> first_vertex_color;        // Not for Raw-Texture
+  BitField<0, 24, Rgba, u32> first_vertex_color;  // Not for Raw-Texture
   BitField<24, 1, TextureMode, u32> texture_mode; // Textured-Poly/Rect only
   BitField<25, 1, bool, u32> is_semi_transparent; // All Render Types
   BitField<26, 1, bool, u32> is_textured;         // Poly/Rect only
@@ -78,16 +79,6 @@ union RenderCommandBits {
   BitField<27, 1, NumLines, u32> num_lines;       // Line only
   BitField<28, 1, Shading, u32> shading;          // Poly/Line only
   BitField<29, 3, Primitive, u32> primitive;
-};
-
-struct Color {
-  u8 r;
-  u8 g;
-  u8 b;
-
-  [[nodiscard]] static u8 Convert5BitTo8Bit(u16 color) {
-    return (color << 3) | ((color >> 2) & 0b111);
-  }
 };
 
 class Gpu {
@@ -100,7 +91,7 @@ public:
   void WriteGp0(u32 word) noexcept;
   void WriteGp1(u32 word) noexcept;
 
-  const std::array<u16, VRAM_SIZE>& Vram() const noexcept {
+  [[nodiscard]] const std::array<u16, VRAM_SIZE>& Vram() const noexcept {
     static constexpr std::array<u16, VRAM_SIZE> EMPTY_VRAM{};
     if (m_stat.display_disable) {
       return EMPTY_VRAM;
@@ -109,15 +100,11 @@ public:
   }
 
 private:
-  enum class Textured : bool { No, Yes };
-  enum class Transparent : bool { No, Yes };
-  enum class RawTexture : bool { No, Yes };
-
-  u16 GetPixel(u32 x, u32 y) const;
+  [[nodiscard]] u16 GetPixel(u32 x, u32 y) const;
   void SetPixel(u32 x, u32 y, u16 color);
 
-  u16 GetTexel(glm::ivec2 texcoord, glm::ivec2 clut,
-               TextureColorDepth dept) const;
+  [[nodiscard]] u16 GetTexel(glm::ivec2 texcoord, glm::ivec2 clut,
+                             TextureColorDepth dept) const;
 
   Gp0State::Variant HandleGp0Command();
   Gp0State::Variant HandleRenderCommand(RenderCommand cmd);
@@ -128,11 +115,10 @@ private:
   u32 ProcessVramToCpuCopy(VramCopyFields& fields);
 
   void QuickFill(const RenderCommandBits& cmd);
-  template <Textured, RawTexture, Transparent>
   void RenderRectangle(const RenderCommandBits& cmd);
-  template <Textured, RawTexture, Transparent>
-  void RasterizePixel(u32 x, u32 y, u16 color, glm::ivec2 clut_index,
-                      glm::ivec2 texcoord);
+  void RasterizePixel(u32 x, u32 y, Rgba color, glm::ivec2 clut,
+                      glm::ivec2 texcoord, bool is_textured,
+                      bool is_raw_texture, bool is_transparent);
 
   void SetDrawMode(u32 word);
   void SetTextureWindow(u32 word);
