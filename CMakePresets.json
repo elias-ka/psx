@@ -6,7 +6,7 @@
       "hidden": true,
       "binaryDir": "${sourceDir}/out/build/${presetName}",
       "installDir": "${sourceDir}/out/install/${presetName}",
-      "generator": "Ninja Multi-Config",
+      "generator": "Ninja",
       "cacheVariables": {
         "CMAKE_CXX_COMPILER": "clang++",
         "CMAKE_C_COMPILER": "clang",
@@ -22,7 +22,8 @@
       },
       "cacheVariables": {
         "CMAKE_CXX_COMPILER": "clang-cl",
-        "CMAKE_C_COMPILER": "clang-cl"
+        "CMAKE_C_COMPILER": "clang-cl",
+        "CMAKE_BUILD_TYPE": "Release"
       },
       "condition": {
         "type": "equals",
@@ -33,6 +34,9 @@
     {
       "name": "x64-linux",
       "inherits": "defaults",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      },
       "condition": {
         "type": "equals",
         "lhs": "${hostSystemName}",
@@ -47,25 +51,11 @@
       "targets": ["psx"]
     },
     {
-      "name": "x64-windows-dbg",
-      "displayName": "Debug",
-      "inherits": "targets",
-      "configurePreset": "x64-windows",
-      "configuration": "Debug"
-    },
-    {
       "name": "x64-windows-rel",
       "displayName": "Release",
       "inherits": "targets",
       "configurePreset": "x64-windows",
       "configuration": "Release"
-    },
-    {
-      "name": "x64-linux-dbg",
-      "displayName": "Debug",
-      "inherits": "targets",
-      "configurePreset": "x64-linux",
-      "configuration": "Debug"
     },
     {
       "name": "x64-linux-rel",
