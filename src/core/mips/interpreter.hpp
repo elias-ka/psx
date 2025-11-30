@@ -59,15 +59,15 @@ public:
   Interpreter(Interpreter&&) = delete;
   Interpreter& operator=(Interpreter&&) = delete;
 
-  [[nodiscard]] FORCE_INLINE u32 Pc() const { return m_pc; }
-  [[nodiscard]] FORCE_INLINE u32 Gpr(u32 idx) const { return m_gpr[idx]; }
+  [[nodiscard]] u32 Pc() const { return m_pc; }
+  [[nodiscard]] u32 Gpr(u32 idx) const { return m_gpr[idx]; }
 
-  FORCE_INLINE void SetPc(u32 pc) {
+  void SetPc(u32 pc) {
     m_pc = pc;
     m_next_pc = pc + 4;
   }
 
-  FORCE_INLINE void SetGpr(u32 idx, u32 val) {
+  void SetGpr(u32 idx, u32 val) {
     m_gpr[idx] = val;
     m_gpr[0] = 0;
   }

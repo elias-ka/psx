@@ -1,7 +1,6 @@
 #pragma once
 
 #include <dolphin/BitField.h>
-#include <glm/vec2.hpp>
 #include <spdlog/spdlog.h>
 
 #include <array>
@@ -22,11 +21,31 @@ enum : u32 {
   VRAM_SIZE = VRAM_WIDTH * VRAM_HEIGHT,
 };
 
+template <typename T> struct Vec2 {
+  T x{};
+  T y{};
+
+  constexpr bool operator<=>(const Vec2<T>& other) const = default;
+
+  constexpr Vec2<T> operator+(const Vec2<T>& other) const {
+    return {x + other.x, y + other.y};
+  }
+  constexpr Vec2<T> operator-(const Vec2<T>& other) const {
+    return {x - other.x, y - other.y};
+  }
+  constexpr Vec2<T> operator*(T scalar) const {
+    return {x * scalar, y * scalar};
+  }
+  constexpr Vec2<T> operator/(T scalar) const {
+    return {x / scalar, y / scalar};
+  }
+};
+
 struct VramCopyFields {
-  glm::u16vec2 vram_dest{};
-  glm::u16vec2 copy_size{};
-  glm::u16vec2 curr_pos{};
-  u32 halfwords_remaining{};
+  Vec2<u16> vram_dest{};
+  Vec2<u16> copy_size{};
+  Vec2<u16> curr_pos{};
+  u32 rem_halfwords{};
 };
 
 enum class RenderCommand {
@@ -103,8 +122,8 @@ private:
   [[nodiscard]] u16 GetPixel(u32 x, u32 y) const;
   void SetPixel(u32 x, u32 y, u16 color);
 
-  [[nodiscard]] u16 GetTexel(glm::ivec2 texcoord, glm::ivec2 clut,
-                             TextureColorDepth dept) const;
+  [[nodiscard]] u16 GetTexel(Vec2<u32> texcoord, Vec2<u32> clut,
+                             TextureColorDepth depth) const;
 
   Gp0State::Variant HandleGp0Command();
   Gp0State::Variant HandleRenderCommand(RenderCommand cmd);
@@ -116,9 +135,9 @@ private:
 
   void QuickFill(const RenderCommandBits& cmd);
   void RenderRectangle(const RenderCommandBits& cmd);
-  void RasterizePixel(u32 x, u32 y, Rgba color, glm::ivec2 clut,
-                      glm::ivec2 texcoord, bool is_textured,
-                      bool is_raw_texture, bool is_transparent);
+  void RasterizePixel(u32 x, u32 y, Rgba color, Vec2<u32> clut,
+                      Vec2<u32> texcoord, bool is_textured, bool is_raw_texture,
+                      bool is_transparent);
 
   void SetDrawMode(u32 word);
   void SetTextureWindow(u32 word);
@@ -147,14 +166,14 @@ private:
   std::optional<u32> m_gpuread_latch;
 
   GpuStat m_stat{.bits = 0x14802000};
-  glm::ivec2 m_texture_window_mask{};
-  glm::ivec2 m_texture_window_offset{};
-  glm::ivec2 m_drawing_area_start{};
-  glm::ivec2 m_drawing_area_end{};
-  glm::ivec2 m_drawing_offset{};
-  glm::ivec2 m_display_vram_start{};
-  glm::ivec2 m_display_start{};
-  glm::ivec2 m_display_end{};
+  Vec2<u32> m_tex_window_mask{};
+  Vec2<u32> m_tex_window_offs{};
+  Vec2<u32> m_draw_area_start{};
+  Vec2<u32> m_draw_area_end{};
+  Vec2<s32> m_draw_offs{};
+  Vec2<u32> m_disp_vram_start{};
+  Vec2<u32> m_disp_start{};
+  Vec2<u32> m_disp_end{};
 };
 
 } // namespace Core::Gpu

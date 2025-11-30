@@ -27,14 +27,6 @@ CPMAddPackage(
 )
 
 CPMAddPackage(
-	NAME glm
-	GIT_REPOSITORY https://github.com/g-truc/glm
-	GIT_TAG 	     1.0.2
-  OPTIONS
-    "SYSTEM ON"
-)
-
-CPMAddPackage(
 	NAME SDL3
 	GIT_REPOSITORY https://github.com/libsdl-org/SDL
 	GIT_TAG 	     release-3.2.26

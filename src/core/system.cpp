@@ -82,6 +82,7 @@ struct System::Impl {
       default:
         break;
       }
+      break;
     }
     case 7: {
       switch (minor) {
@@ -92,6 +93,7 @@ struct System::Impl {
       default:
         break;
       }
+      break;
     }
     default:
       break;

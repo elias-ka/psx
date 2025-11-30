@@ -538,7 +538,7 @@ FORCE_INLINE void Interpreter::LH(Interpreter& interp,
 
   if (addr % 2 == 0) {
     const s16 val = static_cast<s16>(interp.m_system->ReadMemory16(addr));
-    interp.AddPendingLoad(inst.rt, static_cast<s32>(val));
+    interp.AddPendingLoad(inst.rt, static_cast<u32>(val));
   } else {
     interp.CommitPendingLoad();
     interp.TriggerException(ExcCode::AdEL);
@@ -553,7 +553,7 @@ FORCE_INLINE void Interpreter::LWL(Interpreter& interp,
   const auto cur_v =
       (pending_reg == inst.rt) ? pending_val : interp.m_gpr[inst.rt];
 
-  const auto aligned_word = interp.m_system->ReadMemory32(addr & ~3);
+  const auto aligned_word = interp.m_system->ReadMemory32(addr & ~3U);
 
   const auto shift = 8 * ((addr & 3) ^ 3);
   const auto mask = 0xFFFFFFFF << shift;
@@ -608,7 +608,7 @@ FORCE_INLINE void Interpreter::LWR(Interpreter& interp,
   const auto cur_v =
       (pending_reg == inst.rt) ? pending_val : interp.m_gpr[inst.rt];
 
-  const auto aligned_word = interp.m_system->ReadMemory32(addr & ~3);
+  const auto aligned_word = interp.m_system->ReadMemory32(addr & ~3U);
 
   const auto shift = 8 * (addr & 3);
   const auto mask = 0xFFFFFFFF >> shift;
@@ -655,13 +655,13 @@ FORCE_INLINE void Interpreter::SWL(Interpreter& interp,
   const auto addr = interp.m_gpr[inst.rs] + inst.Imm16SE();
   const auto v = interp.m_gpr[inst.rt];
 
-  const auto cur_mem = interp.m_system->ReadMemory32(addr & ~3);
+  const auto cur_mem = interp.m_system->ReadMemory32(addr & ~3U);
 
   const auto shift = 8 * ((addr & 3) ^ 3);
   const auto mask = 0xFFFFFFFF >> shift;
   const auto new_mem = (cur_mem & ~mask) | (v >> shift);
 
-  interp.m_system->WriteMemory32(addr & ~3, new_mem);
+  interp.m_system->WriteMemory32(addr & ~3U, new_mem);
 }
 
 FORCE_INLINE void Interpreter::SW(Interpreter& interp,
@@ -686,7 +686,7 @@ FORCE_INLINE void Interpreter::SWR(Interpreter& interp,
   const auto addr = interp.m_gpr[inst.rs] + inst.Imm16SE();
   const auto v = interp.m_gpr[inst.rt];
 
-  const auto cur_mem = interp.m_system->ReadMemory32(addr & ~3);
+  const auto cur_mem = interp.m_system->ReadMemory32(addr & ~3U);
   const auto shift = 8 * (addr & 3);
   const auto mask = 0xFFFFFFFF << shift;
 
@@ -694,7 +694,7 @@ FORCE_INLINE void Interpreter::SWR(Interpreter& interp,
 
   interp.CommitPendingLoad();
 
-  interp.m_system->WriteMemory32(addr & ~3, new_mem);
+  interp.m_system->WriteMemory32(addr & ~3U, new_mem);
 }
 
 FORCE_INLINE void Interpreter::LWC0(Interpreter& interp,

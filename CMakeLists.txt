@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(psx)
+project(psx LANGUAGES C CXX)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
   message(
@@ -14,7 +14,12 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+execute_process(
+  COMMAND
+    ${CMAKE_COMMAND} -E create_symlink
+    ${CMAKE_BINARY_DIR}/compile_commands.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/compile_commands.json
+)
 
 include(cmake/CompilerWarnings.cmake)
 include(cmake/CPM.cmake)
@@ -59,5 +64,5 @@ target_compile_options(psx PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:${PSX_WARNINGS_CXX}>
 )
 
-target_link_libraries(psx PRIVATE fmt::fmt spdlog::spdlog glm::glm SDL3::SDL3)
+target_link_libraries(psx PRIVATE fmt::fmt spdlog::spdlog SDL3::SDL3)
 include_directories(externals)

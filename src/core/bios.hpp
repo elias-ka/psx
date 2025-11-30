@@ -5,7 +5,6 @@
 #include <optional>
 #include <vector>
 
-#include "common/defs.hpp"
 #include "common/types.hpp"
 
 namespace Core::Bios {
@@ -16,7 +15,7 @@ struct Image {
 
 [[nodiscard]] std::optional<Image> FromFile(const std::filesystem::path& file);
 
-__pragma(pack(push, 1));
+#pragma pack(1)
 struct ExeHeader {
   std::array<char, 8> ascii_id;         // "PS-X EXE"
   std::array<char, 8> pad;              // Zerofill
@@ -33,7 +32,7 @@ struct ExeHeader {
   std::array<u32, 5> reserved;          // Reserved for A(43h) Function
   std::array<char, 0x7B4> ascii_marker; // ASCII Marker
 };
-__pragma(pack(pop));
+#pragma pack()
 static_assert(sizeof(ExeHeader) == 2048);
 static_assert(std::is_trivially_copyable_v<ExeHeader>);
 static_assert(std::is_standard_layout_v<ExeHeader>);

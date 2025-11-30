@@ -1,8 +1,5 @@
 #include "core/gpu/gpu.hpp"
 
-#include <glm/common.hpp>
-#include <glm/vec2.hpp>
-
 #include <algorithm>
 #include <cstring>
 
@@ -26,10 +23,10 @@ u32 Gpu::ReadGp0() noexcept {
 
 u32 Gpu::ReadGp1() const noexcept {
   GpuStat ret = m_stat;
-  ret.ready_to_receive_cmd = true;
-  ret.ready_to_receive_dma = true;
+  ret.ready_to_recv_cmd = true;
+  ret.ready_to_recv_dma = true;
   ret.ready_to_send_vram = true;
-  ret.vertical_resolution = VerticalResolution::Single;
+  ret.vert_res = VerticalResolution::Single;
   return ret.bits;
 }
 
@@ -257,16 +254,16 @@ Gp0State::Variant Gpu::HandleRenderCommand(RenderCommand cmd) {
   }
 }
 
-static glm::u16vec2 UnpackCoord(u32 word) {
-  const auto x = word & 0x3FF;
-  const auto y = (word >> 16) & 0x1FF;
-  return {x, y};
+static Vec2<u16> UnpackCoord(u32 word) {
+  const u16 x = word & 0x3FF;
+  const u16 y = (word >> 16) & 0x1FF;
+  return {.x = x, .y = y};
 };
 
 VramCopyFields Gpu::InitializeDma() {
-  const glm::u16vec2 vram_dest = UnpackCoord(m_command_fifo.Pop());
+  const Vec2<u16> vram_dest = UnpackCoord(m_command_fifo.Pop());
 
-  glm::u16vec2 copy_size = UnpackCoord(m_command_fifo.Pop());
+  Vec2<u16> copy_size = UnpackCoord(m_command_fifo.Pop());
   if (copy_size.x == 0) {
     copy_size.x = 1024;
   }
@@ -277,17 +274,16 @@ VramCopyFields Gpu::InitializeDma() {
   return VramCopyFields{
       .vram_dest = vram_dest,
       .copy_size = copy_size,
-      .curr_pos = {0, 0},
-      .halfwords_remaining =
-          static_cast<u32>(((copy_size.x * copy_size.y) + 1) & ~1),
+      .curr_pos = {.x = 0, .y = 0},
+      .rem_halfwords = static_cast<u32>(((copy_size.x * copy_size.y) + 1) & ~1),
   };
 }
 
 void Gpu::ProcessVramToVramCopy() {
-  const glm::u16vec2 src = UnpackCoord(m_command_fifo.Pop());
-  const glm::u16vec2 dst = UnpackCoord(m_command_fifo.Pop());
+  const Vec2<u16> src = UnpackCoord(m_command_fifo.Pop());
+  const Vec2<u16> dst = UnpackCoord(m_command_fifo.Pop());
 
-  glm::u16vec2 size = UnpackCoord(m_command_fifo.Pop());
+  Vec2<u16> size = UnpackCoord(m_command_fifo.Pop());
   size.x = ((size.x - 1) & 0x3FF) + 1;
   size.y = ((size.y - 1) & 0x1FF) + 1;
 
@@ -310,7 +306,7 @@ Gp0State::Variant Gpu::ProcessCpuToVramCopy(u32 word, VramCopyFields& fields) {
 
     SetPixel(vram_x, vram_y, halfword);
 
-    fields.halfwords_remaining--;
+    fields.rem_halfwords--;
 
     if (++fields.curr_pos.x == fields.copy_size.x) {
       fields.curr_pos.x = 0;
@@ -321,7 +317,7 @@ Gp0State::Variant Gpu::ProcessCpuToVramCopy(u32 word, VramCopyFields& fields) {
     }
   }
 
-  if (fields.halfwords_remaining == 0) {
+  if (fields.rem_halfwords == 0) {
     return Gp0State::WaitingForCommand{};
   }
 
@@ -338,7 +334,7 @@ u32 Gpu::ProcessVramToCpuCopy(VramCopyFields& fields) {
     const u16 halfword = GetPixel(vram_x, vram_y);
     word |= static_cast<u32>(halfword) << (16 * i);
 
-    fields.halfwords_remaining--;
+    fields.rem_halfwords--;
 
     if (++fields.curr_pos.x == fields.copy_size.x) {
       fields.curr_pos.x = 0;
@@ -350,7 +346,7 @@ u32 Gpu::ProcessVramToCpuCopy(VramCopyFields& fields) {
     }
   }
 
-  if (fields.halfwords_remaining == 0) {
+  if (fields.rem_halfwords == 0) {
     m_gp0_state = Gp0State::WaitingForCommand{};
   } else {
     m_gp0_state = Gp0State::SendingData(fields);
@@ -361,12 +357,16 @@ u32 Gpu::ProcessVramToCpuCopy(VramCopyFields& fields) {
 
 void Gpu::QuickFill(const RenderCommandBits& cmd) {
   const u32 pos_word = m_command_fifo.Pop();
-  const glm::uvec2 pos = {(pos_word & 0xFFFF) & 0x3F0,
-                          (pos_word >> 16) & 0x1FF};
+  const Vec2<u32> pos = {
+      .x = (pos_word & 0xFFFF) & 0x3F0,
+      .y = (pos_word >> 16) & 0x1FF,
+  };
 
   const u32 size_word = m_command_fifo.Pop();
-  const glm::uvec2 size = {(((size_word & 0xFFFF) & 0x3FF) + 0x0F) & ~0x0F,
-                           (size_word >> 16) & 0x1FF};
+  const Vec2<u32> size = {
+      .x = (((size_word & 0xFFFF) & 0x3FF) + 0x0F) & ~0x0FU,
+      .y = (size_word >> 16) & 0x1FF,
+  };
 
   const auto color = PsxColor(cmd.first_vertex_color);
 
@@ -379,22 +379,31 @@ void Gpu::QuickFill(const RenderCommandBits& cmd) {
   }
 }
 
-static std::pair<glm::ivec2, glm::ivec2> UnpackClutIndexAndUv(u32 word) {
-  const glm::ivec2 clut_index = {(((word >> 16)) & 0x3F) << 4, (word >> 16)};
-  const glm::ivec2 uv = {word & 0xFF, (word >> 8) & 0xFF};
+static std::pair<Vec2<u32>, Vec2<u32>> UnpackClutIndexAndUv(u32 word) {
+  const Vec2<u32> clut_index = {
+      .x = (((word >> 16)) & 0x3F) << 4,
+      .y = (word >> 16),
+  };
+  const Vec2<u32> uv = {
+      .x = word & 0xFF,
+      .y = (word >> 8) & 0xFF,
+  };
   return {clut_index, uv};
 };
 
 void Gpu::RenderRectangle(const RenderCommandBits& cmd) {
   const u32 pos_word = m_command_fifo.Pop();
-  const glm::ivec2 pos = {Common::SignExtend<11>(pos_word),
-                          Common::SignExtend<11>(pos_word >> 16)};
+
+  Vec2<s32> pos = {
+      .x = Common::SignExtend<11>(pos_word),
+      .y = Common::SignExtend<11>(pos_word >> 16),
+  };
 
   if ((pos.x <= -1024 or pos.x >= 1024) or (pos.y <= -512 or pos.y >= 512)) {
     return;
   }
 
-  const auto size = [&] -> glm::ivec2 {
+  const auto [size_x, size_y] = [&] -> std::pair<s32, s32> {
     switch (cmd.rect_size.Value()) {
     case RectangleSize::Variable: {
       const auto yx = m_command_fifo.Pop();
@@ -411,19 +420,22 @@ void Gpu::RenderRectangle(const RenderCommandBits& cmd) {
     }
   }();
 
-  const glm::ivec2 start =
-      glm::max(m_drawing_offset + pos, m_drawing_area_start);
-  const glm::ivec2 end = glm::min(start + size - 1, m_drawing_area_end);
+  pos.x += m_draw_offs.x;
+  pos.y += m_draw_offs.y;
 
-  glm::ivec2 clut;
-  glm::ivec2 uv;
+  const s32 end_x = std::clamp(pos.x + size_x, -1024, 1024);
+  const s32 end_y = std::clamp(pos.y + size_y, -1024, 1024);
+
+  Vec2<u32> clut;
+  Vec2<u32> uv;
   if (cmd.is_textured) {
     std::tie(clut, uv) = UnpackClutIndexAndUv(m_command_fifo.Pop());
   }
 
-  for (s32 y = start.y; y <= end.y; ++y) {
-    for (s32 x = start.x; x <= end.x; ++x) {
-      RasterizePixel(x, y, cmd.first_vertex_color, clut, uv, cmd.is_textured,
+  for (s32 y = std::max(pos.y, 0); y <= end_y; ++y) {
+    for (s32 x = std::max(pos.x, 0); x <= end_x; ++x) {
+      RasterizePixel(static_cast<u32>(x), static_cast<u32>(y),
+                     cmd.first_vertex_color, clut, uv, cmd.is_textured,
                      cmd.texture_mode == TextureMode::Raw,
                      cmd.is_semi_transparent);
     }
@@ -438,42 +450,35 @@ FORCE_INLINE void Gpu::SetPixel(u32 x, u32 y, u16 color) {
   m_vram[(y * VRAM_WIDTH) + x] = color;
 }
 
-u16 Gpu::GetTexel(glm::ivec2 texcoord, glm::ivec2 clut,
+u16 Gpu::GetTexel(Vec2<u32> texcoord, Vec2<u32> clut,
                   TextureColorDepth depth) const {
-  const s32 off_x = m_texture_window_offset.x;
-  const s32 off_y = m_texture_window_offset.y;
-  const s32 mask_x = m_texture_window_mask.x;
-  const s32 mask_y = m_texture_window_mask.y;
-
-  texcoord.x = (texcoord.x & ~mask_x) | (off_x & mask_x);
-  texcoord.y = (texcoord.y & ~mask_y) | (off_y & mask_y);
+  auto apply_window = [&](u32 coord, u32 mask, u32 offset) -> u32 {
+    return ((coord & ~(mask * 8)) | ((offset & mask) * 8)) & 0xFF;
+  };
+  texcoord.x =
+      apply_window(texcoord.x, m_tex_window_mask.x, m_tex_window_offs.x);
+  texcoord.y =
+      apply_window(texcoord.y, m_tex_window_mask.y, m_tex_window_offs.y);
 
   const u32 base_x = m_stat.TexturePageBaseX();
   const u32 base_y = m_stat.TexturePageBaseY();
 
   switch (depth) {
   case TextureColorDepth::Bits4: {
-    const u16 tex_x = (base_x + (texcoord.x / 4)) % VRAM_WIDTH;
-    const u16 tex_y = (base_y + texcoord.y) % VRAM_HEIGHT;
-    const u16 texel = GetPixel(tex_x, tex_y);
-    const u16 palette_index = (texel >> (texcoord.x & 3) * 4) & 0xF;
-    return GetPixel(clut.x + palette_index, clut.y);
+    spdlog::debug("4 bit tex");
+    const u16 texel = GetPixel(base_x + (texcoord.x / 4), base_y + texcoord.y);
+    const u32 clut_index = (texel >> ((texcoord.x % 4) * 4)) & 0xF;
+    return GetPixel(clut.x + clut_index, clut.y);
   }
   case TextureColorDepth::Bits8: {
-    const u16 tex_x = (base_x + (texcoord.x / 2)) % VRAM_WIDTH;
-    const u16 tex_y = (base_y + texcoord.y) % VRAM_HEIGHT;
-    const u16 texel = GetPixel(tex_x, tex_y);
-    const u16 palette_index = (texel >> (texcoord.x & 1) * 8) & 0xFF;
-    return GetPixel(clut.x + palette_index, clut.y);
+    spdlog::debug("8 bit tex");
+    const u16 texel = GetPixel(base_x + (texcoord.x / 2), base_y + texcoord.y);
+    const u32 clut_index = (texel >> ((texcoord.x % 2) * 8)) & 0xFF;
+    return GetPixel(clut.x + clut_index, clut.y);
   }
-  case TextureColorDepth::Bits15: {
-    const u16 tex_x = (base_x + texcoord.x) % VRAM_WIDTH;
-    const u16 tex_y = (base_y + texcoord.y) % VRAM_HEIGHT;
-    return GetPixel(tex_x, tex_y);
-  }
-  default: {
-    spdlog::error("GPU: {}: Invalid TextureColorDepth value", __func__);
-    std::abort();
+  case TextureColorDepth::Bits15:
+  case TextureColorDepth::Reserved: {
+    return GetPixel(base_x + texcoord.x, base_y + texcoord.y);
   }
   }
 }
@@ -483,36 +488,36 @@ static Rgba ApplySemiTransparency(Rgba back, Rgba front,
   Rgba out;
   switch (transparency) {
   case SemiTransparency::HalfBackPlusHalfFront:
-    out.r = std::min<int>((back.r + front.r) / 2, 0xFF);
-    out.g = std::min<int>((back.g + front.g) / 2, 0xFF);
-    out.b = std::min<int>((back.b + front.b) / 2, 0xFF);
+    out.r = std::min<u8>((back.r + front.r) / 2, 0xFF);
+    out.g = std::min<u8>((back.g + front.g) / 2, 0xFF);
+    out.b = std::min<u8>((back.b + front.b) / 2, 0xFF);
     break;
   case SemiTransparency::BackPlusFront:
-    out.r = std::min<int>(back.r + front.r, 0xFF);
-    out.g = std::min<int>(back.g + front.g, 0xFF);
-    out.b = std::min<int>(back.b + front.b, 0xFF);
+    out.r = std::min<u8>(back.r + front.r, 0xFF);
+    out.g = std::min<u8>(back.g + front.g, 0xFF);
+    out.b = std::min<u8>(back.b + front.b, 0xFF);
     break;
   case SemiTransparency::BackMinusFront:
-    out.r = std::max<int>(back.r - front.r, 0);
-    out.g = std::max<int>(back.g - front.g, 0);
-    out.b = std::max<int>(back.b - front.b, 0);
+    out.r = std::max<u8>(back.r - front.r, 0);
+    out.g = std::max<u8>(back.g - front.g, 0);
+    out.b = std::max<u8>(back.b - front.b, 0);
     break;
   case SemiTransparency::BackPlusQuarterFront:
-    out.r = std::min<int>(back.r + (front.r / 4), 0xFF);
-    out.g = std::min<int>(back.g + (front.g / 4), 0xFF);
-    out.b = std::min<int>(back.b + (front.b / 4), 0xFF);
+    out.r = std::min<u8>(back.r + (front.r / 4), 0xFF);
+    out.g = std::min<u8>(back.g + (front.g / 4), 0xFF);
+    out.b = std::min<u8>(back.b + (front.b / 4), 0xFF);
     break;
   }
   return out;
 }
 
-void Gpu::RasterizePixel(u32 x, u32 y, Rgba color, glm::ivec2 clut,
-                         glm::ivec2 texcoord, bool is_textured,
+void Gpu::RasterizePixel(u32 x, u32 y, Rgba color, Vec2<u32> clut,
+                         Vec2<u32> texcoord, bool is_textured,
                          bool is_raw_texture, bool is_transparent) {
   auto draw_color = PsxColor(color);
 
   if (is_textured) {
-    const u16 texel = GetTexel(texcoord, clut, m_stat.texture_color_depth);
+    const u16 texel = GetTexel(texcoord, clut, m_stat.tex_depth);
     if (texel == 0) {
       return;
     }
@@ -545,35 +550,35 @@ void Gpu::RasterizePixel(u32 x, u32 y, Rgba color, glm::ivec2 clut,
 }
 
 FORCE_INLINE void Gpu::SetDrawMode(u32 word) {
-  m_stat.texture_page_x_base = word & 0xF;
-  m_stat.texture_page_y_base = (word >> 4) & 1;
+  m_stat.texpage_x_base = word & 0xF;
+  m_stat.texpage_y_base = (word >> 4) & 1;
   m_stat.semi_transparency = static_cast<SemiTransparency>((word >> 5) & 3);
-  m_stat.texture_color_depth = static_cast<TextureColorDepth>((word >> 7) & 3);
+  m_stat.tex_depth = static_cast<TextureColorDepth>((word >> 7) & 3);
   m_stat.dither_enable = ((word >> 9) & 1) != 0;
   m_stat.can_draw_to_display_area = ((word >> 10) & 1) != 0;
-  m_stat.texture_disable = ((word >> 11) & 1) != 0;
+  m_stat.tex_disable = ((word >> 11) & 1) != 0;
 }
 
 FORCE_INLINE void Gpu::SetTextureWindow(u32 word) {
-  m_texture_window_mask.x = static_cast<s32>(word & 0x1F);
-  m_texture_window_mask.y = static_cast<s32>((word >> 5) & 0x1F);
-  m_texture_window_offset.x = static_cast<s32>((word >> 10) & 0x1F);
-  m_texture_window_offset.y = static_cast<s32>((word >> 15) & 0x1F);
+  m_tex_window_mask.x = word & 0x1F;
+  m_tex_window_mask.y = (word >> 5) & 0x1F;
+  m_tex_window_offs.x = (word >> 10) & 0x1F;
+  m_tex_window_offs.y = (word >> 15) & 0x1F;
 }
 
 FORCE_INLINE void Gpu::SetDrawingAreaStart(u32 word) {
-  m_drawing_area_start.x = static_cast<s32>(word & 0x3FF);
-  m_drawing_area_start.y = static_cast<s32>((word >> 10) & 0x3FF);
+  m_draw_area_start.x = word & 0x3FF;
+  m_draw_area_start.y = (word >> 10) & 0x3FF;
 }
 
 FORCE_INLINE void Gpu::SetDrawingAreaEnd(u32 word) {
-  m_drawing_area_end.x = static_cast<s32>(word & 0x3FF);
-  m_drawing_area_end.y = static_cast<s32>((word >> 10) & 0x3FF);
+  m_draw_area_end.x = word & 0x3FF;
+  m_draw_area_end.y = (word >> 10) & 0x3FF;
 }
 
 FORCE_INLINE void Gpu::SetDrawingOffset(u32 word) {
-  m_drawing_offset.x = Common::SignExtend<11>(word & 0x7FF);
-  m_drawing_offset.y = Common::SignExtend<11>((word >> 11) & 0x7FF);
+  m_draw_offs.x = Common::SignExtend<11>(word & 0x7FF);
+  m_draw_offs.y = Common::SignExtend<11>((word >> 11) & 0x7FF);
 }
 
 FORCE_INLINE void Gpu::SetMaskBit(u32 word) {
@@ -584,23 +589,21 @@ FORCE_INLINE void Gpu::SetMaskBit(u32 word) {
 FORCE_INLINE void Gpu::SoftReset() {
   m_gp0_state = Gp0State::WaitingForCommand{};
   m_stat.bits = 0;
-  m_texture_window_mask = {0, 0};
-  m_texture_window_offset = {0, 0};
-  m_drawing_area_start = {0, 0};
-  m_drawing_area_end = {0, 0};
-  m_drawing_offset = {0, 0};
-  m_display_vram_start = {0, 0};
-  m_display_start = {0x200, 0x10};
-  m_display_end = {0xC00, 0x100};
+  m_tex_window_mask = {.x = 0, .y = 0};
+  m_tex_window_offs = {.x = 0, .y = 0};
+  m_draw_area_start = {.x = 0, .y = 0};
+  m_draw_area_end = {.x = 0, .y = 0};
+  m_draw_offs = {.x = 0, .y = 0};
+  m_disp_vram_start = {.x = 0, .y = 0};
+  m_disp_start = {.x = 0x200, .y = 0x10};
+  m_disp_end = {.x = 0xC00, .y = 0x100};
 }
 
 FORCE_INLINE void Gpu::ResetCommandBuffer() {
   m_gp0_state = Gp0State::WaitingForCommand{};
 }
 
-FORCE_INLINE void Gpu::AcknowledgeInterrupt() {
-  m_stat.interrupt_request = false;
-}
+FORCE_INLINE void Gpu::AcknowledgeInterrupt() { m_stat.int_request = false; }
 
 FORCE_INLINE void Gpu::SetDisplayEnable(u32 word) {
   m_stat.display_disable = (word & 1) != 0;
@@ -611,29 +614,28 @@ FORCE_INLINE void Gpu::SetDmaDirection(u32 word) {
 }
 
 FORCE_INLINE void Gpu::SetDisplayVramStart(u32 word) {
-  m_display_vram_start.x = static_cast<s16>(word & 0x3FE);
-  m_display_vram_start.y = static_cast<s16>((word >> 10) & 0x1FF);
+  m_disp_vram_start.x = word & 0x3FE;
+  m_disp_vram_start.y = (word >> 10) & 0x1FF;
 }
 
 FORCE_INLINE void Gpu::SetDisplayRangeHorizontal(u32 word) {
-  m_display_start.x = static_cast<s16>(word & 0xFFF);
-  m_display_end.x = static_cast<s16>((word >> 12) & 0xFFF);
+  m_disp_start.x = word & 0xFFF;
+  m_disp_end.x = (word >> 12) & 0xFFF;
 }
 
 FORCE_INLINE void Gpu::SetDisplayRangeVertical(u32 word) {
-  m_display_start.y = static_cast<s16>(word & 0x3FF);
-  m_display_end.y = static_cast<s16>((word >> 10) & 0x3FF);
+  m_disp_start.y = word & 0x3FF;
+  m_disp_end.y = (word >> 10) & 0x3FF;
 }
 
 FORCE_INLINE void Gpu::SetDisplayMode(u32 word) {
-  m_stat.horizontal_resolution_1 = word & 3;
-  m_stat.horizontal_resolution_2 = (word >> 6) & 1;
-  m_stat.vertical_resolution =
-      static_cast<VerticalResolution>(((word >> 2) & 1) != 0);
+  m_stat.horiz_res1 = word & 3;
+  m_stat.horiz_res2 = (word >> 6) & 1;
+  m_stat.vert_res = static_cast<VerticalResolution>(((word >> 2) & 1) != 0);
   m_stat.video_mode = static_cast<VideoMode>(((word >> 3) & 1) != 0);
-  m_stat.display_area_color_depth =
+  m_stat.disp_area_depth =
       static_cast<DisplayAreaColorDepth>(((word >> 4) & 1) != 0);
-  m_stat.vertical_interlace = ((word >> 5) & 1) != 0;
+  m_stat.vert_interlace = ((word >> 5) & 1) != 0;
   if (((word >> 7) & 1) != 0) {
     spdlog::error("GPU: Unsupported display mode");
     std::abort();

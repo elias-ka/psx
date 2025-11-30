@@ -2,15 +2,16 @@
 
 #include <array>
 #include <cassert>
+#include <cstddef>
 
 #include "common/types.hpp"
 
 namespace Core::Gpu {
 
-constexpr size_t COMMAND_FIFO_SIZE = 16;
-
 class CommandFifo {
 public:
+  static constexpr size_t MAX_SIZE = 16;
+
   CommandFifo() = default;
   ~CommandFifo() = default;
 
@@ -25,7 +26,7 @@ public:
   }
 
   [[nodiscard]] constexpr bool IsFull() const noexcept {
-    return Size() == COMMAND_FIFO_SIZE;
+    return Size() == MAX_SIZE;
   }
 
   [[nodiscard]] constexpr size_t Size() const noexcept {
@@ -34,17 +35,17 @@ public:
 
   [[nodiscard]] constexpr u32 Peek() const {
     assert(not IsEmpty());
-    return m_buf[m_read_index % COMMAND_FIFO_SIZE];
+    return m_buf[m_read_index % MAX_SIZE];
   }
 
   constexpr void Push(u32 value) {
     assert(not IsFull());
-    m_buf[m_write_index++ % COMMAND_FIFO_SIZE] = value;
+    m_buf[m_write_index++ % MAX_SIZE] = value;
   }
 
   constexpr u32 Pop() {
     assert(not IsEmpty());
-    return m_buf[m_read_index++ % COMMAND_FIFO_SIZE];
+    return m_buf[m_read_index++ % MAX_SIZE];
   }
 
   constexpr void Clear() noexcept {
@@ -53,7 +54,7 @@ public:
   }
 
 private:
-  std::array<u32, COMMAND_FIFO_SIZE> m_buf{};
+  std::array<u32, MAX_SIZE> m_buf{};
   u8 m_read_index{};
   u8 m_write_index{};
 };

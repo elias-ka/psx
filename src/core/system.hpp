@@ -63,8 +63,8 @@ public:
   System(System&&) = delete;
   System& operator=(System&&) = delete;
 
-  Mips::Interpreter& Interpreter() const noexcept;
-  Gpu::Gpu& Gpu() const noexcept;
+  [[nodiscard]] Mips::Interpreter& Interpreter() const noexcept;
+  [[nodiscard]] Gpu::Gpu& Gpu() const noexcept;
 
   [[nodiscard]] u32 ReadMemory32(u32 addr) const noexcept;
   [[nodiscard]] u16 ReadMemory16(u32 addr) const noexcept;
