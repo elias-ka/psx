@@ -28,7 +28,6 @@ add_subdirectory(externals)
 include_directories(src)
 
 set(COMMON_SRC
-  "src/common/defs.hpp"
   "src/common/filesystem.hpp"
   "src/common/filesystem.cpp"
   "src/common/mem_access.hpp"

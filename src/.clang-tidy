@@ -41,7 +41,7 @@ CheckOptions:
     }
   - {
       key: readability-identifier-naming.ValueTemplateParameterCase,
-      value: lower_case,
+      value: CamelCase,
     }
   - { key: readability-identifier-naming.FunctionCase, value: CamelCase }
   - { key: readability-identifier-naming.VariableCase, value: lower_case }
@@ -69,8 +69,4 @@ CheckOptions:
   - {
       key: misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic,
       value: true,
-    }
-  - {
-      key: readability-operators-representation.BinaryOperators,
-      value: "and;not;or",
     }

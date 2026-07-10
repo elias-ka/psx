@@ -8,7 +8,6 @@
 
 namespace Common::Fs {
 
-[[nodiscard]] std::optional<std::vector<u8>>
-ReadBinaryFile(const std::filesystem::path& file);
+[[nodiscard]] std::optional<std::vector<u8>> ReadBinaryFile(const std::filesystem::path& file);
 
 } // namespace Common::Fs

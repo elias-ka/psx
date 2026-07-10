@@ -1,3 +1,7 @@
 BasedOnStyle: LLVM
+AccessModifierOffset: -4
+AlwaysBreakTemplateDeclarations: "Yes"
+ColumnLimit: 100
 DerivePointerAlignment: false
+IndentWidth: 4
 PointerAlignment: Left
