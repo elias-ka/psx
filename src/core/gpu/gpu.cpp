@@ -455,13 +455,11 @@ u16 Gpu::GetTexel(Vec2<u32> texcoord, Vec2<u32> clut, TextureColorDepth depth) c
 
     switch (depth) {
     case TextureColorDepth::Bits4: {
-        spdlog::debug("4 bit tex");
         const u16 texel = GetPixel(base_x + (texcoord.x / 4), base_y + texcoord.y);
         const u32 clut_index = (texel >> ((texcoord.x % 4) * 4)) & 0xF;
         return GetPixel(clut.x + clut_index, clut.y);
     }
     case TextureColorDepth::Bits8: {
-        spdlog::debug("8 bit tex");
         const u16 texel = GetPixel(base_x + (texcoord.x / 2), base_y + texcoord.y);
         const u32 clut_index = (texel >> ((texcoord.x % 2) * 8)) & 0xFF;
         return GetPixel(clut.x + clut_index, clut.y);

@@ -28,17 +28,17 @@ public:
     [[nodiscard]] constexpr size_t Size() const noexcept { return m_write_index - m_read_index; }
 
     [[nodiscard]] constexpr u32 Peek() const {
-        assert(not IsEmpty());
+        assert(!IsEmpty());
         return m_buf[m_read_index % MAX_SIZE];
     }
 
     constexpr void Push(u32 value) {
-        assert(not IsFull());
+        assert(!IsFull());
         m_buf[m_write_index++ % MAX_SIZE] = value;
     }
 
     constexpr u32 Pop() {
-        assert(not IsEmpty());
+        assert(!IsEmpty());
         return m_buf[m_read_index++ % MAX_SIZE];
     }
 
