@@ -10,7 +10,8 @@
       "cacheVariables": {
         "CMAKE_CXX_COMPILER": "clang++",
         "CMAKE_C_COMPILER": "clang",
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "CPM_SOURCE_CACHE": "${sourceDir}/.cache/cpm"
       }
     },
     {
@@ -21,8 +22,8 @@
         "strategy": "external"
       },
       "cacheVariables": {
-        "CMAKE_CXX_COMPILER": "clang-cl",
-        "CMAKE_C_COMPILER": "clang-cl",
+        "CMAKE_CXX_COMPILER": "cl.exe",
+        "CMAKE_C_COMPILER": "cl.exe",
         "CMAKE_BUILD_TYPE": "Release"
       },
       "condition": {
@@ -48,7 +49,7 @@
     {
       "name": "targets",
       "hidden": true,
-      "targets": ["psx"]
+      "targets": ["psx", "psx2", "psx2_test"]
     },
     {
       "name": "x64-windows-rel",

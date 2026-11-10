@@ -430,3 +430,5 @@ FodyWeavers.xsd
 .cache/
 [Bb]uild/
 compile_commands.json
+
+/ps1_docs

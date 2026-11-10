@@ -26,7 +26,7 @@ struct Vec2 {
     T x{};
     T y{};
 
-    constexpr bool operator<=>(const Vec2<T>& other) const = default;
+    constexpr auto operator<=>(const Vec2<T>& other) const = default;
 
     constexpr Vec2<T> operator+(const Vec2<T>& other) const { return {x + other.x, y + other.y}; }
     constexpr Vec2<T> operator-(const Vec2<T>& other) const { return {x - other.x, y - other.y}; }

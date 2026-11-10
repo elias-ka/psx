@@ -14,12 +14,9 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-execute_process(
-  COMMAND
-    ${CMAKE_COMMAND} -E create_symlink
-    ${CMAKE_BINARY_DIR}/compile_commands.json
-    ${CMAKE_CURRENT_SOURCE_DIR}/compile_commands.json
-)
+include(CTest)
+
+option(PSX_BUILD_V2 "Build the v2 emulator" ON)
 
 include(cmake/CompilerWarnings.cmake)
 include(cmake/CPM.cmake)
@@ -65,3 +62,7 @@ target_compile_options(psx PRIVATE
 
 target_link_libraries(psx PRIVATE fmt::fmt spdlog::spdlog SDL3::SDL3)
 include_directories(externals)
+
+if(PSX_BUILD_V2)
+  add_subdirectory(src/v2)
+endif()

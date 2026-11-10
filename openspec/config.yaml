@@ -1,0 +1,40 @@
+schema: spec-driven
+
+context: |
+  psx is a PlayStation 1 emulator written in C++23. The original emulator
+  (`psx`, under src/common and src/core) is frozen; new emulator work belongs
+  to the v2 rewrite (`psx2`, under src/v2).
+
+  v2 constraints:
+  - Arena-based memory. No general-purpose heap allocation in the core.
+  - No exceptions and no RTTI.
+  - Prefer plain functions and data over templates; keep templates minimal.
+  - Types are PascalCase; functions, variables, and members are lower_case.
+  - Hardware behavior is defined by ps1_docs/ (a local psx-spx copy). Treat it
+    as the source of truth and cite the relevant pages in designs and tasks.
+  - Specs describe intended emulator behavior. Use OpenSpec changes for
+    in-flight design and implementation planning.
+
+rules:
+  proposal:
+    - State which v2 subsystem is affected and what is explicitly out of scope.
+    - Reference the relevant ps1_docs pages for hardware behavior.
+  specs:
+    - Write requirements as testable SHALL statements with at least one scenario.
+    - Prefer observable behavior over internal implementation details.
+  design:
+    - Describe data layout, lifetimes, and where memory comes from (arena or static).
+    - Call out timing, accuracy, and unresolved hardware assumptions.
+  tasks:
+    - Keep tasks independently verifiable and include the build/test target.
+    - Add tests for documented fixed behavior such as memory-map ranges, command
+      sizes, and register masks.
+
+operations:
+  apply:
+    guidance:
+      - Keep changes scoped to src/v2; do not modify the frozen v1 emulator unless asked.
+      - Build and run the psx2 test target after changes.
+  archive:
+    guidance:
+      - Confirm the archived specs reflect the implemented behavior.
