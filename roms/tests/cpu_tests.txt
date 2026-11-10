@@ -1,0 +1,6 @@
+# name | PS-EXE path (relative to roms/tests) | expected TTY log (relative to roms/tests)
+# Binaries are populated from upstream releases or a local psn00bsdk build.
+# access-time is excluded: the first phase does not model cycle-accurate timing.
+# io-access-bitwidth is excluded: it requires device-specific I/O masks.
+cop | bin/cpu/cop.exe | JaCzekanski-ps1-tests/cpu/cop/psx.log
+code-in-io | bin/cpu/code-in-io.exe | JaCzekanski-ps1-tests/cpu/code-in-io/psx.log

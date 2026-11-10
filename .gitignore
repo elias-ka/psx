@@ -432,3 +432,6 @@ FodyWeavers.xsd
 compile_commands.json
 
 /ps1_docs
+/roms/tests/bin/
+/roms/*.BIN
+/roms/*.bin

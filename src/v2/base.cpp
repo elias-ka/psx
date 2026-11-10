@@ -10,7 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-[[noreturn]] void check_fail(char const *file, int line, char const *expression) {
+[[noreturn]] void check_fail(char const* file, int line, char const* expression) {
     std::fprintf(stderr, "%s:%d: check failed: %s\n", file, line, expression);
     std::abort();
 }
@@ -20,18 +20,61 @@
     std::abort();
 }
 
+bool file_read(Arena* arena, Str path, Str* out) {
+    char* cpath = str_to_cstr(arena, path);
+    std::FILE* file = std::fopen(cpath, "rb");
+    if (!file) {
+        return false;
+    }
+
+    if (std::fseek(file, 0, SEEK_END) != 0) {
+        std::fclose(file);
+        return false;
+    }
+    long size = std::ftell(file);
+    if (size < 0 || std::fseek(file, 0, SEEK_SET) != 0) {
+        std::fclose(file);
+        return false;
+    }
+
+    u8* data = push_bytes(arena, (iz)size);
+    if (size > 0 && std::fread(data, 1, (size_t)size, file) != (size_t)size) {
+        std::fclose(file);
+        return false;
+    }
+    std::fclose(file);
+
+    *out = {data, (iz)size};
+    return true;
+}
+
+bool file_exists(Str path) {
+    if (path.len <= 0 || path.len >= 1024) {
+        return false;
+    }
+    char buffer[1024];
+    mem_copy(buffer, path.data, path.len);
+    buffer[path.len] = 0;
+    std::FILE* file = std::fopen(buffer, "rb");
+    if (!file) {
+        return false;
+    }
+    std::fclose(file);
+    return true;
+}
+
 // Commit the part of the payload ending at `upto`. The caller guarantees
 // that base + committed is page-aligned.
-static bool os_commit(Arena *a, iz upto) {
+static bool os_commit(Arena* a, iz upto) {
     if (upto <= a->committed) {
         return true;
     }
-    u8 *start = a->base + a->committed;
+    u8* start = a->base + a->committed;
     DCHECK(((uz)start & ((uz)os_page_size() - 1)) == 0);
     return os_commit_range(start, upto - a->committed);
 }
 
-static void arena_grow(Arena *a, iz need) {
+static void arena_grow(Arena* a, iz need) {
     DCHECK(a);
     DCHECK(need >= 0);
 
@@ -60,7 +103,7 @@ static void arena_grow(Arena *a, iz need) {
     a->end = a->base + target;
 }
 
-Arena *arena_create(iz reserve, iz commit) {
+Arena* arena_create(iz reserve, iz commit) {
     iz page = os_page_size();
     CHECK(page > 0 && is_pow2((uz)page));
     CHECK(page >= ARENA_HEADER_OFFSET);
@@ -75,7 +118,7 @@ Arena *arena_create(iz reserve, iz commit) {
     }
     commit = align_up(commit, page);
 
-    void *map = os_reserve(reserve);
+    void* map = os_reserve(reserve);
     if (!map || !os_commit_range(map, page)) {
         if (map) {
             os_release(map, (uz)reserve);
@@ -83,10 +126,10 @@ Arena *arena_create(iz reserve, iz commit) {
         os_oom();
     }
 
-    Arena *a = (Arena *)map;
+    Arena* a = (Arena*)map;
     a->map = map;
     a->map_cap = (uz)reserve;
-    a->base = (u8 *)map + ARENA_HEADER_OFFSET;
+    a->base = (u8*)map + ARENA_HEADER_OFFSET;
     a->beg = a->base;
     a->committed = page - ARENA_HEADER_OFFSET;
     a->end = a->base + a->committed;
@@ -95,14 +138,14 @@ Arena *arena_create(iz reserve, iz commit) {
     return a;
 }
 
-void arena_destroy(Arena *a) {
+void arena_destroy(Arena* a) {
     if (!a) {
         return;
     }
     os_release(a->map, a->map_cap);
 }
 
-void *arena_push(Arena *a, iz size, iz align) {
+void* arena_push(Arena* a, iz size, iz align) {
     DCHECK(a);
     DCHECK(size >= 0);
     DCHECK(size <= a->cap);
@@ -117,28 +160,26 @@ void *arena_push(Arena *a, iz size, iz align) {
         arena_grow(a, need);
     }
 
-    u8 *p = a->beg + pad;
+    u8* p = a->beg + pad;
     a->beg = p + size;
     return p;
 }
 
-void *arena_push_zero(Arena *a, iz size, iz align) {
-    void *p = arena_push(a, size, align);
+void* arena_push_zero(Arena* a, iz size, iz align) {
+    void* p = arena_push(a, size, align);
     mem_zero(p, size);
     return p;
 }
 
-iz arena_pos(Arena *a) {
+iz arena_pos(Arena* a) {
     DCHECK(a);
     return (iz)(a->beg - a->base);
 }
 
-void arena_pop_to(Arena *a, iz pos) {
+void arena_pop_to(Arena* a, iz pos) {
     DCHECK(a);
     DCHECK(pos >= 0 && pos <= arena_pos(a));
     a->beg = a->base + pos;
 }
 
-void arena_clear(Arena *a) {
-    arena_pop_to(a, 0);
-}
+void arena_clear(Arena* a) { arena_pop_to(a, 0); }

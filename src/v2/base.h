@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <string_view>
 
 // NOLINTBEGIN(readability-identifier-naming)
 using u8 = std::uint8_t;
@@ -39,10 +40,9 @@ using uz = std::size_t;    // unsigned size
 // These are intentionally simpler than Google's: no streaming and no
 // message expressions. Failure prints file, line, and condition, then aborts.
 
-[[noreturn]] void check_fail(char const *file, int line, char const *expression);
+[[noreturn]] void check_fail(char const* file, int line, char const* expression);
 
-#define CHECK(condition) \
-    ((condition) ? (void)0 : check_fail(__FILE__, __LINE__, #condition))
+#define CHECK(condition) ((condition) ? (void)0 : check_fail(__FILE__, __LINE__, #condition))
 
 #if defined(NDEBUG)
 #define DCHECK(condition) ((void)0)
@@ -54,34 +54,30 @@ using uz = std::size_t;    // unsigned size
 
 // Memory helpers
 
-static inline void mem_copy(void *dst, void const *src, iz len) {
+static inline void mem_copy(void* dst, void const* src, iz len) {
     DCHECK(len >= 0);
     if (len) {
         std::memcpy(dst, src, (uz)len);
     }
 }
 
-static inline void mem_move(void *dst, void const *src, iz len) {
+static inline void mem_move(void* dst, void const* src, iz len) {
     DCHECK(len >= 0);
     if (len) {
         std::memmove(dst, src, (uz)len);
     }
 }
 
-static inline void mem_set(void *dst, u8 value, iz len) {
+static inline void mem_set(void* dst, u8 value, iz len) {
     DCHECK(len >= 0);
     if (len) {
         std::memset(dst, value, (uz)len);
     }
 }
 
-static inline void mem_zero(void *dst, iz len) {
-    mem_set(dst, 0, len);
-}
+static inline void mem_zero(void* dst, iz len) { mem_set(dst, 0, len); }
 
-static inline bool is_pow2(uz x) {
-    return x != 0 && (x & (x - 1)) == 0;
-}
+static inline bool is_pow2(uz x) { return x != 0 && (x & (x - 1)) == 0; }
 
 static inline iz align_up(iz value, iz align) {
     DCHECK(value >= 0);
@@ -107,9 +103,9 @@ static inline iz align_up_to(iz value, iz align) {
 // posix_base.cpp (CMake selects exactly one).
 
 iz os_page_size();
-void *os_reserve(iz cap);
-bool os_commit_range(void *start, iz len);
-void os_release(void *map, uz cap);
+void* os_reserve(iz cap);
+bool os_commit_range(void* start, iz len);
+void os_release(void* map, uz cap);
 [[noreturn]] void os_oom();
 
 // Arenas
@@ -130,52 +126,48 @@ inline constexpr iz ARENA_HEADER_OFFSET = 128;
 inline constexpr iz ARENA_DEFAULT_COMMIT = 64 << 10;
 
 struct Arena {
-    void *map;       // reservation base, for release
-    uz    map_cap;   // full reservation size
-    u8   *base;      // first allocatable byte (map + ARENA_HEADER_OFFSET)
-    u8   *beg;       // next allocation
-    u8   *end;       // end of committed space
-    iz    cap;       // reserved payload bytes
-    iz    committed; // committed payload bytes
-    iz    grain;     // commit granularity
+    void* map;    // reservation base, for release
+    uz map_cap;   // full reservation size
+    u8* base;     // first allocatable byte (map + ARENA_HEADER_OFFSET)
+    u8* beg;      // next allocation
+    u8* end;      // end of committed space
+    iz cap;       // reserved payload bytes
+    iz committed; // committed payload bytes
+    iz grain;     // commit granularity
 };
 
 static_assert(sizeof(Arena) <= (uz)ARENA_HEADER_OFFSET,
               "Arena header must fit in the reservation header area");
 
-Arena *arena_create(iz reserve, iz commit = ARENA_DEFAULT_COMMIT);
-void   arena_destroy(Arena *a);
+Arena* arena_create(iz reserve, iz commit = ARENA_DEFAULT_COMMIT);
+void arena_destroy(Arena* a);
 
-void *arena_push(Arena *a, iz size, iz align = 8);
-void *arena_push_zero(Arena *a, iz size, iz align = 8);
+void* arena_push(Arena* a, iz size, iz align = 8);
+void* arena_push_zero(Arena* a, iz size, iz align = 8);
 
-iz  arena_pos(Arena *a);
-void arena_pop_to(Arena *a, iz pos);
-void arena_clear(Arena *a);
+iz arena_pos(Arena* a);
+void arena_pop_to(Arena* a, iz pos);
+void arena_clear(Arena* a);
 
 // Convenience macros. These only use sizeof/alignof at the call site, so
 // they instantiate nothing.
-#define push_array(a, T, n) \
-    ((T *)arena_push_zero((a), (iz)sizeof(T) * (iz)(n), (iz)alignof(T)))
-#define push_array_no_zero(a, T, n) \
-    ((T *)arena_push((a), (iz)sizeof(T) * (iz)(n), (iz)alignof(T)))
-#define push_struct(a, T) ((T *)arena_push_zero((a), (iz)sizeof(T), (iz)alignof(T)))
-#define push_bytes(a, n) ((u8 *)arena_push((a), (iz)(n), 1))
+#define push_array(a, T, n) ((T*)arena_push_zero((a), (iz)sizeof(T) * (iz)(n), (iz)alignof(T)))
+#define push_array_no_zero(a, T, n) ((T*)arena_push((a), (iz)sizeof(T) * (iz)(n), (iz)alignof(T)))
+#define push_struct(a, T) ((T*)arena_push_zero((a), (iz)sizeof(T), (iz)alignof(T)))
+#define push_bytes(a, n) ((u8*)arena_push((a), (iz)(n), 1))
+
+#define countof(a) (iz)(sizeof(a) / sizeof(*(a)))
 
 // Scratch scopes
 
 struct Scratch {
-    Arena *arena;
-    iz     pos;
+    Arena* arena;
+    iz pos;
 };
 
-static inline Scratch scratch_begin(Arena *a) {
-    return {a, arena_pos(a)};
-}
+static inline Scratch scratch_begin(Arena* a) { return {a, arena_pos(a)}; }
 
-static inline void scratch_end(Scratch scratch) {
-    arena_pop_to(scratch.arena, scratch.pos);
-}
+static inline void scratch_end(Scratch scratch) { arena_pop_to(scratch.arena, scratch.pos); }
 
 // RAII wrapper for temporary allocations. Non-copyable and non-movable so
 // it cannot escape the scope it was created in. Guards must unwind LIFO and
@@ -183,13 +175,13 @@ static inline void scratch_end(Scratch scratch) {
 struct ScratchGuard {
     Scratch scratch;
 
-    explicit ScratchGuard(Arena *a) : scratch{scratch_begin(a)} {}
+    explicit ScratchGuard(Arena* a) : scratch{scratch_begin(a)} {}
     ~ScratchGuard() { scratch_end(scratch); }
 
-    ScratchGuard(ScratchGuard const &) = delete;
-    ScratchGuard &operator=(ScratchGuard const &) = delete;
-    ScratchGuard(ScratchGuard &&) = delete;
-    ScratchGuard &operator=(ScratchGuard &&) = delete;
+    ScratchGuard(ScratchGuard const&) = delete;
+    ScratchGuard& operator=(ScratchGuard const&) = delete;
+    ScratchGuard(ScratchGuard&&) = delete;
+    ScratchGuard& operator=(ScratchGuard&&) = delete;
 };
 
 // Strings
@@ -199,19 +191,19 @@ struct ScratchGuard {
 
 struct Str {
     union {
-        u8         *data = 0;
-        char const *cdata;
+        u8* data = 0;
+        char const* cdata;
     };
     iz len = 0;
 
     Str() = default;
 
-    constexpr Str(u8 *data, iz len) : data{data}, len{len} {}
+    constexpr Str(u8* data, iz len) : data{data}, len{len} {}
 
     template <iz N>
     constexpr Str(char const (&s)[N]) : cdata{s}, len{N - 1} {}
 
-    u8 &operator[](iz i) {
+    u8& operator[](iz i) {
         DCHECK(i >= 0 && i < len);
         return data[i];
     }
@@ -225,8 +217,10 @@ struct Str {
         return len == s.len && (!len || !std::memcmp(data, s.data, (uz)len));
     }
 
-    bool operator!=(Str s) const {
-        return !(*this == s);
+    bool operator!=(Str s) const { return !(*this == s); }
+
+    operator std::string_view() const {
+        return len ? std::string_view((char const*)data, (uz)len) : std::string_view();
     }
 };
 
@@ -236,14 +230,14 @@ struct Cut {
     bool ok;
 };
 
-static inline Str str_from_cstr(char const *s) {
+static inline Str str_from_cstr(char const* s) {
     if (!s) {
         return {};
     }
-    return {(u8 *)s, (iz)std::strlen(s)};
+    return {(u8*)s, (iz)std::strlen(s)};
 }
 
-static inline Str str_span(u8 *beg, u8 *end) {
+static inline Str str_span(u8* beg, u8* end) {
     DCHECK(end >= beg);
     return {beg, (iz)(end - beg)};
 }
@@ -261,17 +255,11 @@ static inline Str str_cut_head(Str s, iz n) {
     return s;
 }
 
-static inline Str str_take_tail(Str s, iz n) {
-    return str_cut_head(s, s.len - n);
-}
+static inline Str str_take_tail(Str s, iz n) { return str_cut_head(s, s.len - n); }
 
-static inline Str str_cut_tail(Str s, iz n) {
-    return str_take_head(s, s.len - n);
-}
+static inline Str str_cut_tail(Str s, iz n) { return str_take_head(s, s.len - n); }
 
-static inline bool str_is_empty(Str s) {
-    return s.len == 0;
-}
+static inline bool str_is_empty(Str s) { return s.len == 0; }
 
 static inline s32 str_compare(Str a, Str b) {
     iz len = a.len < b.len ? a.len : b.len;
@@ -321,17 +309,14 @@ static inline iz str_find(Str s, Str needle) {
     }
     iz last = s.len - needle.len;
     for (iz i = 0; i <= last; i++) {
-        if (s.data[i] == needle.data[0] &&
-            !std::memcmp(s.data + i, needle.data, (uz)needle.len)) {
+        if (s.data[i] == needle.data[0] && !std::memcmp(s.data + i, needle.data, (uz)needle.len)) {
             return i;
         }
     }
     return -1;
 }
 
-static inline bool str_contains(Str s, Str needle) {
-    return str_find(s, needle) >= 0;
-}
+static inline bool str_contains(Str s, Str needle) { return str_find(s, needle) >= 0; }
 
 static inline Cut str_cut(Str s, u8 c) {
     iz i = 0;
@@ -360,31 +345,29 @@ static inline Str str_trim_right(Str s) {
     return s;
 }
 
-static inline Str str_trim(Str s) {
-    return str_trim_left(str_trim_right(s));
-}
+static inline Str str_trim(Str s) { return str_trim_left(str_trim_right(s)); }
 
-static inline Str str_clone(Arena *a, Str s) {
+static inline Str str_clone(Arena* a, Str s) {
     if (!s.len) {
         return {};
     }
-    u8 *data = push_bytes(a, s.len);
+    u8* data = push_bytes(a, s.len);
     mem_copy(data, s.data, s.len);
     return {data, s.len};
 }
 
-static inline Str str_concat(Arena *a, Str head, Str tail) {
+static inline Str str_concat(Arena* a, Str head, Str tail) {
     iz len = head.len + tail.len;
     if (!len) {
         return {};
     }
-    u8 *data = push_bytes(a, len);
+    u8* data = push_bytes(a, len);
     mem_copy(data, head.data, head.len);
     mem_copy(data + head.len, tail.data, tail.len);
     return {data, len};
 }
 
-static inline Str str_join(Arena *a, Str dir, Str name) {
+static inline Str str_join(Arena* a, Str dir, Str name) {
     if (!name.len) {
         return dir;
     }
@@ -395,8 +378,8 @@ static inline Str str_join(Arena *a, Str dir, Str name) {
     return str_concat(a, with_slash, name);
 }
 
-static inline char *str_to_cstr(Arena *a, Str s) {
-    char *cstr = (char *)arena_push(a, s.len + 1, 1);
+static inline char* str_to_cstr(Arena* a, Str s) {
+    char* cstr = (char*)arena_push(a, s.len + 1, 1);
     mem_copy(cstr, s.data, s.len);
     cstr[s.len] = 0;
     return cstr;
@@ -410,3 +393,9 @@ static inline u64 str_hash(Str s) {
     }
     return h;
 }
+
+// File helpers. Cold paths: they allocate from the provided arena and use
+// stdio, so keep them out of hot emulator code.
+
+bool file_read(Arena* arena, Str path, Str* out);
+bool file_exists(Str path);

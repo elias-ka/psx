@@ -22,20 +22,32 @@ Studio developer prompt.
 
 ```sh
 cmake --preset x64-windows
-cmake --build --preset x64-windows-rel --target psx2 psx2_test
+cmake --build --preset x64-windows-rel --target psx2 psx2_test psx2_test_cpu psx2_test_peterlemon
 ctest --test-dir out/build/x64-windows -R psx2 --output-on-failure
+./out/build/x64-windows/src/v2/psx2_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt
 ```
 
 Linux:
 
 ```sh
 cmake --preset x64-linux
-cmake --build --preset x64-linux-rel --target psx2 psx2_test
+cmake --build --preset x64-linux-rel --target psx2 psx2_test psx2_test_cpu psx2_test_peterlemon
 ctest --test-dir out/build/x64-linux -R psx2 --output-on-failure
 ```
 
 The old emulator is still built as the `psx` target. Disable v2 with
 `-DPSX_BUILD_V2=OFF` if needed.
+
+## Testing
+
+- Unit tests are only for foundation/library code such as `Arena`, `Str`,
+  diagnostics, and platform memory.
+- Do not add CPU, bus, machine, GPU, or other hardware unit tests. Validate
+  hardware behavior with the test ROMs.
+- PeterLemon `CPUTest/CPU` is the primary CPU regression suite; run it with
+  `psx2_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt`.
+- JaCzekanski TTY tests remain for BIOS/TTY coverage under `psx2_test_cpu`.
+- Keep `psx2_test` focused on library behavior.
 
 ## Spec workflow
 
@@ -126,7 +138,6 @@ Skip the `.svg` diagrams unless a visual is actually needed.
 - Prefer plain functions and data over templates. The only template in
   `base.h` is `Str`'s string-literal constructor; keep it that way unless
   there is a strong reason.
-- No exceptions and no RTTI in v2 targets.
 - Memory is arena-based:
   - Create long-lived allocators with `arena_create`; release them with
     `arena_destroy`.
@@ -147,6 +158,29 @@ Skip the `.svg` diagrams unless a visual is actually needed.
   other hot paths so the foundation stays allocation-light and quick to build.
 - `win32_base.cpp` and `posix_base.cpp` are the platform-specific translation
   units; CMake selects one. Keep OS headers there, not in `base.h`.
+
+### Data-oriented core
+
+The v2 core is data-oriented and must not use C++ exceptions or RTTI. Treat
+this as a hard rule.
+
+- Model state as plain structs with public fields, and keep behavior in free
+  functions that take explicit context (`cpu_step(Cpu *, Bus *)`, not
+  `cpu.Step()`).
+- Do not use inheritance, virtual dispatch, pimpl, `std::unique_ptr`, or
+  `std::function` in the core.
+- Do not use C++ exceptions (`throw`, `try`, `catch`) or RTTI
+  (`dynamic_cast`, `typeid`). Build v2 targets with exceptions and RTTI
+  disabled.
+- Keep hot data contiguous and arena-owned. Avoid per-access allocation and
+  pointer-chasing.
+- Use data-driven dispatch tables for bus regions, CPU opcodes, and device
+  handlers.
+- Prefer arrays and indices over object graphs.
+- Write small functions that do one thing well, but do not fragment hot paths
+  into trivial calls.
+- Any deviation from these rules must be justified in the change's
+  `design.md`.
 
 ## Attribution
 

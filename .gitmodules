@@ -1,0 +1,8 @@
+[submodule "roms/tests/JaCzekanski-ps1-tests"]
+	path = roms/tests/JaCzekanski-ps1-tests
+	url = https://github.com/JaCzekanski/ps1-tests
+	shallow = true
+[submodule "roms/tests/PeterLemon-PSX"]
+	path = roms/tests/PeterLemon-PSX
+	url = https://github.com/PeterLemon/PSX
+	shallow = true

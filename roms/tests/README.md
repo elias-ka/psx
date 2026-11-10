@@ -1,0 +1,114 @@
+# CPU test assets
+
+These test ROMs are external references for emulator bring-up. They are stored as
+shallow git submodules; the emulator repository does not vendor BIOS images or
+prebuilt test binaries.
+
+## Submodules
+
+| Path | Upstream | License |
+| --- | --- | --- |
+| `JaCzekanski-ps1-tests` | <https://github.com/JaCzekanski/ps1-tests> | MIT |
+| `PeterLemon-PSX` | <https://github.com/PeterLemon/PSX> | No SPDX license detected in upstream metadata; check upstream before redistribution |
+
+The submodules are configured with `shallow = true`. Fresh clones:
+
+```sh
+git clone --recurse-submodules --shallow-submodules <repo>
+# or, in an existing clone:
+git submodule update --init --recursive --depth 1
+```
+
+## PeterLemon CPU tests
+
+`PeterLemon-PSX/CPUTest/CPU` is the primary CPU regression suite. The tests are
+bare-metal PS-EXEs and draw PASS/FAIL into VRAM through GPU commands. They do
+not use the BIOS or TTY.
+
+The emulator’s minimal GPU/VRAM path renders the font blits used by these tests,
+and the runner scans the PASS/FAIL column in VRAM.
+
+```sh
+psx2_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt
+```
+
+Optional arguments:
+
+```text
+--budget <instructions>   override the per-test instruction budget
+<test>...                 run only the named tests
+```
+
+Verified result:
+
+```text
+summary: 29 ran, 29 passed, 0 failed
+```
+
+## JaCzekanski TTY tests
+
+`JaCzekanski-ps1-tests` provides BIOS/TTY tests. Its CPU tests live under:
+
+```text
+JaCzekanski-ps1-tests/cpu/
+  access-time
+  code-in-io
+  cop
+  io-access-bitwidth
+```
+
+The repository contains sources and Makefiles, not prebuilt PS-EXE files. The
+TTY harness reads `roms/tests/cpu_tests.txt` and expects the referenced binaries
+under `roms/tests/bin/`. Populate that directory from the upstream release
+assets or build the tests with psn00bsdk.
+
+Expected TTY output is the `psx.log` file next to each test source, for example:
+
+```text
+JaCzekanski-ps1-tests/cpu/cop/psx.log
+```
+
+`bin/` is intentionally not committed. The harness reports a missing binary or
+expected log for any incomplete manifest entry.
+
+## BIOS
+
+The JaCzekanski TTY harness requires a user-provided PlayStation BIOS image. No
+BIOS is vendored or distributed here. Pass the BIOS path explicitly.
+
+The PeterLemon runner does not need a BIOS.
+
+## Manifests
+
+`peterlemon_cpu_tests.txt` uses:
+
+```text
+name | relative/exe/path
+```
+
+`cpu_tests.txt` uses:
+
+```text
+name | relative/exe/path | relative/expected/log
+```
+
+Blank lines and lines starting with `#` are ignored.
+
+## Running the TTY harness
+
+```sh
+psx2_test_cpu --bios /path/to/SCPH1001.BIN --manifest roms/tests/cpu_tests.txt
+```
+
+The TTY harness reports missing binaries or expected logs before trying to boot a
+test. `access-time` is intentionally excluded until cycle-accurate timing is
+modeled. `io-access-bitwidth` is excluded because it depends on device-specific
+I/O masks that are outside the CPU-only phase.
+
+Verified TTY result with `SCPH1001.BIN` and the `build-158` release binaries:
+
+```text
+[cop] PASS
+[code-in-io] PASS
+summary: 2 ran, 2 passed, 0 failed
+```

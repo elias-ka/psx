@@ -15,11 +15,27 @@ endif()
 add_library(psx2_base STATIC
     "base.h"
     "base.cpp"
+    "bus.h"
+    "bus.cpp"
+    "cpu.h"
+    "cpu.cpp"
+    "gpu.h"
+    "gpu.cpp"
+    "machine.h"
+    "machine.cpp"
+    "test_harness.h"
+    "test_harness.cpp"
+    "str_format.h"
+    "tty.h"
+    "tty.cpp"
     ${PSX2_PLATFORM_SOURCE}
 )
 
 target_compile_features(psx2_base PUBLIC cxx_std_23)
 target_include_directories(psx2_base PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MSVC)
+    target_compile_definitions(psx2_base PUBLIC _CRT_SECURE_NO_WARNINGS)
+endif()
 
 # v2 is deliberately C-style; C-style casts are part of the convention.
 set(PSX2_WARNINGS_CXX ${PSX_WARNINGS_CXX})
@@ -53,4 +69,26 @@ if(BUILD_TESTING)
     psx2_set_compile_options(psx2_test)
 
     add_test(NAME psx2_base COMMAND psx2_test)
+endif()
+
+add_executable(psx2_test_cpu
+    "cpu_test_runner.cpp"
+)
+
+target_link_libraries(psx2_test_cpu PRIVATE psx2_base)
+psx2_set_compile_options(psx2_test_cpu)
+
+add_executable(psx2_test_peterlemon
+    "peterlemon_runner.cpp"
+)
+
+target_link_libraries(psx2_test_peterlemon PRIVATE psx2_base)
+psx2_set_compile_options(psx2_test_peterlemon)
+
+if(BUILD_TESTING)
+    add_test(NAME psx2_test_cpu_help COMMAND psx2_test_cpu --help)
+    if(EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/peterlemon_cpu_tests.txt")
+        add_test(NAME psx2_peterlemon_cpu COMMAND psx2_test_peterlemon
+            --manifest "${CMAKE_SOURCE_DIR}/roms/tests/peterlemon_cpu_tests.txt")
+    endif()
 endif()

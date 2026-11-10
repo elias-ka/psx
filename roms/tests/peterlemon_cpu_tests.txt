@@ -1,0 +1,31 @@
+# name | PS-EXE path (relative to roms/tests)
+# PeterLemon/PSX CPUTest/CPU bare-metal tests
+ADD | PeterLemon-PSX/CPUTest/CPU/ADD/CPUADD.exe
+ADDI | PeterLemon-PSX/CPUTest/CPU/ADDI/CPUADDI.exe
+ADDIU | PeterLemon-PSX/CPUTest/CPU/ADDIU/CPUADDIU.exe
+ADDU | PeterLemon-PSX/CPUTest/CPU/ADDU/CPUADDU.exe
+AND | PeterLemon-PSX/CPUTest/CPU/AND/CPUAND.exe
+ANDI | PeterLemon-PSX/CPUTest/CPU/ANDI/CPUANDI.exe
+DIV | PeterLemon-PSX/CPUTest/CPU/DIV/CPUDIV.exe
+DIVU | PeterLemon-PSX/CPUTest/CPU/DIVU/CPUDIVU.exe
+LB | PeterLemon-PSX/CPUTest/CPU/LOADSTORE/LB/CPULB.exe
+LH | PeterLemon-PSX/CPUTest/CPU/LOADSTORE/LH/CPULH.exe
+LW | PeterLemon-PSX/CPUTest/CPU/LOADSTORE/LW/CPULW.exe
+SB | PeterLemon-PSX/CPUTest/CPU/LOADSTORE/SB/CPUSB.exe
+SH | PeterLemon-PSX/CPUTest/CPU/LOADSTORE/SH/CPUSH.exe
+SW | PeterLemon-PSX/CPUTest/CPU/LOADSTORE/SW/CPUSW.exe
+MULT | PeterLemon-PSX/CPUTest/CPU/MULT/CPUMULT.exe
+MULTU | PeterLemon-PSX/CPUTest/CPU/MULTU/CPUMULTU.exe
+NOR | PeterLemon-PSX/CPUTest/CPU/NOR/CPUNOR.exe
+OR | PeterLemon-PSX/CPUTest/CPU/OR/CPUOR.exe
+ORI | PeterLemon-PSX/CPUTest/CPU/ORI/CPUORI.exe
+SLL | PeterLemon-PSX/CPUTest/CPU/SHIFT/SLL/CPUSLL.exe
+SLLV | PeterLemon-PSX/CPUTest/CPU/SHIFT/SLLV/CPUSLLV.exe
+SRA | PeterLemon-PSX/CPUTest/CPU/SHIFT/SRA/CPUSRA.exe
+SRAV | PeterLemon-PSX/CPUTest/CPU/SHIFT/SRAV/CPUSRAV.exe
+SRL | PeterLemon-PSX/CPUTest/CPU/SHIFT/SRL/CPUSRL.exe
+SRLV | PeterLemon-PSX/CPUTest/CPU/SHIFT/SRLV/CPUSRLV.exe
+SUB | PeterLemon-PSX/CPUTest/CPU/SUB/CPUSUB.exe
+SUBU | PeterLemon-PSX/CPUTest/CPU/SUBU/CPUSUBU.exe
+XOR | PeterLemon-PSX/CPUTest/CPU/XOR/CPUXOR.exe
+XORI | PeterLemon-PSX/CPUTest/CPU/XORI/CPUXORI.exe
