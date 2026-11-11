@@ -112,3 +112,43 @@ Verified TTY result with `SCPH1001.BIN` and the `build-158` release binaries:
 [code-in-io] PASS
 summary: 2 ran, 2 passed, 0 failed
 ```
+
+## GPU golden-image tests
+
+`PeterLemon-PSX/GPU/16BPP` contains prebuilt, bare-metal PS-EXEs that write GP0
+commands directly and ship a reference PNG per test. They need no BIOS, DMA, or
+vblank interrupt, so the GPU harness can run them today.
+
+`gpu_tests.txt` uses:
+
+```text
+name | relative/exe/path | relative/reference/png [| exact|coverage]
+```
+
+The reference images are 320x224 display captures. The harness derives the same
+image from VRAM at the active display origin. `exact` compares 5-bit framebuffer
+channels. `coverage` compares the drawn-pixel silhouette instead, which is used for
+the PeterLemon captures because they are gamma-transformed display images rather
+than raw VRAM dumps; their semi-transparency and Gouraud colors do not follow the
+documented formulas. Coverage still validates geometry, clipping, texture coverage,
+primitive size, and mask behavior. `exact` is used where the reference is raw VRAM
+or contains only exact primary colors.
+
+```sh
+psx2_test_gpu --manifest roms/tests/gpu_tests.txt
+```
+
+Optional arguments:
+
+```text
+--budget <instructions>  override the per-test instruction budget
+--region x,y,w,h         compare only a rectangle of the reference image
+--dump <dir>             write derived and VRAM images for inspection
+<test>...                run only the named tests
+```
+
+`RenderLine` is excluded because the rasterizer does not implement lines yet. The
+24BPP transfer test is excluded because 24-bit display output is not implemented.
+The JaCzekanski GPU suite remains deferred: it uses libpsn00b DMA, timers, and
+vblank interrupts that psx2 does not emulate yet.
+

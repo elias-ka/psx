@@ -49,7 +49,7 @@
     {
       "name": "targets",
       "hidden": true,
-      "targets": ["psx", "psx2", "psx2_test", "psx2_test_cpu", "psx2_test_peterlemon"]
+      "targets": ["psx", "psx2", "psx2_test", "psx2_test_cpu", "psx2_test_peterlemon", "psx2_test_gpu"]
     },
     {
       "name": "x64-windows-rel",

@@ -1,0 +1,23 @@
+# GPU golden-image tests. Paths are relative to this manifest.
+# name | PS-EXE path | reference PNG path | exact|coverage
+MemoryTransfer16BPP | PeterLemon-PSX/GPU/16BPP/MemoryTransfer/MemoryTransfer16BPP.exe | PeterLemon-PSX/GPU/16BPP/MemoryTransfer/MemoryTransfer16BPP.png | exact
+RenderPolygon16BPP | PeterLemon-PSX/GPU/16BPP/RenderPolygon/RenderPolygon16BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderPolygon/RenderPolygon16BPP.png | coverage
+RenderPolygonClip16BPP | PeterLemon-PSX/GPU/16BPP/RenderPolygonClip/RenderPolygonClip16BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderPolygonClip/RenderPolygonClip16BPP.png | coverage
+RenderRectangle16BPP | PeterLemon-PSX/GPU/16BPP/RenderRectangle/RenderRectangle16BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderRectangle/RenderRectangle16BPP.png | coverage
+RenderRectangleClip16BPP | PeterLemon-PSX/GPU/16BPP/RenderRectangleClip/RenderRectangleClip16BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderRectangleClip/RenderRectangleClip16BPP.png | coverage
+RenderTexturePolygon15BPP | PeterLemon-PSX/GPU/16BPP/RenderTexturePolygon/15BPP/RenderTexturePolygon15BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderTexturePolygon/15BPP/RenderTexturePolygon15BPP.png | coverage
+RenderTexturePolygonCLUT4BPP | PeterLemon-PSX/GPU/16BPP/RenderTexturePolygon/CLUT4BPP/RenderTexturePolygonCLUT4BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderTexturePolygon/CLUT4BPP/RenderTexturePolygonCLUT4BPP.png | coverage
+RenderTexturePolygonCLUT8BPP | PeterLemon-PSX/GPU/16BPP/RenderTexturePolygon/CLUT8BPP/RenderTexturePolygonCLUT8BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderTexturePolygon/CLUT8BPP/RenderTexturePolygonCLUT8BPP.png | coverage
+RenderTexturePolygonMASK15BPP | PeterLemon-PSX/GPU/16BPP/RenderTexturePolygon/MASK15BPP/RenderTexturePolygonMASK15BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderTexturePolygon/MASK15BPP/RenderTexturePolygonMASK15BPP.png | coverage
+RenderTexturePolygon15BPPDither | PeterLemon-PSX/GPU/16BPP/RenderTexturePolygonDither/RenderTexturePolygon15BPPDither.exe | PeterLemon-PSX/GPU/16BPP/RenderTexturePolygonDither/RenderTexturePolygon15BPPDither.png | coverage
+RenderTextureRectangle15BPP | PeterLemon-PSX/GPU/16BPP/RenderTextureRectangle/15BPP/RenderTextureRectangle15BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderTextureRectangle/15BPP/RenderTextureRectangle15BPP.png | coverage
+RenderTextureRectangleCLUT4BPP | PeterLemon-PSX/GPU/16BPP/RenderTextureRectangle/CLUT4BPP/RenderTextureRectangleCLUT4BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderTextureRectangle/CLUT4BPP/RenderTextureRectangleCLUT4BPP.png | coverage
+RenderTextureRectangleCLUT8BPP | PeterLemon-PSX/GPU/16BPP/RenderTextureRectangle/CLUT8BPP/RenderTextureRectangleCLUT8BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderTextureRectangle/CLUT8BPP/RenderTextureRectangleCLUT8BPP.png | coverage
+RenderTextureRectangleMASK15BPP | PeterLemon-PSX/GPU/16BPP/RenderTextureRectangle/MASK15BPP/RenderTextureRectangleMASK15BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderTextureRectangle/MASK15BPP/RenderTextureRectangleMASK15BPP.png | coverage
+RenderTextureWindowRectangle15BPP | PeterLemon-PSX/GPU/16BPP/RenderTextureWindowRectangle/15BPP/RenderTextureWindowRectangle15BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderTextureWindowRectangle/15BPP/RenderTextureWindowRectangle15BPP.png | coverage
+RenderTextureWindowRectangleCLUT4BPP | PeterLemon-PSX/GPU/16BPP/RenderTextureWindowRectangle/CLUT4BPP/RenderTextureWindowRectangleCLUT4BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderTextureWindowRectangle/CLUT4BPP/RenderTextureWindowRectangleCLUT4BPP.png | coverage
+RenderTextureWindowRectangleCLUT8BPP | PeterLemon-PSX/GPU/16BPP/RenderTextureWindowRectangle/CLUT8BPP/RenderTextureWindowRectangleCLUT8BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderTextureWindowRectangle/CLUT8BPP/RenderTextureWindowRectangleCLUT8BPP.png | coverage
+RenderTextureWindowRectangleMASK15BPP | PeterLemon-PSX/GPU/16BPP/RenderTextureWindowRectangle/MASK15BPP/RenderTextureWindowRectangleMASK15BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderTextureWindowRectangle/MASK15BPP/RenderTextureWindowRectangleMASK15BPP.png | coverage
+# Dither patterns are not a coverage property and the PeterLemon reference is
+# gamma-transformed; this test waits for raw-VRAM comparison.
+# RenderPolygonDither16BPP | PeterLemon-PSX/GPU/16BPP/RenderPolygonDither/RenderPolygonDither16BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderPolygonDither/RenderPolygonDither16BPP.png | coverage

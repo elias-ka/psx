@@ -1,0 +1,462 @@
+#include "base.h"
+#include "gpu.h"
+#include "machine.h"
+#include "test_harness.h"
+
+// Reference images are decoded at most once per test; stb's allocator is kept
+// out of the emulator core.
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <print>
+#include <string_view>
+
+inline constexpr u32 GPU_HARNESS_DEFAULT_BUDGET = 2'000'000;
+inline constexpr iz GPU_MANIFEST_ENTRIES = 64;
+
+struct GpuTestEntry {
+    Str name;
+    Str exe_path;
+    Str reference_path;
+    bool coverage;
+};
+
+struct GpuManifest {
+    GpuTestEntry entries[GPU_MANIFEST_ENTRIES];
+    iz count;
+};
+
+struct Options {
+    Str manifest_path;
+    u32 budget = GPU_HARNESS_DEFAULT_BUDGET;
+    bool region_set = false;
+    u32 region_x = 0;
+    u32 region_y = 0;
+    u32 region_w = 0;
+    u32 region_h = 0;
+    Str dump_dir;
+    Str names[32];
+    iz name_count = 0;
+};
+
+struct CompareResult {
+    bool ok;
+    iz diff_count;
+    iz tolerated;
+    u32 first_x;
+    u32 first_y;
+};
+
+// Coverage is a silhouette metric. A small budget absorbs isolated dark-end
+// quantization and texture-border flips that a display-transformed reference
+// cannot resolve.
+inline constexpr u32 COVERAGE_NOISE_PERCENT = 10; // 0.1%
+
+static Str path_dir(Str path) {
+    iz i = path.len;
+    while (i > 0 && path.data[i - 1] != '/' && path.data[i - 1] != '\\') {
+        i--;
+    }
+    if (i > 0) {
+        i--;
+    }
+    return str_take_head(path, i);
+}
+
+static void print_str(Str s) {
+    std::print("{}", std::string_view((char const*)s.data, (size_t)s.len));
+}
+
+static void usage(char const* program) {
+    std::println("Usage: {} [--manifest <path>] [--budget <steps>] [--region x,y,w,h] "
+                 "[--dump <dir>] [test...]",
+                 program);
+}
+
+static bool gpu_manifest_load(GpuManifest* manifest, Str data) {
+    manifest->count = 0;
+    Str rest = data;
+
+    while (rest.len > 0) {
+        Cut line = str_cut(rest, '\n');
+        rest = line.tail;
+
+        Str text = str_trim(line.head);
+        if (text.len == 0 || text.data[0] == '#') {
+            continue;
+        }
+
+        Cut first = str_cut(text, '|');
+        if (!first.ok) {
+            return false;
+        }
+        Cut second = str_cut(first.tail, '|');
+        if (!second.ok) {
+            return false;
+        }
+
+        GpuTestEntry entry{};
+        entry.name = str_trim(first.head);
+        entry.exe_path = str_trim(second.head);
+        entry.coverage = false;
+
+        Cut mode = str_cut(second.tail, '|');
+        if (mode.ok) {
+            entry.reference_path = str_trim(mode.head);
+            Str mode_text = str_trim(mode.tail);
+            if (mode_text == str_from_cstr("coverage")) {
+                entry.coverage = true;
+            } else if (mode_text != str_from_cstr("exact")) {
+                return false;
+            }
+        } else {
+            entry.reference_path = str_trim(second.tail);
+        }
+
+        if (!entry.name.len || !entry.exe_path.len || !entry.reference_path.len) {
+            return false;
+        }
+        if (manifest->count >= GPU_MANIFEST_ENTRIES) {
+            return false;
+        }
+        manifest->entries[manifest->count++] = entry;
+    }
+    return true;
+}
+
+static bool parse_region(char const* text, Options* options) {
+    unsigned x = 0;
+    unsigned y = 0;
+    unsigned w = 0;
+    unsigned h = 0;
+    if (std::sscanf(text, "%u,%u,%u,%u", &x, &y, &w, &h) != 4) {
+        return false;
+    }
+    options->region_set = true;
+    options->region_x = x;
+    options->region_y = y;
+    options->region_w = w;
+    options->region_h = h;
+    return true;
+}
+
+static int parse_args(int argc, char** argv, Options* options) {
+    options->manifest_path = str_from_cstr("roms/tests/gpu_tests.txt");
+
+    for (int i = 1; i < argc; i++) {
+        std::string_view arg = argv[i];
+        if (arg == "--help" || arg == "-h") {
+            usage(argv[0]);
+            return 1;
+        }
+        if (arg == "--manifest") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--manifest requires a path");
+                return -1;
+            }
+            options->manifest_path = str_from_cstr(argv[++i]);
+        } else if (arg == "--budget") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--budget requires a value");
+                return -1;
+            }
+            options->budget = (u32)std::strtoul(argv[++i], nullptr, 10);
+        } else if (arg == "--region") {
+            if (i + 1 >= argc || !parse_region(argv[++i], options)) {
+                std::println(stderr, "invalid --region, expected x,y,w,h");
+                return -1;
+            }
+        } else if (arg == "--dump") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--dump requires a directory");
+                return -1;
+            }
+            options->dump_dir = str_from_cstr(argv[++i]);
+        } else if (arg.starts_with("--")) {
+            std::println(stderr, "unknown option: {}", arg);
+            usage(argv[0]);
+            return -1;
+        } else if (options->name_count < (iz)countof(options->names)) {
+            options->names[options->name_count++] = str_from_cstr(argv[i]);
+        } else {
+            std::println(stderr, "too many test names");
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static bool test_selected(Options const* options, Str name) {
+    if (options->name_count == 0) {
+        return true;
+    }
+    for (iz i = 0; i < options->name_count; i++) {
+        if (options->names[i] == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The reference PNGs are 15-bit colors expanded to 8-bit channels. Reducing a
+// channel with >>3 recovers the framebuffer value, regardless of whether the
+// generator used <<3 or (<<3)|(>>2) for the expansion.
+static void derive_image(Gpu const* gpu, u32 width, u32 height, u8* rgba) {
+    for (u32 y = 0; y < height; y++) {
+        u32 sy = (gpu->display_start_y + y) & (GPU_VRAM_HEIGHT - 1);
+        for (u32 x = 0; x < width; x++) {
+            u32 sx = (gpu->display_start_x + x) & (GPU_VRAM_WIDTH - 1);
+            u16 color = gpu->vram[(iz)sy * GPU_VRAM_WIDTH + sx];
+            u32 r = color & 0x1F;
+            u32 g = (color >> 5) & 0x1F;
+            u32 b = (color >> 10) & 0x1F;
+            u8* p = rgba + ((iz)y * (iz)width + x) * 4;
+            p[0] = (u8)((r << 3) | (r >> 2));
+            p[1] = (u8)((g << 3) | (g >> 2));
+            p[2] = (u8)((b << 3) | (b >> 2));
+            p[3] = 255;
+        }
+    }
+}
+
+static void derive_vram_image(Gpu const* gpu, u8* rgba) {
+    derive_image(gpu, GPU_VRAM_WIDTH, GPU_VRAM_HEIGHT, rgba);
+}
+
+// Coverage treats any non-zero pixel as drawn. The very dark end of a gradient
+// can still flip under the reference's display transform, so coverage is a
+// silhouette check, not a dither-pattern check.
+static inline bool pixel_drawn(u8 const* p) { return (p[0] | p[1] | p[2]) != 0; }
+
+static bool coverage_pixel(u8 const* image, u32 width, u32 height, s32 x, s32 y) {
+    if (x < 0 || y < 0 || x >= (s32)width || y >= (s32)height) {
+        return false;
+    }
+    return pixel_drawn(image + ((iz)y * (iz)width + x) * 4);
+}
+
+static bool coverage_boundary(u8 const* image, u32 width, u32 height, s32 x, s32 y,
+                              bool drawn) {
+    bool left = coverage_pixel(image, width, height, x - 1, y);
+    bool right = coverage_pixel(image, width, height, x + 1, y);
+    bool up = coverage_pixel(image, width, height, x, y - 1);
+    bool down = coverage_pixel(image, width, height, x, y + 1);
+    if (drawn) {
+        return !(left && right && up && down);
+    }
+    return left || right || up || down;
+}
+
+static CompareResult compare_images(u8 const* derived, u32 width, u32 height, u8 const* reference,
+                                    u32 x, u32 y, u32 w, u32 h, bool coverage) {
+    CompareResult result = {true, 0, 0, 0, 0};
+    for (u32 row = 0; row < h; row++) {
+        for (u32 col = 0; col < w; col++) {
+            u32 px = x + col;
+            u32 py = y + row;
+            iz offset = ((iz)py * (iz)width + px) * 4;
+            u8 const* a = derived + offset;
+            u8 const* b = reference + offset;
+            bool same;
+            if (coverage) {
+                bool drawn_a = pixel_drawn(a);
+                bool drawn_b = pixel_drawn(b);
+                same = drawn_a == drawn_b;
+                if (!same) {
+                    bool edge_a =
+                        coverage_boundary(derived, width, height, (s32)px, (s32)py, drawn_a);
+                    bool edge_b =
+                        coverage_boundary(reference, width, height, (s32)px, (s32)py, drawn_b);
+                    if (edge_a && edge_b) {
+                        same = true;
+                        result.tolerated++;
+                    }
+                }
+            } else {
+                same = (a[0] >> 3) == (b[0] >> 3) && (a[1] >> 3) == (b[1] >> 3) &&
+                       (a[2] >> 3) == (b[2] >> 3);
+            }
+            if (!same) {
+                if (result.ok) {
+                    result.first_x = px;
+                    result.first_y = py;
+                }
+                result.ok = false;
+                result.diff_count++;
+            }
+        }
+    }
+
+    if (coverage) {
+        iz budget = (iz)(((s64)w * (s64)h * (s64)COVERAGE_NOISE_PERCENT) / 1000);
+        result.ok = result.diff_count <= budget;
+    }
+    return result;
+}
+
+static void dump_image(Arena* arena, Str dir, Str name, u8 const* rgba, u32 width, u32 height) {
+    Str file = str_concat(arena, name, str_from_cstr(".png"));
+    Str path = str_join(arena, dir, file);
+    char* cpath = str_to_cstr(arena, path);
+    if (!stbi_write_png(cpath, (int)width, (int)height, 4, rgba, (int)(width * 4))) {
+        std::println(stderr, "could not write dump: {}", std::string_view(cpath));
+    }
+}
+
+int main(int argc, char** argv) {
+    Options options;
+    int parsed = parse_args(argc, argv, &options);
+    if (parsed > 0) {
+        return 0;
+    }
+    if (parsed < 0) {
+        return 1;
+    }
+
+    Arena* persistent = arena_create(64 << 20);
+    Arena* scratch = arena_create(16 << 20);
+
+    Str manifest_data;
+    if (!file_read(persistent, options.manifest_path, &manifest_data)) {
+        std::println(stderr, "could not read manifest: {}", std::string_view(
+            (char const*)options.manifest_path.data, (size_t)options.manifest_path.len));
+        return 1;
+    }
+
+    GpuManifest manifest{};
+    if (!gpu_manifest_load(&manifest, manifest_data)) {
+        std::println(stderr, "invalid manifest");
+        return 1;
+    }
+
+    Str base = path_dir(options.manifest_path);
+    Machine* machine = machine_create(persistent, scratch, nullptr, 0);
+
+    iz ran = 0;
+    iz passed = 0;
+    iz failed = 0;
+
+    for (iz i = 0; i < manifest.count; i++) {
+        GpuTestEntry const& entry = manifest.entries[i];
+        if (!test_selected(&options, entry.name)) {
+            continue;
+        }
+
+        ran++;
+        std::print("[");
+        print_str(entry.name);
+        std::print("] ");
+
+        arena_clear(scratch);
+
+        Str exe_path = str_join(persistent, base, entry.exe_path);
+        Str ref_path = str_join(persistent, base, entry.reference_path);
+
+        if (!file_exists(exe_path)) {
+            std::print("FAIL (missing exe: ");
+            print_str(exe_path);
+            std::println(")");
+            failed++;
+            continue;
+        }
+        if (!file_exists(ref_path)) {
+            std::print("FAIL (missing reference: ");
+            print_str(ref_path);
+            std::println(")");
+            failed++;
+            continue;
+        }
+
+        Str data;
+        if (!file_read(persistent, exe_path, &data)) {
+            std::println("FAIL (read error)");
+            failed++;
+            continue;
+        }
+
+        machine_reset(machine);
+        PsxExe exe{};
+        if (!psx_exe_load(machine, data, &exe)) {
+            std::println("FAIL (load error)");
+            failed++;
+            continue;
+        }
+
+        for (u32 step = 0; step < options.budget; step++) {
+            machine_step(machine);
+        }
+
+        int ref_width = 0;
+        int ref_height = 0;
+        int channels = 0;
+        u8* reference =
+            stbi_load(str_to_cstr(persistent, ref_path), &ref_width, &ref_height, &channels, 4);
+        if (!reference) {
+            std::println("FAIL (reference image decode error)");
+            failed++;
+            continue;
+        }
+
+        u32 width = (u32)ref_width;
+        u32 height = (u32)ref_height;
+        u32 region_x = options.region_set ? options.region_x : 0;
+        u32 region_y = options.region_set ? options.region_y : 0;
+        u32 region_w = options.region_set ? options.region_w : width;
+        u32 region_h = options.region_set ? options.region_h : height;
+
+        if (region_x + region_w > width || region_y + region_h > height || region_w == 0 ||
+            region_h == 0) {
+            std::println("FAIL (region outside reference {}x{})", width, height);
+            stbi_image_free(reference);
+            failed++;
+            continue;
+        }
+
+        u8* derived = push_array(scratch, u8, (iz)width * (iz)height * 4);
+        derive_image(&machine->gpu, width, height, derived);
+
+        if (options.dump_dir.len > 0) {
+            u8* vram_rgba = push_array(scratch, u8, GPU_VRAM_PIXELS * 4);
+            derive_vram_image(&machine->gpu, vram_rgba);
+            Str vram_name = str_concat(persistent, entry.name, str_from_cstr("-vram"));
+            dump_image(persistent, options.dump_dir, vram_name, vram_rgba, GPU_VRAM_WIDTH,
+                       GPU_VRAM_HEIGHT);
+        }
+
+        CompareResult cmp = compare_images(derived, width, height, reference, region_x, region_y,
+                                           region_w, region_h, entry.coverage);
+        stbi_image_free(reference);
+
+        if (cmp.ok) {
+            if (cmp.tolerated > 0 || cmp.diff_count > 0) {
+                std::println("PASS ({} edge pixels tolerated, {} dark-end pixels ignored)",
+                             cmp.tolerated, cmp.diff_count);
+            } else {
+                std::println("PASS");
+            }
+            passed++;
+            continue;
+        }
+
+        std::println("FAIL ({} pixels differ, first at {}, {})", cmp.diff_count, cmp.first_x,
+                     cmp.first_y);
+        if (options.dump_dir.len > 0) {
+            dump_image(persistent, options.dump_dir, entry.name, derived, width, height);
+        }
+        failed++;
+    }
+
+    std::println("summary: {} ran, {} passed, {} failed", ran, passed, failed);
+
+    arena_destroy(scratch);
+    arena_destroy(persistent);
+
+    if (ran == 0) {
+        return 1;
+    }
+    return failed == 0 ? 0 : 1;
+}

@@ -1,10 +1,15 @@
 #pragma once
 
 #include "base.h"
+#include "raster.h"
 
 inline constexpr u32 GPU_VRAM_WIDTH = 1024;
 inline constexpr u32 GPU_VRAM_HEIGHT = 512;
 inline constexpr iz GPU_VRAM_PIXELS = (iz)GPU_VRAM_WIDTH * GPU_VRAM_HEIGHT;
+
+// Largest GP0 rendering packet: a textured Gouraud quad carries 11 parameter
+// words after the command word. ps1_docs/gpu/render-polygon-commands.md
+inline constexpr iz GPU_GP0_MAX_PARAMS = 11;
 
 enum class GpuResult : u8 {
     Unknown,
@@ -16,11 +21,14 @@ struct Gpu {
     u16* vram;
     u32 status;
 
+    // GP0 command intake. `gp0_command` keeps the full first word because the
+    // low 24 bits carry color or a draw-state parameter.
     u32 gp0_command;
-    u32 gp0_params[3];
+    u32 gp0_params[GPU_GP0_MAX_PARAMS];
     iz gp0_param_count;
     iz gp0_param_needed;
 
+    // CPU-to-VRAM upload stream (GP0 0xA0).
     bool copy_active;
     u32 copy_x;
     u32 copy_y;
@@ -29,13 +37,35 @@ struct Gpu {
     u32 copy_pixels;
     u32 copy_index;
 
-    u32 draw_mode;
-    u32 draw_area_left;
-    u32 draw_area_top;
-    u32 draw_area_right;
-    u32 draw_area_bottom;
-    u32 draw_offset_x;
-    u32 draw_offset_y;
+    // Polyline skip stream (GP0 0x40-0x5F). Lines are decoded but not
+    // rendered in this change; the state machine still has to consume them.
+    bool line_active;
+    bool line_gouraud;
+    bool line_expect_first;
+
+    // Draw state from GP0(E1h)..GP0(E6h).
+    u32 tpage;
+    u32 tex_window;
+    s32 draw_area_left;
+    s32 draw_area_top;
+    s32 draw_area_right;
+    s32 draw_area_bottom;
+    s32 draw_offset_x;
+    s32 draw_offset_y;
+    bool mask_set;
+    bool mask_check;
+
+    // Display and DMA state. Display scanout is not implemented yet; these are
+    // stored so the test harness can locate the displayed image.
+    u32 display_start_x;
+    u32 display_start_y;
+    u32 display_h_start;
+    u32 display_h_end;
+    u32 display_v_start;
+    u32 display_v_end;
+    u32 display_mode;
+    u32 dma_direction;
+    bool display_enabled;
 };
 
 void gpu_init(Gpu* gpu, u16* vram);

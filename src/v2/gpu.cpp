@@ -1,17 +1,110 @@
 #include "gpu.h"
 
-static void vram_put(Gpu* gpu, u32 x, u32 y, u16 color) {
-    if (x < GPU_VRAM_WIDTH && y < GPU_VRAM_HEIGHT) {
-        gpu->vram[(iz)y * GPU_VRAM_WIDTH + x] = color;
+// GP0 command lengths, indexed by the 8-bit opcode. The rendering flags live in
+// the opcode byte, so one table covers every polygon and rectangle variant.
+// ps1_docs/gpu/render-polygon-commands.md
+// ps1_docs/gpu/render-rectangle-commands.md
+// ps1_docs/gpu/render-line-commands.md
+static constexpr u8 GP0_LENGTH_STREAM = 0xFF;
+
+static constexpr u8 gp0_length_for_opcode(u8 opcode) {
+    u32 code = (u32)opcode >> 5;
+
+    if (code == 0) {
+        return opcode == 0x02 ? 2 : 0;
     }
+    if (code == 1) {
+        u32 textured = (opcode & 0x04) != 0;
+        u32 quad = (opcode & 0x08) != 0;
+        u32 gouraud = (opcode & 0x10) != 0;
+        u32 verts = quad ? 4 : 3;
+        return (u8)(verts * (1 + textured + gouraud) - gouraud);
+    }
+    if (code == 2) {
+        if (opcode & 0x08) {
+            return GP0_LENGTH_STREAM; // polyline
+        }
+        return (opcode & 0x10) ? 3 : 2;
+    }
+    if (code == 3) {
+        u32 textured = (opcode & 0x04) != 0;
+        u32 size = ((u32)opcode >> 3) & 3;
+        u32 variable = size == 0;
+        return (u8)(1 + textured + variable);
+    }
+    return 0;
+}
+
+static_assert(gp0_length_for_opcode(0x20) == 3, "flat triangle");
+static_assert(gp0_length_for_opcode(0x30) == 5, "Gouraud triangle");
+static_assert(gp0_length_for_opcode(0x24) == 6, "textured triangle");
+static_assert(gp0_length_for_opcode(0x3C) == 11, "textured Gouraud quad");
+static_assert(gp0_length_for_opcode(0x60) == 2, "variable rectangle");
+static_assert(gp0_length_for_opcode(0x64) == 3, "textured variable rectangle");
+
+struct Gp0LengthTable {
+    u8 length[256];
+
+    constexpr Gp0LengthTable() {
+        for (u32 i = 0; i < 256; i++) {
+            length[i] = gp0_length_for_opcode((u8)i);
+        }
+    }
+};
+
+static constexpr Gp0LengthTable GP0_LENGTHS{};
+
+static u16 color_15(u32 rgb) {
+    return (u16)(((rgb & 0xFF) >> 3) | (((rgb >> 8) & 0xFF) >> 3) << 5 |
+                 (((rgb >> 16) & 0xFF) >> 3) << 10);
+}
+
+static s32 sign_extend_11(u32 value) {
+    u32 v = value & 0x7FF;
+    return (s32)(v ^ 0x400) - 0x400;
+}
+
+static void gpu_clear_state(Gpu* gpu) {
+    u16* vram = gpu->vram;
+    mem_zero(gpu, (iz)sizeof(*gpu));
+    gpu->vram = vram;
+    gpu->status = 0x14802000;
+}
+
+static void gpu_soft_reset(Gpu* gpu) { gpu_clear_state(gpu); }
+
+static void vram_put(Gpu* gpu, u32 x, u32 y, u16 color) {
+    gpu->vram[(iz)(y & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH +
+              (x & (GPU_VRAM_WIDTH - 1))] = color;
 }
 
 static void fill_rect(Gpu* gpu, u32 x, u32 y, u32 w, u32 h, u16 color) {
+    // ps1_docs/gpu/memory-transfer-commands.md
+    x &= 0x3F0;
+    y &= 0x1FF;
+    w = ((w & 0x3FF) + 0x0F) & ~0x0Fu;
+    h &= 0x1FF;
+
     for (u32 yy = 0; yy < h; yy++) {
         for (u32 xx = 0; xx < w; xx++) {
             vram_put(gpu, x + xx, y + yy, color);
         }
     }
+}
+
+static void begin_upload(Gpu* gpu) {
+    u32 xy = gpu->gp0_params[0];
+    u32 wh = gpu->gp0_params[1];
+    u32 w = (((wh & 0x3FF) - 1) & 0x3FF) + 1;
+    u32 h = ((((wh >> 16) & 0x1FF) - 1) & 0x1FF) + 1;
+
+    gpu->copy_x = xy & 0x3FF;
+    gpu->copy_y = (xy >> 16) & 0x1FF;
+    gpu->copy_w = w;
+    gpu->copy_h = h;
+    gpu->copy_pixels = w * h;
+    gpu->copy_index = 0;
+    gpu->copy_active = gpu->copy_pixels != 0;
 }
 
 static void copy_word(Gpu* gpu, u32 word) {
@@ -36,41 +129,227 @@ static void copy_word(Gpu* gpu, u32 word) {
     }
 }
 
-static void gp0_finalize(Gpu* gpu) {
-    switch (gpu->gp0_command) {
-    case 0x02: {
-        u16 color = (u16)gpu->gp0_params[0];
-        u32 xy = gpu->gp0_params[1];
-        u32 wh = gpu->gp0_params[2];
-        fill_rect(gpu, xy & 0xFFFF, xy >> 16, wh & 0xFFFF, wh >> 16, color);
-        break;
+static void vram_copy(Gpu* gpu) {
+    u32 src = gpu->gp0_params[0];
+    u32 dst = gpu->gp0_params[1];
+    u32 wh = gpu->gp0_params[2];
+    u32 sx = src & 0x3FF;
+    u32 sy = (src >> 16) & 0x1FF;
+    u32 dx = dst & 0x3FF;
+    u32 dy = (dst >> 16) & 0x1FF;
+    u32 w = (((wh & 0x3FF) - 1) & 0x3FF) + 1;
+    u32 h = ((((wh >> 16) & 0x1FF) - 1) & 0x1FF) + 1;
+
+    for (u32 y = 0; y < h; y++) {
+        for (u32 x = 0; x < w; x++) {
+            u16 color =
+                gpu->vram[(iz)((sy + y) & 0x1FF) * GPU_VRAM_WIDTH + ((sx + x) & 0x3FF)];
+            vram_put(gpu, dx + x, dy + y, color);
+        }
     }
-    case 0xA0: {
-        u32 xy = gpu->gp0_params[0];
-        u32 wh = gpu->gp0_params[1];
-        gpu->copy_x = xy & 0xFFFF;
-        gpu->copy_y = xy >> 16;
-        gpu->copy_w = wh & 0xFFFF;
-        gpu->copy_h = wh >> 16;
-        gpu->copy_pixels = gpu->copy_w * gpu->copy_h;
-        gpu->copy_index = 0;
-        gpu->copy_active = gpu->copy_pixels != 0;
-        break;
+}
+
+static void make_raster_state(Gpu const* gpu, RasterState* state) {
+    state->tpage = gpu->tpage;
+    state->tex_window = gpu->tex_window;
+    state->offset_x = gpu->draw_offset_x;
+    state->offset_y = gpu->draw_offset_y;
+    state->area_left = gpu->draw_area_left;
+    state->area_top = gpu->draw_area_top;
+    state->area_right = gpu->draw_area_right;
+    state->area_bottom = gpu->draw_area_bottom;
+    state->mask_set = gpu->mask_set ? 1 : 0;
+    state->mask_check = gpu->mask_check ? 1 : 0;
+}
+
+static void decode_polygon(Gpu* gpu, u8 opcode) {
+    bool textured = (opcode & 0x04) != 0;
+    bool gouraud = (opcode & 0x10) != 0;
+    bool quad = (opcode & 0x08) != 0;
+
+    RasterPrim prim{};
+    prim.kind = quad ? PrimKind::Quad : PrimKind::Triangle;
+    prim.count = quad ? 4 : 3;
+    if (textured) {
+        prim.flags |= PRIM_TEXTURED;
     }
+    if (opcode & 0x01) {
+        prim.flags |= PRIM_RAW;
+    }
+    if (opcode & 0x02) {
+        prim.flags |= PRIM_SEMI;
+    }
+    if (gouraud) {
+        prim.flags |= PRIM_GOURAUD;
+    }
+
+    u32 command_color = gpu->gp0_command & 0xFFFFFF;
+    iz p = 0;
+
+    for (u32 i = 0; i < prim.count; i++) {
+        u32 color = command_color;
+        if (gouraud && i > 0) {
+            color = gpu->gp0_params[p++];
+        }
+
+        RasterVertex* v = &prim.verts[i];
+        v->r = (u8)(color & 0xFF);
+        v->g = (u8)((color >> 8) & 0xFF);
+        v->b = (u8)((color >> 16) & 0xFF);
+
+        u32 xy = gpu->gp0_params[p++];
+        v->x = sign_extend_11(xy & 0xFFFF);
+        v->y = sign_extend_11((xy >> 16) & 0xFFFF);
+
+        if (textured) {
+            u32 uv = gpu->gp0_params[p++];
+            v->u = (u8)(uv & 0xFF);
+            v->v = (u8)((uv >> 8) & 0xFF);
+            if (i == 0) {
+                prim.clut = (u16)(uv >> 16);
+            }
+            if (i == 1) {
+                prim.tpage = (u16)(uv >> 16);
+            }
+        }
+    }
+
+    RasterState state{};
+    make_raster_state(gpu, &state);
+    raster_draw(gpu->vram, &state, &prim);
+}
+
+static void decode_rect(Gpu* gpu, u8 opcode) {
+    bool textured = (opcode & 0x04) != 0;
+    bool raw = (opcode & 0x01) != 0;
+    bool semi = (opcode & 0x02) != 0;
+    u32 size = ((u32)opcode >> 3) & 3;
+
+    RasterPrim prim{};
+    prim.kind = PrimKind::Rect;
+    prim.count = 1;
+    if (textured) {
+        prim.flags |= PRIM_TEXTURED;
+    }
+    if (raw) {
+        prim.flags |= PRIM_RAW;
+    }
+    if (semi) {
+        prim.flags |= PRIM_SEMI;
+    }
+    if (gpu->tpage & (1u << 12)) {
+        prim.flags |= PRIM_FLIP_X;
+    }
+    if (gpu->tpage & (1u << 13)) {
+        prim.flags |= PRIM_FLIP_Y;
+    }
+
+    u32 color = gpu->gp0_command & 0xFFFFFF;
+    RasterVertex* v = &prim.verts[0];
+    v->r = (u8)(color & 0xFF);
+    v->g = (u8)((color >> 8) & 0xFF);
+    v->b = (u8)((color >> 16) & 0xFF);
+
+    u32 xy = gpu->gp0_params[0];
+    v->x = sign_extend_11(xy & 0xFFFF);
+    v->y = sign_extend_11((xy >> 16) & 0xFFFF);
+
+    iz p = 1;
+    if (textured) {
+        u32 uv = gpu->gp0_params[p++];
+        v->u = (u8)(uv & 0xFF);
+        v->v = (u8)((uv >> 8) & 0xFF);
+        prim.clut = (u16)(uv >> 16);
+    }
+
+    u32 w = 1;
+    u32 h = 1;
+    if (size == 0) {
+        u32 wh = gpu->gp0_params[p++];
+        w = wh & 0x3FF;
+        h = (wh >> 16) & 0x1FF;
+    } else if (size == 2) {
+        w = 8;
+        h = 8;
+    } else if (size == 3) {
+        w = 16;
+        h = 16;
+    }
+
+    prim.size_x = (u16)w;
+    prim.size_y = (u16)h;
+
+    RasterState state{};
+    make_raster_state(gpu, &state);
+    raster_draw(gpu->vram, &state, &prim);
+}
+
+static void apply_draw_state(Gpu* gpu, u32 opcode) {
+    u32 param = gpu->gp0_command & 0xFFFFFF;
+
+    switch (opcode) {
     case 0xE1:
-        gpu->draw_mode = gpu->gp0_params[0];
+        gpu->tpage = param;
+        gpu->status = (gpu->status & ~0x7FFu) | (param & 0x7FFu);
+        break;
+    case 0xE2:
+        gpu->tex_window = param & 0xFFFFF;
         break;
     case 0xE3:
-        gpu->draw_area_left = gpu->gp0_params[0] & 0x3FF;
-        gpu->draw_area_top = (gpu->gp0_params[0] >> 10) & 0x1FF;
+        gpu->draw_area_left = (s32)(param & 0x3FF);
+        gpu->draw_area_top = (s32)((param >> 10) & 0x1FF);
         break;
     case 0xE4:
-        gpu->draw_area_right = gpu->gp0_params[0] & 0x3FF;
-        gpu->draw_area_bottom = (gpu->gp0_params[0] >> 10) & 0x1FF;
+        gpu->draw_area_right = (s32)(param & 0x3FF);
+        gpu->draw_area_bottom = (s32)((param >> 10) & 0x1FF);
         break;
     case 0xE5:
-        gpu->draw_offset_x = gpu->gp0_params[0] & 0x7FF;
-        gpu->draw_offset_y = (gpu->gp0_params[0] >> 11) & 0x7FF;
+        gpu->draw_offset_x = sign_extend_11(param & 0x7FF);
+        gpu->draw_offset_y = sign_extend_11((param >> 11) & 0x7FF);
+        break;
+    case 0xE6:
+        gpu->mask_set = (param & 1) != 0;
+        gpu->mask_check = (param & 2) != 0;
+        gpu->status = (gpu->status & ~0x1800u) | (gpu->mask_set ? 0x800u : 0u) |
+                      (gpu->mask_check ? 0x1000u : 0u);
+        break;
+    default:
+        break;
+    }
+}
+
+static void gp0_finalize(Gpu* gpu) {
+    u8 opcode = (u8)(gpu->gp0_command >> 24);
+    u32 code = (u32)opcode >> 5;
+
+    switch (code) {
+    case 0:
+        if (opcode == 0x02) {
+            u32 xy = gpu->gp0_params[0];
+            u32 wh = gpu->gp0_params[1];
+            fill_rect(gpu, xy & 0xFFFF, xy >> 16, wh & 0xFFFF, wh >> 16,
+                      color_15(gpu->gp0_command & 0xFFFFFF));
+        }
+        break;
+    case 1:
+        decode_polygon(gpu, opcode);
+        break;
+    case 2:
+        break;
+    case 3:
+        decode_rect(gpu, opcode);
+        break;
+    case 4:
+        vram_copy(gpu);
+        break;
+    case 5:
+        begin_upload(gpu);
+        break;
+    case 6:
+        // VRAM-to-CPU readback is deferred.
+        break;
+    case 7:
+        apply_draw_state(gpu, opcode);
         break;
     default:
         break;
@@ -78,34 +357,48 @@ static void gp0_finalize(Gpu* gpu) {
 }
 
 static void gp0_start(Gpu* gpu, u32 word) {
-    u32 opcode = word >> 24;
-    gpu->gp0_command = opcode;
+    u8 opcode = (u8)(word >> 24);
+    u32 code = (u32)opcode >> 5;
+
+    gpu->gp0_command = word;
     gpu->gp0_param_count = 0;
     gpu->gp0_param_needed = 0;
 
-    switch (opcode) {
-    case 0x02:
-        // Fill rectangle carries its color in the command word.
-        gpu->gp0_params[0] = word & 0xFFFFFF;
-        gpu->gp0_param_count = 1;
-        gpu->gp0_param_needed = 3;
-        break;
-    case 0xA0:
-        gpu->gp0_param_needed = 2;
-        break;
-    case 0xE1:
-    case 0xE3:
-    case 0xE4:
-    case 0xE5:
-        // Draw-mode commands carry their parameter in the command word.
-        gpu->gp0_params[0] = word & 0xFFFFFF;
-        gpu->gp0_param_count = 1;
-        gpu->gp0_param_needed = 1;
+    if (code == 4) {
+        gpu->gp0_param_needed = 3; // VRAM-to-VRAM copy
+        return;
+    }
+    if (code == 5) {
+        gpu->gp0_param_needed = 2; // CPU-to-VRAM upload header
+        return;
+    }
+    if (code == 6) {
+        gpu->gp0_param_needed = 2; // VRAM-to-CPU readback header
+        return;
+    }
+    if (code == 2 && (opcode & 0x08)) {
+        gpu->line_active = true;
+        gpu->line_gouraud = (opcode & 0x10) != 0;
+        gpu->line_expect_first = true;
+        return;
+    }
+
+    u8 length = GP0_LENGTHS.length[opcode];
+    gpu->gp0_param_needed = length;
+    if (length == 0) {
         gp0_finalize(gpu);
-        gpu->gp0_param_needed = 0;
-        break;
-    default:
-        break;
+    }
+}
+
+static void line_word(Gpu* gpu, u32 word) {
+    // Polyline terminator, tested on the first word of each vertex.
+    // ps1_docs/gpu/render-line-commands.md
+    if (gpu->line_expect_first && (word & 0xF000F000u) == 0x50005000u) {
+        gpu->line_active = false;
+        return;
+    }
+    if (gpu->line_gouraud) {
+        gpu->line_expect_first = !gpu->line_expect_first;
     }
 }
 
@@ -114,19 +407,66 @@ static void gp0_write(Gpu* gpu, u32 word) {
         copy_word(gpu, word);
         return;
     }
+    if (gpu->line_active) {
+        line_word(gpu, word);
+        return;
+    }
 
     if (gpu->gp0_param_needed == 0) {
         gp0_start(gpu, word);
         return;
     }
 
-    if (gpu->gp0_param_count < (iz)countof(gpu->gp0_params)) {
+    if (gpu->gp0_param_count < GPU_GP0_MAX_PARAMS) {
         gpu->gp0_params[gpu->gp0_param_count++] = word;
     }
 
     if (gpu->gp0_param_count == gpu->gp0_param_needed) {
         gp0_finalize(gpu);
         gpu->gp0_param_needed = 0;
+    }
+}
+
+static void gp1_write(Gpu* gpu, u32 word) {
+    u32 command = (word >> 24) & 0x3F;
+    u32 param = word & 0xFFFFFF;
+
+    switch (command) {
+    case 0x00:
+        gpu_soft_reset(gpu);
+        break;
+    case 0x01:
+        gpu->gp0_param_count = 0;
+        gpu->gp0_param_needed = 0;
+        gpu->line_active = false;
+        break;
+    case 0x02:
+        gpu->status &= ~(1u << 24);
+        break;
+    case 0x03:
+        gpu->display_enabled = (param & 1) == 0;
+        break;
+    case 0x04:
+        gpu->dma_direction = param & 3;
+        gpu->status = (gpu->status & ~(3u << 29)) | ((param & 3) << 29);
+        break;
+    case 0x05:
+        gpu->display_start_x = param & 0x3FE;
+        gpu->display_start_y = (param >> 10) & 0x1FF;
+        break;
+    case 0x06:
+        gpu->display_h_start = param & 0xFFF;
+        gpu->display_h_end = (param >> 12) & 0xFFF;
+        break;
+    case 0x07:
+        gpu->display_v_start = param & 0x3FF;
+        gpu->display_v_end = (param >> 10) & 0x3FF;
+        break;
+    case 0x08:
+        gpu->display_mode = param & 0xFF;
+        break;
+    default:
+        break;
     }
 }
 
@@ -144,7 +484,7 @@ void gpu_reset(Gpu* gpu) {
     mem_zero(vram, GPU_VRAM_PIXELS * (iz)sizeof(u16));
     mem_zero(gpu, (iz)sizeof(*gpu));
     gpu->vram = vram;
-    gpu->status = 0x14802000;
+    gpu_clear_state(gpu);
 }
 
 u32 gpu_read(Gpu* gpu, u32 offset, u32 width) {
@@ -160,8 +500,9 @@ void gpu_write(Gpu* gpu, u32 offset, u32 value, u32 width) {
     (void)width;
     if (offset == 0) {
         gp0_write(gpu, value);
+    } else if (offset == 4) {
+        gp1_write(gpu, value);
     }
-    // GP1 commands do not affect the minimal renderer.
 }
 
 GpuResult gpu_scan_peterlemon(Gpu* gpu) {

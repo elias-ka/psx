@@ -23,6 +23,8 @@ add_library(psx2_base STATIC
     "gpu.cpp"
     "machine.h"
     "machine.cpp"
+    "raster.h"
+    "raster.cpp"
     "test_harness.h"
     "test_harness.cpp"
     "str_format.h"
@@ -87,10 +89,22 @@ add_executable(psx2_test_peterlemon
 target_link_libraries(psx2_test_peterlemon PRIVATE psx2_base)
 psx2_set_compile_options(psx2_test_peterlemon)
 
+add_executable(psx2_test_gpu
+    "gpu_test_runner.cpp"
+)
+
+target_link_libraries(psx2_test_gpu PRIVATE psx2_base)
+target_include_directories(psx2_test_gpu SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
+psx2_set_compile_options(psx2_test_gpu)
+
 if(BUILD_TESTING)
     add_test(NAME psx2_test_cpu_help COMMAND psx2_test_cpu --help)
     if(EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/peterlemon_cpu_tests.txt")
         add_test(NAME psx2_peterlemon_cpu COMMAND psx2_test_peterlemon
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/peterlemon_cpu_tests.txt")
+    endif()
+    if(EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/gpu_tests.txt")
+        add_test(NAME psx2_gpu COMMAND psx2_test_gpu
+            --manifest "${CMAKE_SOURCE_DIR}/roms/tests/gpu_tests.txt")
     endif()
 endif()
