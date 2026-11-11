@@ -13,6 +13,17 @@ enum : u32 {
     BUS_BIOS_MIRROR_END = 0x20000000,
 };
 
+// Software fast path. Pages are indexed by the full virtual address, so segment
+// aliases and the KSEG1-only exclusions live in the map instead of in per-access
+// conditionals. 64 KiB pages cover every fast region exactly: RAM is 32 pages
+// and BIOS ROM is 8. See openspec/changes/bus-fastmem/design.md.
+enum : u32 {
+    BUS_PAGE_SHIFT = 16,
+    BUS_PAGE_SIZE = 1u << BUS_PAGE_SHIFT,
+    BUS_PAGE_MASK = BUS_PAGE_SIZE - 1,
+    BUS_PAGE_COUNT = 1u << (32 - BUS_PAGE_SHIFT),
+};
+
 enum class RegionKind : u8 {
     OnDie,
     Sbus8,
@@ -31,16 +42,17 @@ struct Region {
     RegionKind kind;
 };
 
-struct WriteQueueEntry {
-    u32 addr;
-    u32 value;
-    u8 width;
-};
-
 struct Bus {
     u8* ram;
     u8* bios;
     u8* scratch;
+
+    // A non-null entry is the host base pointer for that 64 KiB page; null
+    // routes the access to the slow path. BIOS pages appear in the write table
+    // as discard_page, which swallows stores to read-only ROM.
+    u8** read_page;
+    u8** write_page;
+    u8* discard_page;
 
     Region io[16];
     iz io_count;
@@ -48,12 +60,10 @@ struct Bus {
     u32 ram_mirror_size;
     bool bios_mirror_enabled;
     u32 cache_control;
-    WriteQueueEntry write_queue[4];
-    u8 write_queue_count;
     bool fault;
 };
 
-void bus_init(Bus* bus, u8* ram, u8* bios, u8* scratch);
+void bus_init(Bus* bus, Arena* arena, u8* ram, u8* bios, u8* scratch);
 void bus_reset(Bus* bus);
 
 bool bus_register(Bus* bus, u32 base, u32 size, BusReadFn read, BusWriteFn write, void* ctx,
@@ -61,6 +71,10 @@ bool bus_register(Bus* bus, u32 base, u32 size, BusReadFn read, BusWriteFn write
 void bus_set_ram_mirror(Bus* bus, bool enabled);
 void bus_set_bios_mirror(Bus* bus, bool enabled);
 
+// Fast-path accesses dereference a host pointer directly. That is only valid
+// because the CPU rejects misaligned data accesses before they reach the bus, so
+// a multi-byte access never crosses a page, and because the host is
+// little-endian like the PS1. Do not call these with a misaligned address.
 u32 bus_read8(Bus* bus, u32 addr);
 u32 bus_read16(Bus* bus, u32 addr);
 u32 bus_read32(Bus* bus, u32 addr);
@@ -69,5 +83,6 @@ void bus_write8(Bus* bus, u32 addr, u32 value);
 void bus_write16(Bus* bus, u32 addr, u32 value);
 void bus_write32(Bus* bus, u32 addr, u32 value);
 
-void bus_flush_write_queue(Bus* bus);
-bool bus_is_fetchable(Bus* bus, u32 addr);
+// Instruction fetch. Differs from a word read only on the slow path, where the
+// scratchpad and other non-executable regions raise a bus fault.
+u32 bus_fetch32(Bus* bus, u32 addr);

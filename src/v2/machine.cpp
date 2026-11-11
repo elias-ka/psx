@@ -59,7 +59,7 @@ Machine* machine_create(Arena* persistent, Arena* frame_scratch, u8 const* bios,
         mem_copy(bios_ram, bios, copy_len);
     }
 
-    bus_init(&machine->bus, ram, bios_ram, scratch);
+    bus_init(&machine->bus, persistent, ram, bios_ram, scratch);
     gpu_init(&machine->gpu, vram);
     CHECK(bus_register(&machine->bus, 0x1F801810, 0x8, machine_gpu_read, machine_gpu_write,
                        &machine->gpu, RegionKind::OnDie));

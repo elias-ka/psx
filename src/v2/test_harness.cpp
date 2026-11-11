@@ -29,7 +29,6 @@ bool psx_exe_load(Machine* machine, Str exe_data, PsxExe* out) {
     }
 
     mem_copy(machine->bus.ram + physical, exe_data.data + HEADER_SIZE, (iz)size);
-    bus_flush_write_queue(&machine->bus);
 
     Cpu* cpu = &machine->cpu;
     cpu->gpr[28] = gp;

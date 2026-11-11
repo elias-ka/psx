@@ -704,13 +704,7 @@ u32 cpu_step(Cpu* cpu, Bus* bus) {
         return fetch_pc;
     }
 
-    if (!bus_is_fetchable(bus, fetch_pc)) {
-        take_exception(cpu, EXC_IBE, fetch_pc);
-        return fetch_pc;
-    }
-
-    bus->fault = false;
-    u32 inst = bus_read32(bus, fetch_pc);
+    u32 inst = bus_fetch32(bus, fetch_pc);
     if (bus->fault) {
         take_exception(cpu, EXC_IBE, fetch_pc);
         return fetch_pc;
