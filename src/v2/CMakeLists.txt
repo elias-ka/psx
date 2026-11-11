@@ -55,9 +55,11 @@ psx2_set_compile_options(psx2_base)
 
 add_executable(psx2
     "main.cpp"
+    "frontend_sdl.h"
+    "frontend_sdl.cpp"
 )
 
-target_link_libraries(psx2 PRIVATE psx2_base)
+target_link_libraries(psx2 PRIVATE psx2_base SDL3::SDL3)
 psx2_set_compile_options(psx2)
 
 if(BUILD_TESTING)

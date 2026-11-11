@@ -1,11 +1,21 @@
 #include "base.h"
+#include "frontend_sdl.h"
 #include "machine.h"
 #include "str_format.h"
+#include "test_harness.h"
 #include "tty.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <print>
 #include <string_view>
+
+struct Options {
+    Str bios;
+    Str exe;
+    u32 scale = 2;
+    bool headless = false;
+};
 
 static Str prompt_bios_path(char* buffer, iz capacity) {
     std::print("BIOS path: ");
@@ -16,62 +26,151 @@ static Str prompt_bios_path(char* buffer, iz capacity) {
     return str_trim(str_from_cstr(buffer));
 }
 
-int main(int argc, char** argv) {
-    char const* bios_arg = nullptr;
+static void flush_tty(Tty* tty) {
+    if (tty->len == 0) {
+        return;
+    }
+    for (iz i = 0; i < tty->len; i++) {
+        std::fputc(tty->data[i], stdout);
+    }
+    std::fflush(stdout);
+    tty->len = 0;
+}
 
+static bool parse_scale(char const* text, u32* out) {
+    char* end = nullptr;
+    long value = std::strtol(text, &end, 10);
+    if (!end || *end != '\0' || value < 1 || value > 8) {
+        return false;
+    }
+    *out = (u32)value;
+    return true;
+}
+
+// Returns 1 when help was printed, -1 on error, and 0 to continue.
+static int parse_args(int argc, char** argv, Options* options) {
     for (int i = 1; i < argc; i++) {
         std::string_view arg = argv[i];
         if (arg == "--help" || arg == "-h") {
-            std::println("Usage: {} [BIOS path]", argv[0]);
-            return 0;
+            std::println("Usage: {} [--headless] [--scale N] [--exe PATH] [BIOS path]", argv[0]);
+            std::println("  --headless   run without a window");
+            std::println("  --scale N    window scale, 1-8 (default 2)");
+            std::println("  --exe PATH   load a PS-EXE instead of booting the BIOS");
+            return 1;
+        }
+        if (arg == "--headless") {
+            options->headless = true;
+        } else if (arg == "--scale") {
+            if (i + 1 >= argc || !parse_scale(argv[++i], &options->scale)) {
+                std::println(stderr, "invalid --scale value, expected 1-8");
+                return -1;
+            }
+        } else if (arg == "--exe") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--exe requires a path");
+                return -1;
+            }
+            options->exe = str_from_cstr(argv[++i]);
         } else if (arg.starts_with("--")) {
             std::println(stderr, "unknown option: {}", arg);
-            return 1;
-        } else if (!bios_arg) {
-            bios_arg = argv[i];
+            return -1;
+        } else if (options->bios.len == 0) {
+            options->bios = str_from_cstr(argv[i]);
         } else {
             std::println(stderr, "unexpected argument: {}", arg);
-            return 1;
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int run(Machine* machine, bool headless, u32 scale, Arena* persistent) {
+    Tty tty{};
+
+    if (headless) {
+        // The BIOS TTY hook only fires while the CPU is at the call site, so it
+        // has to be polled after every instruction.
+        for (;;) {
+            machine_step(machine);
+            tty_poll_bios(&tty, &machine->cpu);
+            flush_tty(&tty);
         }
     }
 
-    char bios_buffer[1024] = {};
-    Str bios_path =
-        bios_arg ? str_from_cstr(bios_arg) : prompt_bios_path(bios_buffer, (iz)sizeof(bios_buffer));
-    if (!bios_path.len) {
-        std::println(stderr, "no BIOS path provided");
+    Frontend* frontend = frontend_create(persistent, machine->gpu.vram, scale);
+    if (!frontend) {
         return 1;
+    }
+
+    while (frontend_pump(frontend)) {
+        for (iz i = 0; i < MACHINE_CPU_CYCLES_PER_FRAME; i++) {
+            machine_step(machine);
+            tty_poll_bios(&tty, &machine->cpu);
+        }
+        flush_tty(&tty);
+        frontend_present(frontend);
+    }
+
+    frontend_destroy(frontend);
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    Options options;
+    int parsed = parse_args(argc, argv, &options);
+    if (parsed > 0) {
+        return 0;
+    }
+    if (parsed < 0) {
+        return 1;
+    }
+
+    char bios_buffer[1024] = {};
+    if (options.bios.len == 0 && options.exe.len == 0) {
+        options.bios = prompt_bios_path(bios_buffer, (iz)sizeof(bios_buffer));
+        if (options.bios.len == 0) {
+            std::println(stderr, "no BIOS path provided");
+            return 1;
+        }
     }
 
     Arena* persistent = arena_create(64 << 20);
     Arena* scratch = arena_create(4 << 20);
 
     Str bios_data;
-    if (!file_read(persistent, bios_path, &bios_data)) {
-        std::println(stderr, "could not read BIOS: {}", bios_path);
-        return 1;
-    }
-    if (bios_data.len != (iz)BUS_BIOS_SIZE) {
-        std::println(stderr, "invalid BIOS size: expected {}, got {}", (iz)BUS_BIOS_SIZE,
-                     bios_data.len);
-        return 1;
+    if (options.bios.len > 0) {
+        if (!file_read(persistent, options.bios, &bios_data)) {
+            std::println(stderr, "could not read BIOS: {}", options.bios);
+            return 1;
+        }
+        if (bios_data.len != (iz)BUS_BIOS_SIZE) {
+            std::println(stderr, "invalid BIOS size: expected {}, got {}", (iz)BUS_BIOS_SIZE,
+                         bios_data.len);
+            return 1;
+        }
     }
 
     Machine* machine = machine_create(persistent, scratch, bios_data.data, bios_data.len);
-    Tty tty{};
 
-    std::println("loaded BIOS: {}", bios_path);
-
-    for (;;) {
-        machine_step(machine);
-        tty_poll_bios(&tty, &machine->cpu);
-
-        if (tty.len > 0) {
-            for (iz i = 0; i < tty.len; i++) {
-                std::fputc(tty.data[i], stdout);
-            }
-            std::fflush(stdout);
-            tty.len = 0;
+    if (options.exe.len > 0) {
+        Str exe_data;
+        if (!file_read(persistent, options.exe, &exe_data)) {
+            std::println(stderr, "could not read EXE: {}", options.exe);
+            return 1;
         }
+        PsxExe exe{};
+        if (!psx_exe_load(machine, exe_data, &exe)) {
+            std::println(stderr, "invalid PS-EXE: {}", options.exe);
+            return 1;
+        }
+        std::println("loaded EXE: {}", options.exe);
+    } else {
+        std::println("loaded BIOS: {}", options.bios);
     }
+
+    int result = run(machine, options.headless, options.scale, persistent);
+
+    arena_destroy(scratch);
+    arena_destroy(persistent);
+    return result;
 }

@@ -65,16 +65,20 @@ Partial-word writes to on-die MMIO SHALL ignore byte enables and latch the shift
 - **WHEN** a 32-bit write targets a 16-bit SBUS device
 - **THEN** the bus decomposes it into consecutive 16-bit transactions
 
-### Requirement: Write queue preserves ordering
-The bus SHALL maintain a write queue for cached-region stores. KSEG1 accesses and reads of queued addresses SHALL flush the queue before proceeding.
+### Requirement: Stores commit immediately
+The bus SHALL apply every RAM and scratchpad store to its backing memory before the store completes, so any later read or device access observes the stored value. Cached and uncached stores SHALL behave identically in this respect.
 
-#### Scenario: KSEG1 access flushes the queue
-- **WHEN** a KSEG1 access occurs after cached-region stores are queued
-- **THEN** the queued stores complete before the KSEG1 access
+#### Scenario: Read after store through another alias
+- **WHEN** a store writes a value through KSEG1 and a read follows through KSEG0 to the same physical address
+- **THEN** the read observes the stored value
 
-#### Scenario: Read after queued write
-- **WHEN** a read targets an address with a pending queued write
-- **THEN** the queue is flushed before the read returns
+#### Scenario: Store followed by device access
+- **WHEN** a cached store to RAM is followed by an access to an I/O register
+- **THEN** the I/O access is performed after the RAM store is visible
+
+#### Scenario: Store followed by scratchpad read
+- **WHEN** a store to the scratchpad is followed by a read of the same scratchpad address
+- **THEN** the read observes the stored value
 
 ### Requirement: Unmapped accesses report bus errors
 Unmapped physical reads and writes SHALL report a bus error to the CPU and SHALL NOT silently return fabricated data.

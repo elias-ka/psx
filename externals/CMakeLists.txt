@@ -30,7 +30,7 @@ CPMAddPackage(
 CPMAddPackage(
 	NAME SDL3
 	GIT_REPOSITORY https://github.com/libsdl-org/SDL
-	GIT_TAG 	     release-3.4.12
+	GIT_TAG 	     release-3.4.20
   OPTIONS
     "SYSTEM ON"
 )
