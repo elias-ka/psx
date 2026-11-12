@@ -7,7 +7,7 @@
 #include "gpu.h"
 #include "interrupts.h"
 
-inline constexpr iz MACHINE_CPU_CYCLES_PER_FRAME = 564480;
+inline constexpr u32 MACHINE_CPU_CYCLES_PER_STEP = 3;
 
 struct Machine {
     Arena* persistent;

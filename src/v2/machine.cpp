@@ -113,14 +113,18 @@ u32 machine_step(Machine* machine) {
     CHECK(machine);
     u32 retired = cpu_step(&machine->cpu, &machine->bus);
     dma_run_pending(machine);
+    if (gpu_step(&machine->gpu, MACHINE_CPU_CYCLES_PER_STEP)) {
+        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_VBLANK);
+    }
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
     return retired;
 }
 
 void machine_run_frame(Machine* machine) {
     CHECK(machine);
+    machine->gpu.field_ready = false;
     machine_frame_begin(machine);
-    for (iz i = 0; i < MACHINE_CPU_CYCLES_PER_FRAME; i++) {
+    while (!machine->gpu.field_ready) {
         machine_step(machine);
     }
 }

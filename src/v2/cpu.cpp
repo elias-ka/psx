@@ -661,7 +661,7 @@ static CpuOp const PRIMARY[64] = {
     op_slti,    op_sltiu,  op_andi, op_ori,  op_xori, op_lui,  op_cop0, op_cop1, op_cop2, op_cop3,
     nullptr,    nullptr,   nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
     nullptr,    nullptr,   op_lb,   op_lh,   op_lwl,  op_lw,   op_lbu,  op_lhu,  op_lwr,  nullptr,
-    op_sb,      op_sh,     op_swl,  op_sw,   op_swr,  nullptr, nullptr, nullptr, op_lwc0, op_lwc1,
+    op_sb,      op_sh,     op_swl,  op_sw,   nullptr, nullptr, op_swr,  nullptr, op_lwc0, op_lwc1,
     op_lwc2,    op_lwc3,   nullptr, nullptr, nullptr, nullptr, op_swc0, op_swc1, op_swc2, op_swc3,
     nullptr,    nullptr,   nullptr, nullptr,
 };

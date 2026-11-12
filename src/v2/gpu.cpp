@@ -69,13 +69,94 @@ static void gpu_clear_state(Gpu* gpu) {
     mem_zero(gpu, (iz)sizeof(*gpu));
     gpu->vram = vram;
     gpu->status = 0x14802000;
+
+    // GP1(00) display defaults: 256x240 NTSC, display off, Y1=0x10, Y2=0x100.
+    // The field clock restarts at line 0, which lies inside the default VBlank.
+    // ps1_docs/gpu/display-control-commands-gp1.md
+    gpu->display_h_start = 0x200;
+    gpu->display_h_end = 0xC00;
+    gpu->display_v_start = 0x10;
+    gpu->display_v_end = 0x100;
+    gpu->display_mode = 0;
+    gpu->scanline = 0;
+    gpu->field_lines = GPU_NTSC_FIELD_LINES;
+    gpu->long_field = true;
+    gpu->line_accumulator = 0;
+    gpu->vblank = true;
+    gpu->field_ready = false;
 }
 
 static void gpu_soft_reset(Gpu* gpu) { gpu_clear_state(gpu); }
 
+static bool gpu_interlace_enabled(Gpu const* gpu) { return (gpu->display_mode & 0x20) != 0; }
+
+static u32 gpu_field_lines_for(Gpu const* gpu, bool long_field) {
+    if (!gpu_interlace_enabled(gpu)) {
+        return GPU_NTSC_FIELD_LINES;
+    }
+    return long_field ? GPU_NTSC_FIELD_LINES : GPU_NTSC_INTERLACED_SHORT_LINES;
+}
+
+// VBlank starts at Y2 and ends at Y1. The normal display range has Y1 < Y2, so
+// VBlank wraps across the field boundary. ps1_docs/gpu/display-control-commands-gp1.md
+static bool gpu_in_vblank(Gpu const* gpu) {
+    u32 y1 = gpu->display_v_start;
+    u32 y2 = gpu->display_v_end;
+    if (y2 >= gpu->field_lines) {
+        return false;
+    }
+    if (y1 < y2) {
+        return gpu->scanline >= y2 || gpu->scanline < y1;
+    }
+    return gpu->scanline >= y2 && gpu->scanline < y1;
+}
+
+// Bit 31 is the field/odd-line indicator and bit 13 distinguishes interlaced
+// fields on a v2 GPU. Only those two bits are touched. ps1_docs/gpu/status-register.md
+static void gpu_update_field_status(Gpu* gpu) {
+    bool displayed =
+        !gpu->vblank && gpu->scanline >= gpu->display_v_start && gpu->scanline < gpu->display_v_end;
+    u32 bit31 = 0;
+    u32 bit13 = 1;
+
+    if (gpu_interlace_enabled(gpu)) {
+        bit31 = gpu->long_field && displayed ? 1u : 0u;
+        bit13 = gpu->long_field ? 1u : 0u;
+    } else {
+        bit31 = displayed ? (gpu->scanline & 1u) : 0u;
+        bit13 = 1;
+    }
+
+    gpu->status = (gpu->status & ~((1u << 31) | (1u << 13))) | (bit31 << 31) | (bit13 << 13);
+}
+
+static bool gpu_advance_scanline(Gpu* gpu) {
+    u32 next = gpu->scanline + 1;
+    if (next >= gpu->field_lines) {
+        next = 0;
+        if (gpu_interlace_enabled(gpu)) {
+            gpu->long_field = !gpu->long_field;
+            gpu->field_lines = gpu_field_lines_for(gpu, gpu->long_field);
+        } else {
+            gpu->long_field = true;
+            gpu->field_lines = GPU_NTSC_FIELD_LINES;
+        }
+    }
+    gpu->scanline = next;
+
+    bool was_vblank = gpu->vblank;
+    gpu->vblank = gpu_in_vblank(gpu);
+    bool vblank_started = gpu->vblank && !was_vblank;
+    if (vblank_started) {
+        gpu->field_ready = true;
+    }
+    gpu_update_field_status(gpu);
+    return vblank_started;
+}
+
 static void vram_put(Gpu* gpu, u32 x, u32 y, u16 color) {
-    gpu->vram[(iz)(y & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH +
-              (x & (GPU_VRAM_WIDTH - 1))] = color;
+    gpu->vram[(iz)(y & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH + (x & (GPU_VRAM_WIDTH - 1))] =
+        color;
 }
 
 static void fill_rect(Gpu* gpu, u32 x, u32 y, u32 w, u32 h, u16 color) {
@@ -142,8 +223,7 @@ static void vram_copy(Gpu* gpu) {
 
     for (u32 y = 0; y < h; y++) {
         for (u32 x = 0; x < w; x++) {
-            u16 color =
-                gpu->vram[(iz)((sy + y) & 0x1FF) * GPU_VRAM_WIDTH + ((sx + x) & 0x3FF)];
+            u16 color = gpu->vram[(iz)((sy + y) & 0x1FF) * GPU_VRAM_WIDTH + ((sx + x) & 0x3FF)];
             vram_put(gpu, dx + x, dy + y, color);
         }
     }
@@ -503,6 +583,21 @@ void gpu_write(Gpu* gpu, u32 offset, u32 value, u32 width) {
     } else if (offset == 4) {
         gp1_write(gpu, value);
     }
+}
+
+bool gpu_step(Gpu* gpu, u32 cpu_cycles) {
+    CHECK(gpu);
+
+    // One CPU tick is one instruction in v2. Keep half-cycles so the NTSC
+    // 2152.5-cycle line period is represented without rounding.
+    gpu->line_accumulator += (u64)cpu_cycles * 2u;
+
+    bool vblank_started = false;
+    while (gpu->line_accumulator >= GPU_NTSC_LINE_HALF_CYCLES) {
+        gpu->line_accumulator -= GPU_NTSC_LINE_HALF_CYCLES;
+        vblank_started = gpu_advance_scanline(gpu) || vblank_started;
+    }
+    return vblank_started;
 }
 
 GpuResult gpu_scan_peterlemon(Gpu* gpu) {

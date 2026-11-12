@@ -11,6 +11,12 @@ inline constexpr iz GPU_VRAM_PIXELS = (iz)GPU_VRAM_WIDTH * GPU_VRAM_HEIGHT;
 // words after the command word. ps1_docs/gpu/render-polygon-commands.md
 inline constexpr iz GPU_GP0_MAX_PARAMS = 11;
 
+// NTSC mode on an NTSC console runs one scanline every 2152.5 CPU cycles.
+// The clock keeps half-cycles so the .5 is not lost. ps1_docs/gpu/timings.md
+inline constexpr u32 GPU_NTSC_LINE_HALF_CYCLES = 4305;
+inline constexpr u32 GPU_NTSC_FIELD_LINES = 263;
+inline constexpr u32 GPU_NTSC_INTERLACED_SHORT_LINES = 262;
+
 enum class GpuResult : u8 {
     Unknown,
     Pass,
@@ -66,10 +72,19 @@ struct Gpu {
     u32 display_mode;
     u32 dma_direction;
     bool display_enabled;
+
+    // NTSC scanline/field clock. ps1_docs/gpu/status-register.md
+    u32 scanline;
+    u32 field_lines;
+    bool long_field;
+    bool vblank;
+    bool field_ready;
+    u64 line_accumulator;
 };
 
 void gpu_init(Gpu* gpu, u16* vram);
 void gpu_reset(Gpu* gpu);
 u32 gpu_read(Gpu* gpu, u32 offset, u32 width);
 void gpu_write(Gpu* gpu, u32 offset, u32 value, u32 width);
+bool gpu_step(Gpu* gpu, u32 cpu_cycles);
 GpuResult gpu_scan_peterlemon(Gpu* gpu);
