@@ -15,6 +15,26 @@ PlayStation 1 emulator, C++23.
 - `externals/` — third-party dependencies pulled through CPM.
 - `cmake/` — shared CMake helpers (compiler warnings, CPM bootstrap).
 
+## Emulation level
+
+psx2 is a **high-level emulator**. The goal is to boot and run games, not to
+reproduce every hardware or BIOS detail.
+
+- Optimize for observable boot/game progress. Stop emulating a subsystem once
+  the visible behavior works.
+- Prefer high-level (HLE) implementations: a built-in BIOS, direct PS-EXE/disc
+  loading, high-level file/CD access, and pragmatic device stubs over faithful
+  register-level protocol emulation.
+- Do not reverse-engineer or emulate BIOS internals (kernel exception/TCB
+  handling, scheduler, CD command/IRQ protocol, memory-card protocols) unless a
+  concrete game or feature requires it.
+- `ps1_docs/` is reference material, not a mandate. Use it to understand
+  behavior; do not turn every documented register or timing into a task.
+- Validate with the BIOS/game/test ROMs and visible output. Cycle accuracy,
+  per-word DMA timing, and undocumented edge cases are not goals.
+- If a low-level investigation starts costing more than the high-level
+  alternative, switch to the high-level approach and record the trade-off.
+
 ## Build and test
 
 Windows presets require an MSVC developer environment; run them from a Visual
