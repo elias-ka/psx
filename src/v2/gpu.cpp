@@ -677,3 +677,74 @@ GpuResult gpu_scan_peterlemon(Gpu* gpu) {
     }
     return GpuResult::Unknown;
 }
+
+// Horizontal resolution from GP1(08). bit6 selects 368, otherwise bits 0-1
+// pick 256/320/512/640. ps1_docs/gpu/display-control-commands-gp1.md
+static u32 display_mode_width(Gpu const* gpu) {
+    if ((gpu->display_mode & 0x40) != 0) {
+        return 368;
+    }
+    switch (gpu->display_mode & 3) {
+    case 0:
+        return 256;
+    case 1:
+        return 320;
+    case 2:
+        return 512;
+    default:
+        return 640;
+    }
+}
+
+GpuDisplayArea gpu_display_area(Gpu const* gpu) {
+    CHECK(gpu);
+
+    // Video clocks per pixel for the four HDS resolutions.
+    static constexpr u32 CLOCKS_PER_PIXEL[4] = {10, 8, 5, 4};
+
+    GpuDisplayArea area{};
+    area.x = gpu->display_start_x & (GPU_VRAM_WIDTH - 1);
+    area.y = gpu->display_start_y & (GPU_VRAM_HEIGHT - 1);
+    area.enabled = gpu->display_enabled;
+    area.bpp24 = (gpu->display_mode & 0x10) != 0;
+
+    // width = (((X2 - X1) / clocks_per_pixel) + 2) AND NOT 3
+    u32 x1 = gpu->display_h_start;
+    u32 x2 = gpu->display_h_end;
+    u32 cpp = (gpu->display_mode & 0x40) != 0 ? 7 : CLOCKS_PER_PIXEL[gpu->display_mode & 3];
+    u32 width = x2 > x1 ? ((((x2 - x1) / cpp) + 2) & ~3u) : 0;
+    if (width == 0) {
+        width = display_mode_width(gpu);
+    }
+    area.width = width > GPU_VRAM_WIDTH ? GPU_VRAM_WIDTH : width;
+
+    // The vertical range has no rounding: height = Y2 - Y1.
+    u32 y1 = gpu->display_v_start & 0x3FF;
+    u32 y2 = gpu->display_v_end & 0x3FF;
+    u32 height = y2 > y1 ? y2 - y1 : 0;
+    if (height == 0) {
+        height = (gpu->display_mode & 0x04) != 0 ? 480 : 240;
+    }
+    area.height = height > GPU_VRAM_HEIGHT ? GPU_VRAM_HEIGHT : height;
+    return area;
+}
+
+static u32 expand5(u32 value) { return (value << 3) | (value >> 2); }
+
+u32 gpu_display_pixel(Gpu const* gpu, GpuDisplayArea const& area, u32 x, u32 y) {
+    CHECK(gpu);
+
+    // 24bpp is not converted yet; show black instead of misreading 15bpp data.
+    if (!area.enabled || area.bpp24) {
+        return 0xFF000000u;
+    }
+
+    // X and Y wrap independently at the VRAM edges.
+    u32 sx = (area.x + x) & (GPU_VRAM_WIDTH - 1);
+    u32 sy = (area.y + y) & (GPU_VRAM_HEIGHT - 1);
+    u16 color = gpu->vram[(iz)sy * GPU_VRAM_WIDTH + sx];
+    u32 red = expand5((u32)(color & 0x1F));
+    u32 green = expand5((u32)((color >> 5) & 0x1F));
+    u32 blue = expand5((u32)((color >> 10) & 0x1F));
+    return 0xFF000000u | (red << 16) | (green << 8) | blue;
+}

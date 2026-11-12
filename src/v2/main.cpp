@@ -97,7 +97,7 @@ static int run(Machine* machine, bool headless, u32 scale, Arena* persistent) {
         }
     }
 
-    Frontend* frontend = frontend_create(persistent, machine->gpu.vram, scale);
+    Frontend* frontend = frontend_create(persistent, &machine->gpu, scale);
     if (!frontend) {
         return 1;
     }

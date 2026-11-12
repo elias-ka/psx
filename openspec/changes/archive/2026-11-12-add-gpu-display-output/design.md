@@ -151,6 +151,37 @@ fill it in without changing the display-area API.
 - **Test harness geometry** -> The golden-image harness keeps its reference
   dimensions; it does not consume `gpu_display_area` in this change.
 
+## Observed Results
+
+Verified with the headless BIOS sample and a windowed screenshot:
+
+- BIOS display registers: start `(0, 241)`, `X1=608`, `X2=3168`, `Y1=16`,
+  `Y2=255`, mode 3 (640 pixels, 15bpp, non-interlaced), display enabled.
+- `gpu_display_area` reports 640x239 at `(0, 241)`, enabled, 15bpp, and the
+  4:3 output rule gives 640x480.
+- At `--scale 1` the window client area was 640x480 and the SONY boot logo
+  filled it, so the frontend crops to the active rectangle instead of showing
+  the full 1024x512 VRAM.
+- 320-pixel mode with `X1=600`/`X2=3160` derives a width of 320.
+
+Deviations recorded from the plan:
+
+- The helper clamps width and height to 1024x512 so the existing RGBA
+  allocation stays bounded when a display register value is larger than VRAM.
+- An unusable vertical range (`Y2 <= Y1`) falls back to the mode height (240,
+  or 480 when VDS is set), mirroring the horizontal fallback.
+- A 24bpp display presents black and prints a one-time unsupported notice
+  instead of sampling 15bpp pixels.
+- 480i and 24bpp were not exercised by the BIOS boot.
+
+Follow-up observed while validating: the shell double-buffers by alternating
+`GP1(05)` between VRAM rows 1 and 241 every field, and presents the active
+rectangle at VBlank. During the boot logo fade the two buffers can differ, so
+the displayed background flashes between the fade frame and a stale buffer.
+The frame pacing and rectangle derivation are correct; the difference comes
+from the GPU draw-offset interaction with the shell's full-screen background
+quads and belongs to a separate GPU drawing fix.
+
 ## Migration Plan
 
 No external data or saved state changes. The change is internal to the GPU

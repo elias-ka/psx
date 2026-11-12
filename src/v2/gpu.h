@@ -61,8 +61,8 @@ struct Gpu {
     bool mask_set;
     bool mask_check;
 
-    // Display and DMA state. Display scanout is not implemented yet; these are
-    // stored so the test harness can locate the displayed image.
+    // Display and DMA state. The display registers feed gpu_display_area;
+    // the test harness also uses the start point to locate its reference image.
     u32 display_start_x;
     u32 display_start_y;
     u32 display_h_start;
@@ -90,9 +90,29 @@ struct Gpu {
     u32 read_index;
 };
 
+// Active display rectangle derived from the GP1 display registers.
+// ps1_docs/gpu/display-control-commands-gp1.md
+struct GpuDisplayArea {
+    u32 x;
+    u32 y;
+    u32 width;
+    u32 height;
+    bool enabled;
+    bool bpp24;
+};
+
 void gpu_init(Gpu* gpu, u16* vram);
 void gpu_reset(Gpu* gpu);
 u32 gpu_read(Gpu* gpu, u32 offset, u32 width);
 void gpu_write(Gpu* gpu, u32 offset, u32 value, u32 width);
 bool gpu_step(Gpu* gpu, u32 cpu_cycles);
 GpuResult gpu_scan_peterlemon(Gpu* gpu);
+
+// Derives the visible rectangle from GP1(03), GP1(05)..GP1(08).
+GpuDisplayArea gpu_display_area(Gpu const* gpu);
+
+// Converts one display pixel, relative to the rectangle's top-left, into
+// 0xAARRGGBB. Wraps at the VRAM edges and returns black while the display is
+// disabled or in unsupported 24bpp mode.
+// ps1_docs/gpu/video-memory-vram.md
+u32 gpu_display_pixel(Gpu const* gpu, GpuDisplayArea const& area, u32 x, u32 y);
