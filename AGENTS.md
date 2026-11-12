@@ -125,7 +125,6 @@ Start with the subsystem index when one exists.
 | Controllers and memory cards | `ps1_docs/sio/` |
 | BIOS and kernel behavior | `ps1_docs/kernelbios/` |
 | Expansion port and cheat devices | `ps1_docs/pio/` |
-| Board and chip pinouts | `ps1_docs/pinouts/` |
 
 Useful starting points:
 

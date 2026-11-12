@@ -43,11 +43,15 @@ struct Gpu {
     u32 copy_pixels;
     u32 copy_index;
 
-    // Polyline skip stream (GP0 0x40-0x5F). Lines are decoded but not
-    // rendered in this change; the state machine still has to consume them.
+    // GP0 0x40-0x5F line/polyline stream.
     bool line_active;
     bool line_gouraud;
-    bool line_expect_first;
+    bool line_expect_color;
+    bool line_has_prev;
+    u32 line_prev_x;
+    u32 line_prev_y;
+    u32 line_prev_color;
+    u32 line_color;
 
     // Draw state from GP0(E1h)..GP0(E6h).
     u32 tpage;
@@ -72,6 +76,7 @@ struct Gpu {
     u32 display_mode;
     u32 dma_direction;
     bool display_enabled;
+    bool upper_vram;
 
     // NTSC scanline/field clock. ps1_docs/gpu/status-register.md
     u32 scanline;
@@ -80,6 +85,15 @@ struct Gpu {
     bool vblank;
     bool field_ready;
     u64 line_accumulator;
+
+    // GP1(0x10) readback value, returned through GPUREAD while no VRAM
+    // readback is active. ps1_docs/gpu/display-control-commands-gp1.md
+    u32 info_latch;
+    bool info_valid;
+
+    // GP0(0x1F) interrupt request and its latched line state.
+    bool irq_request;
+    bool irq_line;
 
     // GP0(0xC0) VRAM-to-CPU readback. ps1_docs/gpu/memory-transfer-commands.md
     bool read_active;

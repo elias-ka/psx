@@ -424,7 +424,7 @@ static void draw_triangle(u16* vram, RasterState const* state, RasterPrim const*
 
     s32 y_begin = max_s32(y0, max_s32(state->area_top, 0));
     s32 y_end =
-        min_s32(y2 - 1, min_s32(state->area_bottom - 1, RASTER_HEIGHT - 1));
+        min_s32(y2 - 1, min_s32(state->area_bottom, RASTER_HEIGHT - 1));
     if (y_begin > y_end) {
         return;
     }
@@ -447,7 +447,7 @@ static void draw_triangle(u16* vram, RasterState const* state, RasterPrim const*
         s32 right = max_s32(long_bound, short_bound);
 
         left = max_s32(left, max_s32(state->area_left, 0));
-        right = min_s32(right, min_s32(state->area_right, RASTER_WIDTH));
+        right = min_s32(right, min_s32(state->area_right + 1, RASTER_WIDTH));
 
         if (left < right) {
             s32 count = right - left;
@@ -506,9 +506,9 @@ static void draw_rect(u16* vram, RasterState const* state, RasterPrim const* pri
     }
 
     s32 left = max_s32(x0, max_s32(state->area_left, 0));
-    s32 right = min_s32(x0 + w, min_s32(state->area_right, RASTER_WIDTH));
+    s32 right = min_s32(x0 + w, min_s32(state->area_right + 1, RASTER_WIDTH));
     s32 top = max_s32(y0, max_s32(state->area_top, 0));
-    s32 bottom = min_s32(y0 + h, min_s32(state->area_bottom, RASTER_HEIGHT));
+    s32 bottom = min_s32(y0 + h, min_s32(state->area_bottom + 1, RASTER_HEIGHT));
     if (left >= right || top >= bottom) {
         return;
     }
@@ -542,6 +542,84 @@ static void draw_rect(u16* vram, RasterState const* state, RasterPrim const* pri
                                   prim->verts[0].b, 0, 0, 0, false, (u32)left, (u32)y,
                                   semi_mode, semi, state->mask_set != 0,
                                   state->mask_check != 0);
+        }
+    }
+}
+
+static s32 abs_s32(s32 value) { return value < 0 ? -value : value; }
+
+void raster_draw_line(u16* vram, RasterState const* state, s32 x0, s32 y0, s32 x1, s32 y1,
+                      u32 color0, u32 color1, bool gouraud) {
+    if (!vram || !state) {
+        return;
+    }
+
+    x0 += state->offset_x;
+    y0 += state->offset_y;
+    x1 += state->offset_x;
+    y1 += state->offset_y;
+
+    s32 dx = abs_s32(x1 - x0);
+    s32 dy = abs_s32(y1 - y0);
+    // ps1_docs/gpu/render-line-commands.md: lines beyond these spans are not
+    // rendered.
+    if (dx > 1023 || dy > 511) {
+        return;
+    }
+
+    s32 left = max_s32(state->area_left, 0);
+    s32 right = min_s32(state->area_right + 1, RASTER_WIDTH);
+    s32 top = max_s32(state->area_top, 0);
+    s32 bottom = min_s32(state->area_bottom + 1, RASTER_HEIGHT);
+
+    s32 r0 = (s32)(color0 & 0xFF);
+    s32 g0 = (s32)((color0 >> 8) & 0xFF);
+    s32 b0 = (s32)((color0 >> 16) & 0xFF);
+    s32 r1 = (s32)(color1 & 0xFF);
+    s32 g1 = (s32)((color1 >> 8) & 0xFF);
+    s32 b1 = (s32)((color1 >> 16) & 0xFF);
+    bool dither = (state->tpage & (1u << 9)) != 0;
+
+    s32 step_x = x0 < x1 ? 1 : -1;
+    s32 step_y = y0 < y1 ? 1 : -1;
+    s32 delta_x = dx;
+    s32 delta_y = -dy;
+    s32 err = delta_x + delta_y;
+    s32 steps = delta_x > -delta_y ? delta_x : -delta_y;
+
+    for (s32 i = 0;; i++) {
+        if (x0 >= left && x0 < right && y0 >= top && y0 < bottom) {
+            s32 r = gouraud ? r0 + ((r1 - r0) * i) / (steps > 0 ? steps : 1) : r0;
+            s32 g = gouraud ? g0 + ((g1 - g0) * i) / (steps > 0 ? steps : 1) : g0;
+            s32 b = gouraud ? b0 + ((b1 - b0) * i) / (steps > 0 ? steps : 1) : b0;
+            if (dither) {
+                iz d = (iz)((y0 & 3) * 4 + (x0 & 3));
+                r = (s32)clamp_u8(r + DITHER[d]);
+                g = (s32)clamp_u8(g + DITHER[d]);
+                b = (s32)clamp_u8(b + DITHER[d]);
+            }
+            u16* dst = vram + (iz)y0 * RASTER_WIDTH + x0;
+            if (!(state->mask_check != 0 && (dst[0] & 0x8000) != 0)) {
+                u16 color = (u16)(((u32)r >> 3) | (((u32)g >> 3) << 5) |
+                                  (((u32)b >> 3) << 10));
+                if (state->mask_set != 0) {
+                    color |= 0x8000;
+                }
+                dst[0] = color;
+            }
+        }
+
+        if (x0 == x1 && y0 == y1) {
+            break;
+        }
+        s32 e2 = 2 * err;
+        if (e2 >= delta_y) {
+            err += delta_y;
+            x0 += step_x;
+        }
+        if (e2 <= delta_x) {
+            err += delta_x;
+            y0 += step_y;
         }
     }
 }

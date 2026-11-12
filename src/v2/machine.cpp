@@ -116,6 +116,13 @@ u32 machine_step(Machine* machine) {
     if (gpu_step(&machine->gpu, MACHINE_CPU_CYCLES_PER_STEP)) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_VBLANK);
     }
+    if (machine->gpu.irq_request && !machine->gpu.irq_line) {
+        machine->gpu.irq_line = true;
+        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_GPU);
+    } else if (!machine->gpu.irq_request && machine->gpu.irq_line) {
+        machine->gpu.irq_line = false;
+        interrupts_clear(&machine->interrupts, INTERRUPTS_IRQ_GPU);
+    }
     dma_tick(machine);
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
     return retired;

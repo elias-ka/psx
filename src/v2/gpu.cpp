@@ -462,6 +462,31 @@ static void apply_draw_state(Gpu* gpu, u32 opcode) {
     }
 }
 
+static void draw_line_segment(Gpu* gpu, s32 x0, s32 y0, s32 x1, s32 y1, u32 color0,
+                               u32 color1, bool gouraud) {
+    RasterState state{};
+    make_raster_state(gpu, &state);
+    raster_draw_line(gpu->vram, &state, x0, y0, x1, y1, color0, color1, gouraud);
+}
+
+static void decode_line(Gpu* gpu, u8 opcode) {
+    bool gouraud = (opcode & 0x10) != 0;
+    u32 color0 = gpu->gp0_command & 0xFFFFFF;
+    u32 xy0 = gpu->gp0_params[0];
+    s32 x0 = sign_extend_11(xy0 & 0xFFFF);
+    s32 y0 = sign_extend_11(xy0 >> 16);
+
+    iz p = 1;
+    u32 color1 = color0;
+    if (gouraud) {
+        color1 = gpu->gp0_params[p++];
+    }
+    u32 xy1 = gpu->gp0_params[p];
+    s32 x1 = sign_extend_11(xy1 & 0xFFFF);
+    s32 y1 = sign_extend_11(xy1 >> 16);
+    draw_line_segment(gpu, x0, y0, x1, y1, color0, color1, gouraud);
+}
+
 static void gp0_finalize(Gpu* gpu) {
     u8 opcode = (u8)(gpu->gp0_command >> 24);
     u32 code = (u32)opcode >> 5;
@@ -473,12 +498,17 @@ static void gp0_finalize(Gpu* gpu) {
             u32 wh = gpu->gp0_params[1];
             fill_rect(gpu, xy & 0xFFFF, xy >> 16, wh & 0xFFFF, wh >> 16,
                       color_15(gpu->gp0_command & 0xFFFFFF));
+        } else if (opcode == 0x1F) {
+            // ps1_docs/gpu/status-register.md: GP0(1Fh) requests IRQ1.
+            gpu->irq_request = true;
+            gpu->status |= 1u << 24;
         }
         break;
     case 1:
         decode_polygon(gpu, opcode);
         break;
     case 2:
+        decode_line(gpu, opcode);
         break;
     case 3:
         decode_rect(gpu, opcode);
@@ -523,7 +553,9 @@ static void gp0_start(Gpu* gpu, u32 word) {
     if (code == 2 && (opcode & 0x08)) {
         gpu->line_active = true;
         gpu->line_gouraud = (opcode & 0x10) != 0;
-        gpu->line_expect_first = true;
+        gpu->line_expect_color = false;
+        gpu->line_has_prev = false;
+        gpu->line_color = word & 0xFFFFFF;
         return;
     }
 
@@ -535,14 +567,31 @@ static void gp0_start(Gpu* gpu, u32 word) {
 }
 
 static void line_word(Gpu* gpu, u32 word) {
-    // Polyline terminator, tested on the first word of each vertex.
-    // ps1_docs/gpu/render-line-commands.md
-    if (gpu->line_expect_first && (word & 0xF000F000u) == 0x50005000u) {
+    // The terminator is the first word of a vertex (the color word when
+    // Gouraud is enabled). ps1_docs/gpu/render-line-commands.md
+    if ((word & 0xF000F000u) == 0x50005000u) {
         gpu->line_active = false;
         return;
     }
+
+    if (gpu->line_gouraud && gpu->line_expect_color) {
+        gpu->line_color = word & 0xFFFFFF;
+        gpu->line_expect_color = false;
+        return;
+    }
+
+    s32 x = sign_extend_11(word & 0xFFFF);
+    s32 y = sign_extend_11(word >> 16);
+    if (gpu->line_has_prev) {
+        draw_line_segment(gpu, (s32)gpu->line_prev_x, (s32)gpu->line_prev_y, x, y,
+                          gpu->line_prev_color, gpu->line_color, gpu->line_gouraud);
+    }
+    gpu->line_prev_x = (u32)x;
+    gpu->line_prev_y = (u32)y;
+    gpu->line_prev_color = gpu->line_color;
+    gpu->line_has_prev = true;
     if (gpu->line_gouraud) {
-        gpu->line_expect_first = !gpu->line_expect_first;
+        gpu->line_expect_color = true;
     }
 }
 
@@ -570,6 +619,41 @@ static void gp1_write(Gpu* gpu, u32 word) {
     u32 command = (word >> 24) & 0x3F;
     u32 param = word & 0xFFFFFF;
 
+    // GP1(10h..1Fh) reads GPU state through GPUREAD.
+    // ps1_docs/gpu/display-control-commands-gp1.md
+    if ((command & 0x30u) == 0x10u) {
+        u32 sub = word & 0x0Fu;
+        u32 value = 0;
+        switch (sub) {
+        case 0x02:
+            value = gpu->tex_window & 0xFFFFF;
+            break;
+        case 0x03:
+            value = ((u32)gpu->draw_area_left & 0x3FF) |
+                    (((u32)gpu->draw_area_top & 0x3FF) << 10);
+            break;
+        case 0x04:
+            value = ((u32)gpu->draw_area_right & 0x3FF) |
+                    (((u32)gpu->draw_area_bottom & 0x3FF) << 10);
+            break;
+        case 0x05:
+            value = ((u32)gpu->draw_offset_x & 0x7FF) |
+                    (((u32)gpu->draw_offset_y & 0x7FF) << 11);
+            break;
+        case 0x07:
+            value = 2; // v2 GPU profile
+            break;
+        case 0x08:
+            value = 0;
+            break;
+        default:
+            return;
+        }
+        gpu->info_latch = value;
+        gpu->info_valid = true;
+        return;
+    }
+
     switch (command) {
     case 0x00:
         gpu_soft_reset(gpu);
@@ -581,11 +665,19 @@ static void gp1_write(Gpu* gpu, u32 word) {
         gpu_abort_read(gpu);
         break;
     case 0x02:
+        gpu->irq_request = false;
         gpu->status &= ~(1u << 24);
         break;
-    case 0x03:
-        gpu->display_enabled = (param & 1) == 0;
+    case 0x03: {
+        bool disabled = (param & 1) != 0;
+        gpu->display_enabled = !disabled;
+        if (disabled) {
+            gpu->status |= 1u << 23;
+        } else {
+            gpu->status &= ~(1u << 23);
+        }
         break;
+    }
     case 0x04:
         gpu->dma_direction = param & 3;
         gpu->status = (gpu->status & ~(3u << 29)) | ((param & 3) << 29);
@@ -603,8 +695,31 @@ static void gp1_write(Gpu* gpu, u32 word) {
         gpu->display_v_start = param & 0x3FF;
         gpu->display_v_end = (param >> 10) & 0x3FF;
         break;
-    case 0x08:
-        gpu->display_mode = param & 0xFF;
+    case 0x08: {
+        u32 mode = param & 0xFF;
+        gpu->display_mode = mode;
+        u32 bits = 0;
+        if ((mode & 0x40) != 0) {
+            bits |= 1u << 16;
+        }
+        bits |= (mode & 3u) << 17;
+        if ((mode & 0x04) != 0) {
+            bits |= 1u << 19;
+        }
+        if ((mode & 0x08) != 0) {
+            bits |= 1u << 20;
+        }
+        if ((mode & 0x10) != 0) {
+            bits |= 1u << 21;
+        }
+        if ((mode & 0x20) != 0) {
+            bits |= 1u << 22;
+        }
+        gpu->status = (gpu->status & ~0x007F0000u) | bits;
+        break;
+    }
+    case 0x09:
+        gpu->upper_vram = (param & 1) != 0;
         break;
     default:
         break;
@@ -645,6 +760,8 @@ u32 gpu_read(Gpu* gpu, u32 offset, u32 width) {
                 gpu->status &= ~(1u << 27);
                 gpu_update_ready(gpu);
             }
+        } else if (gpu->info_valid) {
+            value = gpu->info_latch;
         }
         return value;
     }

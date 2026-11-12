@@ -65,3 +65,8 @@ struct RasterPrim {
 // Renders one primitive into the 1024x512 15-bit frame buffer. The rasterizer
 // allocates nothing and writes directly into VRAM.
 void raster_draw(u16* vram, RasterState const* state, RasterPrim const* prim);
+
+// Renders one line segment with the drawing offset and inclusive drawing-area
+// clip applied. Colors are 0x00BBGGRR. ps1_docs/gpu/render-line-commands.md
+void raster_draw_line(u16* vram, RasterState const* state, s32 x0, s32 y0, s32 x1, s32 y1,
+                      u32 color0, u32 color1, bool gouraud);

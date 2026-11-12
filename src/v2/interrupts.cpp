@@ -58,6 +58,13 @@ void interrupts_raise(Interrupts* interrupts, u32 source) {
     interrupts->status &= INTERRUPTS_SOURCE_MASK;
 }
 
+void interrupts_clear(Interrupts* interrupts, u32 source) {
+    CHECK(interrupts);
+    CHECK(source < INTERRUPTS_SOURCE_COUNT);
+    interrupts->status &= ~(1u << source);
+    interrupts->status &= INTERRUPTS_SOURCE_MASK;
+}
+
 void interrupts_update_cpu(Interrupts* interrupts, Cpu* cpu) {
     CHECK(interrupts);
     CHECK(cpu);
