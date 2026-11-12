@@ -1,0 +1,165 @@
+# Spec Delta
+
+## Purpose
+
+Defines the CPU-side DMA controller: channel registers, priority/control and
+interrupt registers, the OTC reverse-clear transfer, and GPU command-list and
+block transfers.
+
+## ADDED Requirements
+
+### Requirement: DMA channel registers are memory-mapped
+
+The DMA controller SHALL expose channels 0 through 6 at `0x1F801080 +
+0x10 * N`, with `MADR`, `BCR`, and `CHCR` at offsets `0`, `4`, and `8`, plus
+`DPCR` at `0x1F8010F0` and `DICR` at `0x1F8010F4`. `MADR` SHALL retain only
+address bits 0 through 23.
+
+#### Scenario: Channel register round trip
+- **WHEN** software writes `MADR`, `BCR`, and `CHCR` for a channel and reads them back
+- **THEN** the read values match the written fields that the channel documents as writable
+
+#### Scenario: MADR drops upper address bits
+- **WHEN** software writes `0x80100010` to a channel's `MADR`
+- **THEN** reading `MADR` returns `0x00100010`
+
+### Requirement: Only enabled channels start transfers
+
+A channel SHALL start a requested transfer only when its `DPCR` master-enable
+bit is set. A transfer requested while the channel is disabled SHALL begin when
+software later enables that channel.
+
+#### Scenario: Disabled channel waits
+- **WHEN** software starts an OTC transfer while `DPCR` disables channel 6
+- **THEN** no memory is written until channel 6 is enabled
+
+#### Scenario: Enabling starts the waiting channel
+- **WHEN** the channel is enabled after a transfer was requested
+- **THEN** the pending transfer runs and completes
+
+### Requirement: OTC builds a reverse linked list
+
+Channel 6 in OTC mode SHALL write `BCR` words downward from `MADR`, where each
+word contains the address of the next lower word masked to 24 bits, and the
+lowest word contains `0xFFFFFF`.
+
+#### Scenario: Four-word OTC transfer
+- **WHEN** `MADR` is `0x00100010` and `BCR` is `4`
+- **THEN** addresses `0x00100010`, `0x0010000C`, `0x00100008`, and `0x00100004` contain `0x0010000C`, `0x00100008`, `0x00100004`, and `0xFFFFFF`
+
+#### Scenario: OTC maximum size
+- **WHEN** `BCR` is zero
+- **THEN** the transfer writes `0x10000` words
+
+### Requirement: OTC control fields follow documented hardware
+
+OTC transfers SHALL ignore the direction, address-step, and sync-mode fields
+and SHALL require both the start and force bits. On completion `CHCR` SHALL
+read back with the start and force bits clear, bit 1 set, and unsupported bits
+clear.
+
+#### Scenario: Direction and sync mode are ignored
+- **WHEN** a four-word OTC transfer is started with either direction, forward step, or a non-burst sync mode selected
+- **THEN** the same reverse list is written
+
+#### Scenario: Start without force does not run
+- **WHEN** OTC `CHCR` is written with the start bit set but the force bit clear
+- **THEN** no memory is written and the channel remains busy
+
+#### Scenario: OTC readback after completion
+- **WHEN** an OTC transfer completes
+- **THEN** reading `D6_CHCR` returns `0x00000002`
+
+### Requirement: GPU linked-list DMA forwards node payloads
+
+Channel 2 in linked-list mode SHALL read a header word at `MADR`, interpret
+bits 0 through 23 as the next node address and bits 24 through 31 as the number
+of payload words, and forward each payload word to GP0 at `0x1F801810`. Header
+words SHALL NOT be forwarded to GP0.
+
+#### Scenario: Two-node command list
+- **WHEN** the first node has two payload words and points to a second node with three payload words
+- **THEN** GP0 receives five words in list order
+
+#### Scenario: Node header is not a GP0 command
+- **WHEN** a node header is read from RAM
+- **THEN** that header word is not written to the GPU
+
+### Requirement: GPU linked-list DMA completes at the end marker
+
+A linked-list transfer SHALL end when the next-node address is `0xFFFFFF`.
+On completion `CHCR` SHALL clear its start bit and `MADR` SHALL read
+`0x00FFFFFF`.
+
+#### Scenario: End marker terminates the list
+- **WHEN** a node points to `0xFFFFFF`
+- **THEN** no further node is fetched and the transfer completes
+
+#### Scenario: Completed list state
+- **WHEN** a linked-list transfer finishes
+- **THEN** `D2_CHCR` has the start bit clear and `D2_MADR` reads `0x00FFFFFF`
+
+### Requirement: GPU block DMA forwards words to GP0
+
+Channel 2 in block mode SHALL transfer `BCR` block-size times block-count
+words from RAM to GP0 when the direction is RAM to device. A block-size or
+block-count field of zero SHALL mean `0x10000`.
+
+#### Scenario: RAM-to-GPU block transfer
+- **WHEN** the block size is 4, the block count is 3, and the direction is RAM to device
+- **THEN** the 12 words following `MADR` are written to GP0 in order
+
+#### Scenario: Zero block fields mean maximum
+- **WHEN** the block-size field is zero
+- **THEN** that block contains `0x10000` words
+
+### Requirement: DMA completion raises channel interrupts
+
+When a channel completes, the controller SHALL set that channel's flag in
+`DICR` only if the channel mask bit and the `DICR` master enable are both set.
+It SHALL recompute the master flag as `bit 15 OR (bit 23 AND any channel flag)`.
+
+#### Scenario: Enabled channel sets its flag
+- **WHEN** a channel with its mask bit and `DICR` master enable set completes
+- **THEN** its `DICR` channel flag is set
+
+#### Scenario: Masked channel does not set its flag
+- **WHEN** a channel completes while its mask bit is clear
+- **THEN** its `DICR` channel flag remains clear
+
+#### Scenario: Master flag follows flags
+- **WHEN** any enabled channel flag is set
+- **THEN** `DICR` bit 31 reads one
+
+### Requirement: DICR flags acknowledge and trigger IRQ3
+
+Writing one to a `DICR` channel flag SHALL clear that flag. A zero-to-one
+transition of `DICR` bit 31 SHALL request interrupt source 3.
+
+#### Scenario: Write one clears a flag
+- **WHEN** software writes one to a set channel flag
+- **THEN** that flag reads zero afterwards
+
+#### Scenario: Completion requests IRQ3
+- **WHEN** a completion raises `DICR` bit 31 from zero to one
+- **THEN** interrupt source 3 is requested
+
+### Requirement: DMA bus errors are reported
+
+A transfer that addresses memory outside the configured RAM window SHALL stop
+and set the `DICR` bus-error flag at bit 15. The bus-error flag SHALL force
+`DICR` bit 31.
+
+#### Scenario: Invalid OTC target
+- **WHEN** an OTC transfer targets an address outside RAM
+- **THEN** the transfer stops and `DICR` bit 15 is set
+
+### Requirement: DMA registers reset to power-on values
+
+Creating or resetting a machine SHALL set `DPCR` to `0x07654321`, `DICR` to
+zero, every channel `MADR` and `BCR` to zero, and the OTC `CHCR` to
+`0x00000002`.
+
+#### Scenario: Reset values
+- **WHEN** a machine is reset
+- **THEN** `DPCR` reads `0x07654321`, `DICR` reads zero, and `D6_CHCR` reads `0x00000002`

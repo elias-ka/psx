@@ -3,7 +3,9 @@
 #include "base.h"
 #include "bus.h"
 #include "cpu.h"
+#include "dma.h"
 #include "gpu.h"
+#include "interrupts.h"
 
 inline constexpr iz MACHINE_CPU_CYCLES_PER_FRAME = 564480;
 
@@ -13,6 +15,8 @@ struct Machine {
     Bus bus;
     Cpu cpu;
     Gpu gpu;
+    Interrupts interrupts;
+    Dma dma;
     u8 io_regs[0x1000];
 };
 

@@ -1,0 +1,46 @@
+#pragma once
+
+#include "base.h"
+
+struct Machine;
+
+enum : u32 {
+    DMA_BASE = 0x1F801080,
+    DMA_SIZE = 0x80,
+    DMA_CHANNEL_COUNT = 7,
+    DMA_CHANNEL_STRIDE = 0x10,
+    DMA_DPCR_OFFSET = 0x70,
+    DMA_DICR_OFFSET = 0x74,
+    DMA_DPCR_RESET = 0x07654321,
+    DMA_CHANNEL_GPU = 2,
+    DMA_CHANNEL_OTC = 6,
+    DMA_CHCR_START = 1u << 24,
+    DMA_CHCR_FORCE = 1u << 28,
+    DMA_DICR_BUS_ERROR = 1u << 15,
+    DMA_DICR_MASTER_ENABLE = 1u << 23,
+    DMA_DICR_CHANNEL_FLAGS = 0x7F000000u,
+    DMA_DICR_MASTER_FLAG = 1u << 31,
+};
+
+struct DmaChannel {
+    u32 madr;
+    u32 bcr;
+    u32 chcr;
+};
+
+struct Dma {
+    DmaChannel channel[DMA_CHANNEL_COUNT];
+    u32 control;
+    u32 interrupt;
+    u32 pending_mask;
+};
+
+void dma_reset(Dma* dma);
+u32 dma_read(Dma* dma, u32 offset, u32 width);
+bool dma_write(Dma* dma, u32 offset, u32 value, u32 width);
+bool dma_channel_enabled(Dma const* dma, u32 channel);
+void dma_run_pending(Machine* machine);
+
+// Completion and error helpers shared by the channel implementations.
+bool dma_set_channel_flag(Dma* dma, u32 channel);
+bool dma_set_bus_error(Dma* dma, bool raised);

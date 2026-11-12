@@ -1,0 +1,398 @@
+#include "dma.h"
+
+#include "machine.h"
+
+enum : u32 {
+    DMA_CHANNEL_REG_MASK = 0xFu,
+    DMA_CHCR_DIRECTION = 1u << 0,
+    DMA_CHCR_STEP = 1u << 1,
+    DMA_CHCR_SYNC_SHIFT = 9,
+    DMA_CHCR_SYNC_MASK = 3u << DMA_CHCR_SYNC_SHIFT,
+    DMA_CHCR_OTC_WRITABLE = 0x51000000u,
+    DMA_CHCR_OTC_PAUSE = 1u << 30,
+    DMA_CHCR_OTC_IDLE = 0x00000002u,
+    DMA_DICR_WRITABLE = 0x00FF807Fu,
+    DMA_GP0_ADDRESS = 0x1F801810u,
+    DMA_GPU_WORD_BUDGET = 1u << 20,
+    DMA_GPU_NODE_BUDGET = 1u << 20,
+};
+
+static u32 width_mask(u32 width) {
+    switch (width) {
+    case 1:
+        return 0xFFu;
+    case 2:
+        return 0xFFFFu;
+    default:
+        return 0xFFFFFFFFu;
+    }
+}
+
+static u32 channel_flag_bit(u32 channel) { return 1u << (24u + channel); }
+
+static u32 channel_mask_bit(u32 channel) { return 1u << (16u + channel); }
+
+// DICR.bit31 is a readonly summary flag recomputed from the bus error and the
+// enabled channel flags. ps1_docs/system/dmachannels.md
+static void dma_update_master_flag(Dma* dma) {
+    bool master = (dma->interrupt & DMA_DICR_BUS_ERROR) != 0 ||
+                  ((dma->interrupt & DMA_DICR_MASTER_ENABLE) != 0 &&
+                   (dma->interrupt & DMA_DICR_CHANNEL_FLAGS) != 0);
+    if (master) {
+        dma->interrupt |= DMA_DICR_MASTER_FLAG;
+    } else {
+        dma->interrupt &= ~DMA_DICR_MASTER_FLAG;
+    }
+}
+
+static bool master_flag_rose(u32 before, u32 after) {
+    return (before & DMA_DICR_MASTER_FLAG) == 0 && (after & DMA_DICR_MASTER_FLAG) != 0;
+}
+
+void dma_reset(Dma* dma) {
+    CHECK(dma);
+    mem_zero(dma, (iz)sizeof(*dma));
+    dma->control = DMA_DPCR_RESET;
+    dma->channel[DMA_CHANNEL_OTC].chcr = DMA_CHCR_OTC_IDLE;
+}
+
+bool dma_channel_enabled(Dma const* dma, u32 channel) {
+    CHECK(dma);
+    CHECK(channel < DMA_CHANNEL_COUNT);
+    return (dma->control & (1u << (channel * 4u + 3u))) != 0;
+}
+
+u32 dma_read(Dma* dma, u32 offset, u32 width) {
+    CHECK(dma);
+    u32 value = 0;
+
+    if (offset < DMA_DPCR_OFFSET) {
+        u32 channel = offset / DMA_CHANNEL_STRIDE;
+        u32 reg = offset & DMA_CHANNEL_REG_MASK;
+        if (channel < DMA_CHANNEL_COUNT) {
+            DmaChannel* ch = &dma->channel[channel];
+            if (reg == 0x0) {
+                value = ch->madr;
+            } else if (reg == 0x4) {
+                value = ch->bcr;
+            } else if (reg == 0x8) {
+                value = ch->chcr;
+            }
+        }
+    } else if (offset == DMA_DPCR_OFFSET) {
+        value = dma->control;
+    } else if (offset == DMA_DICR_OFFSET) {
+        value = dma->interrupt;
+    }
+
+    u32 shift = (offset & 3u) * 8u;
+    return (value >> shift) & width_mask(width);
+}
+
+bool dma_write(Dma* dma, u32 offset, u32 value, u32 width) {
+    CHECK(dma);
+    (void)width;
+
+    if (offset < DMA_DPCR_OFFSET) {
+        u32 channel = offset / DMA_CHANNEL_STRIDE;
+        u32 reg = offset & DMA_CHANNEL_REG_MASK;
+        if (channel >= DMA_CHANNEL_COUNT) {
+            return false;
+        }
+
+        DmaChannel* ch = &dma->channel[channel];
+        if (reg == 0x0) {
+            ch->madr = value & 0x00FFFFFFu;
+        } else if (reg == 0x4) {
+            ch->bcr = value;
+        } else if (reg == 0x8) {
+            if (channel == DMA_CHANNEL_OTC) {
+                ch->chcr = (value & DMA_CHCR_OTC_WRITABLE) | DMA_CHCR_OTC_IDLE;
+                if ((ch->chcr & (DMA_CHCR_START | DMA_CHCR_FORCE)) ==
+                    (DMA_CHCR_START | DMA_CHCR_FORCE)) {
+                    dma->pending_mask |= 1u << channel;
+                } else {
+                    dma->pending_mask &= ~(1u << channel);
+                }
+            } else {
+                ch->chcr = value;
+                if (channel == DMA_CHANNEL_GPU) {
+                    if ((ch->chcr & DMA_CHCR_START) != 0) {
+                        dma->pending_mask |= 1u << channel;
+                    } else {
+                        dma->pending_mask &= ~(1u << channel);
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    if (offset == DMA_DPCR_OFFSET) {
+        dma->control = value & 0x7FFFFFFFu;
+        return false;
+    }
+
+    if (offset == DMA_DICR_OFFSET) {
+        u32 before = dma->interrupt;
+        u32 stored = (before & ~DMA_DICR_WRITABLE) | (value & DMA_DICR_WRITABLE);
+        // Channel flags are write-1-to-clear.
+        stored &= ~(value & DMA_DICR_CHANNEL_FLAGS);
+        dma->interrupt = stored;
+        dma_update_master_flag(dma);
+        return master_flag_rose(before, dma->interrupt);
+    }
+
+    return false;
+}
+
+bool dma_set_channel_flag(Dma* dma, u32 channel) {
+    CHECK(dma);
+    CHECK(channel < DMA_CHANNEL_COUNT);
+
+    u32 before = dma->interrupt;
+    if ((dma->interrupt & channel_mask_bit(channel)) != 0 &&
+        (dma->interrupt & DMA_DICR_MASTER_ENABLE) != 0) {
+        dma->interrupt |= channel_flag_bit(channel);
+        dma_update_master_flag(dma);
+    }
+    return master_flag_rose(before, dma->interrupt);
+}
+
+bool dma_set_bus_error(Dma* dma, bool raised) {
+    CHECK(dma);
+    u32 before = dma->interrupt;
+    if (raised) {
+        dma->interrupt |= DMA_DICR_BUS_ERROR;
+    } else {
+        dma->interrupt &= ~DMA_DICR_BUS_ERROR;
+    }
+    dma_update_master_flag(dma);
+    return master_flag_rose(before, dma->interrupt);
+}
+
+static void dma_finish_channel(Machine* machine, u32 channel, bool bus_error) {
+    Dma* dma = &machine->dma;
+    DmaChannel* ch = &dma->channel[channel];
+
+    if (channel == DMA_CHANNEL_OTC) {
+        // OTC start and force clear on completion; the pause bit and the
+        // hardwired bit 1 remain. ps1_docs/system/dmachannels.md
+        ch->chcr = (ch->chcr & DMA_CHCR_OTC_PAUSE) | DMA_CHCR_OTC_IDLE;
+    } else {
+        ch->chcr &= ~(DMA_CHCR_START | DMA_CHCR_FORCE);
+    }
+
+    bool irq3 = dma_set_channel_flag(dma, channel);
+    if (bus_error) {
+        irq3 = dma_set_bus_error(dma, true) || irq3;
+    }
+    if (irq3) {
+        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_DMA);
+    }
+    dma->pending_mask &= ~(1u << channel);
+}
+
+static bool dma_address_in_ram(Machine* machine, u32 address) {
+    return (address & 0x00FFFFFFu) < machine->bus.ram_mirror_size;
+}
+
+static bool dma_gpu_write_word(Machine* machine, u32 word) {
+    bus_write32(&machine->bus, DMA_GP0_ADDRESS, word);
+    return !machine->bus.fault;
+}
+
+static void dma_run_gpu_list(Machine* machine, bool to_device) {
+    Dma* dma = &machine->dma;
+    DmaChannel* ch = &dma->channel[DMA_CHANNEL_GPU];
+
+    u32 addr = ch->madr & 0x00FFFFFFu;
+    u32 nodes = 0;
+    u32 words = 0;
+    bool bus_error = false;
+
+    for (;;) {
+        if (++nodes > DMA_GPU_NODE_BUDGET) {
+            bus_error = true;
+            break;
+        }
+        if (!dma_address_in_ram(machine, addr)) {
+            bus_error = true;
+            break;
+        }
+
+        u32 header = bus_read32(&machine->bus, addr);
+        if (machine->bus.fault) {
+            bus_error = true;
+            break;
+        }
+
+        u32 next = header & 0x00FFFFFFu;
+        u32 count = header >> 24;
+
+        if (to_device) {
+            for (u32 i = 0; i < count; i++) {
+                if (++words > DMA_GPU_WORD_BUDGET) {
+                    bus_error = true;
+                    break;
+                }
+                addr = (addr + 4u) & 0x00FFFFFFu;
+                if (!dma_address_in_ram(machine, addr)) {
+                    bus_error = true;
+                    break;
+                }
+                u32 word = bus_read32(&machine->bus, addr);
+                if (machine->bus.fault || !dma_gpu_write_word(machine, word)) {
+                    bus_error = true;
+                    break;
+                }
+            }
+        } else {
+            // Device-to-RAM linked lists follow the nodes but move no data
+            // (ps1_docs/system/dmachannels.md).
+            addr = (addr + count * 4u) & 0x00FFFFFFu;
+        }
+
+        if (bus_error) {
+            break;
+        }
+        if (next == 0x00FFFFFFu) {
+            ch->madr = 0x00FFFFFFu;
+            break;
+        }
+        addr = next;
+    }
+
+    dma_finish_channel(machine, DMA_CHANNEL_GPU, bus_error);
+}
+
+static void dma_run_gpu_block(Machine* machine, bool to_device, bool update_madr, u64 word_count) {
+    Dma* dma = &machine->dma;
+    DmaChannel* ch = &dma->channel[DMA_CHANNEL_GPU];
+
+    u32 addr = ch->madr & 0x00FFFFFFu;
+    u32 step = (ch->chcr & DMA_CHCR_STEP) != 0 ? 0xFFFFFFFCu : 4u;
+    u64 words = 0;
+    bool bus_error = false;
+
+    for (u64 i = 0; i < word_count; i++) {
+        if (++words > DMA_GPU_WORD_BUDGET) {
+            bus_error = true;
+            break;
+        }
+        if (!dma_address_in_ram(machine, addr)) {
+            bus_error = true;
+            break;
+        }
+
+        if (to_device) {
+            u32 word = bus_read32(&machine->bus, addr);
+            if (machine->bus.fault || !dma_gpu_write_word(machine, word)) {
+                bus_error = true;
+                break;
+            }
+        } else {
+            u32 word = bus_read32(&machine->bus, DMA_GP0_ADDRESS);
+            bus_write32(&machine->bus, addr, word);
+            if (machine->bus.fault) {
+                bus_error = true;
+                break;
+            }
+        }
+        addr = (addr + step) & 0x00FFFFFFu;
+    }
+
+    if (update_madr) {
+        ch->madr = addr;
+    }
+    dma_finish_channel(machine, DMA_CHANNEL_GPU, bus_error);
+}
+
+static void dma_run_gpu(Machine* machine) {
+    DmaChannel* ch = &machine->dma.channel[DMA_CHANNEL_GPU];
+    u32 sync = (ch->chcr & DMA_CHCR_SYNC_MASK) >> DMA_CHCR_SYNC_SHIFT;
+    bool to_device = (ch->chcr & DMA_CHCR_DIRECTION) != 0;
+
+    if (sync == 2) {
+        dma_run_gpu_list(machine, to_device);
+        return;
+    }
+
+    if (sync == 3) {
+        // The reserved mode locks up real hardware; complete it here instead
+        // of stalling the interpreter indefinitely.
+        dma_finish_channel(machine, DMA_CHANNEL_GPU, false);
+        return;
+    }
+
+    u32 blocks = (ch->bcr >> 16) & 0xFFFFu;
+    u32 block_size = ch->bcr & 0xFFFFu;
+    if (blocks == 0) {
+        blocks = 0x10000;
+    }
+    if (block_size == 0) {
+        block_size = 0x10000;
+    }
+    if (sync == 0) {
+        // Burst mode uses BCR as a plain word count.
+        block_size = ch->bcr & 0xFFFFu;
+        if (block_size == 0) {
+            block_size = 0x10000;
+        }
+        blocks = 1;
+    }
+
+    u64 word_count = (u64)blocks * (u64)block_size;
+    dma_run_gpu_block(machine, to_device, sync == 1, word_count);
+}
+
+static void dma_run_otc(Machine* machine) {
+    Dma* dma = &machine->dma;
+    DmaChannel* ch = &dma->channel[DMA_CHANNEL_OTC];
+
+    u32 addr = ch->madr & 0x00FFFFFFu;
+    u32 count = ch->bcr & 0xFFFFu;
+    if (count == 0) {
+        count = 0x10000;
+    }
+
+    bool bus_error = false;
+    for (u32 i = 0; i < count; i++) {
+        if (!dma_address_in_ram(machine, addr)) {
+            bus_error = true;
+            break;
+        }
+        u32 next = i + 1 == count ? 0x00FFFFFFu : (addr - 4u) & 0x00FFFFFFu;
+        bus_write32(&machine->bus, addr, next);
+        if (machine->bus.fault) {
+            bus_error = true;
+            break;
+        }
+        addr = (addr - 4u) & 0x00FFFFFFu;
+    }
+
+    dma_finish_channel(machine, DMA_CHANNEL_OTC, bus_error);
+}
+
+void dma_run_pending(Machine* machine) {
+    CHECK(machine);
+    Dma* dma = &machine->dma;
+
+    for (u32 channel = 0; channel < DMA_CHANNEL_COUNT; channel++) {
+        u32 bit = 1u << channel;
+        if ((dma->pending_mask & bit) == 0) {
+            continue;
+        }
+        if (!dma_channel_enabled(dma, channel)) {
+            continue;
+        }
+
+        if (channel == DMA_CHANNEL_OTC) {
+            dma_run_otc(machine);
+        } else if (channel == DMA_CHANNEL_GPU) {
+            dma_run_gpu(machine);
+        } else {
+            dma->pending_mask &= ~bit;
+        }
+    }
+}

@@ -1,0 +1,24 @@
+#pragma once
+
+#include "base.h"
+
+struct Cpu;
+
+enum : u32 {
+    INTERRUPTS_BASE = 0x1F801070,
+    INTERRUPTS_SIZE = 0x8,
+    INTERRUPTS_SOURCE_COUNT = 11,
+    INTERRUPTS_SOURCE_MASK = (1u << INTERRUPTS_SOURCE_COUNT) - 1u,
+    INTERRUPTS_IRQ_DMA = 3,
+};
+
+struct Interrupts {
+    u32 status;
+    u32 mask;
+};
+
+void interrupts_reset(Interrupts* interrupts);
+u32 interrupts_read(Interrupts* interrupts, u32 offset, u32 width);
+void interrupts_write(Interrupts* interrupts, u32 offset, u32 value, u32 width);
+void interrupts_raise(Interrupts* interrupts, u32 source);
+void interrupts_update_cpu(Interrupts* interrupts, Cpu* cpu);

@@ -13,20 +13,9 @@ static u32 machine_io_read(void* ctx, u32 offset, u32 width) {
 static void machine_io_write(void* ctx, u32 offset, u32 value, u32 width) {
     Machine* machine = (Machine*)ctx;
     u32 p = offset & 0xFFFu;
-    if (p == 0x810 || p == 0x814) {
-        return; // GP0/GP1 command ports; reads use GPUSTAT defaults
-    }
     for (u32 i = 0; i < width && p + i < (u32)sizeof(machine->io_regs); i++) {
         machine->io_regs[p + i] = (u8)(value >> (i * 8));
     }
-}
-
-static void machine_io_defaults(Machine* machine) {
-    // GPUSTAT: ready bits set, matching the v1 GPU's reset status.
-    machine->io_regs[0x814] = 0x00;
-    machine->io_regs[0x815] = 0x20;
-    machine->io_regs[0x816] = 0x80;
-    machine->io_regs[0x817] = 0x14;
 }
 
 static u32 machine_dummy_read(void*, u32, u32) { return 0xFF; }
@@ -39,6 +28,26 @@ static u32 machine_gpu_read(void* ctx, u32 offset, u32 width) {
 
 static void machine_gpu_write(void* ctx, u32 offset, u32 value, u32 width) {
     gpu_write((Gpu*)ctx, offset, value, width);
+}
+
+static u32 machine_interrupts_read(void* ctx, u32 offset, u32 width) {
+    return interrupts_read((Interrupts*)ctx, offset, width);
+}
+
+static void machine_interrupts_write(void* ctx, u32 offset, u32 value, u32 width) {
+    interrupts_write((Interrupts*)ctx, offset, value, width);
+}
+
+static u32 machine_dma_read(void* ctx, u32 offset, u32 width) {
+    Machine* machine = (Machine*)ctx;
+    return dma_read(&machine->dma, offset, width);
+}
+
+static void machine_dma_write(void* ctx, u32 offset, u32 value, u32 width) {
+    Machine* machine = (Machine*)ctx;
+    if (dma_write(&machine->dma, offset, value, width)) {
+        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_DMA);
+    }
 }
 
 Machine* machine_create(Arena* persistent, Arena* frame_scratch, u8 const* bios, iz bios_len) {
@@ -63,6 +72,10 @@ Machine* machine_create(Arena* persistent, Arena* frame_scratch, u8 const* bios,
     gpu_init(&machine->gpu, vram);
     CHECK(bus_register(&machine->bus, 0x1F801810, 0x8, machine_gpu_read, machine_gpu_write,
                        &machine->gpu, RegionKind::OnDie));
+    CHECK(bus_register(&machine->bus, INTERRUPTS_BASE, INTERRUPTS_SIZE, machine_interrupts_read,
+                       machine_interrupts_write, &machine->interrupts, RegionKind::OnDie));
+    CHECK(bus_register(&machine->bus, DMA_BASE, DMA_SIZE, machine_dma_read, machine_dma_write,
+                       machine, RegionKind::OnDie));
     CHECK(bus_register(&machine->bus, 0x1F801000, 0x1000, machine_io_read, machine_io_write,
                        machine, RegionKind::OnDie));
     CHECK(bus_register(&machine->bus, 0x1F802000, 0x2000, machine_dummy_read, machine_dummy_write,
@@ -71,20 +84,24 @@ Machine* machine_create(Arena* persistent, Arena* frame_scratch, u8 const* bios,
                        nullptr, RegionKind::OnDie));
     CHECK(bus_register(&machine->bus, 0x1FA00000, 0x200000, machine_dummy_read, machine_dummy_write,
                        nullptr, RegionKind::OnDie));
-    machine_io_defaults(machine);
+    interrupts_reset(&machine->interrupts);
+    dma_reset(&machine->dma);
     cpu_reset(&machine->cpu);
+    interrupts_update_cpu(&machine->interrupts, &machine->cpu);
     return machine;
 }
 
 void machine_reset(Machine* machine) {
     CHECK(machine);
     bus_reset(&machine->bus);
+    interrupts_reset(&machine->interrupts);
+    dma_reset(&machine->dma);
     cpu_reset(&machine->cpu);
     gpu_reset(&machine->gpu);
     mem_zero(machine->bus.ram, BUS_RAM_SIZE);
     mem_zero(machine->bus.scratch, BUS_SCRATCH_SIZE);
     mem_zero(machine->io_regs, (iz)sizeof(machine->io_regs));
-    machine_io_defaults(machine);
+    interrupts_update_cpu(&machine->interrupts, &machine->cpu);
 }
 
 void machine_frame_begin(Machine* machine) {
@@ -94,7 +111,10 @@ void machine_frame_begin(Machine* machine) {
 
 u32 machine_step(Machine* machine) {
     CHECK(machine);
-    return cpu_step(&machine->cpu, &machine->bus);
+    u32 retired = cpu_step(&machine->cpu, &machine->bus);
+    dma_run_pending(machine);
+    interrupts_update_cpu(&machine->interrupts, &machine->cpu);
+    return retired;
 }
 
 void machine_run_frame(Machine* machine) {
