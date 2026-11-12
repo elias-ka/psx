@@ -33,6 +33,11 @@ struct Dma {
     u32 control;
     u32 interrupt;
     u32 pending_mask;
+
+    // Completion interrupt is delivered after the transfer's emulated
+    // duration so it cannot preempt an exception handler's context restore.
+    u32 irq_delay;
+    bool irq_pending;
 };
 
 void dma_reset(Dma* dma);
@@ -40,6 +45,9 @@ u32 dma_read(Dma* dma, u32 offset, u32 width);
 bool dma_write(Dma* dma, u32 offset, u32 value, u32 width);
 bool dma_channel_enabled(Dma const* dma, u32 channel);
 void dma_run_pending(Machine* machine);
+
+// Advances the deferred completion interrupt by one CPU step.
+void dma_tick(Machine* machine);
 
 // Completion and error helpers shared by the channel implementations.
 bool dma_set_channel_flag(Dma* dma, u32 channel);

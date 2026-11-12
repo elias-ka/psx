@@ -171,7 +171,7 @@ bool dma_set_bus_error(Dma* dma, bool raised) {
     return master_flag_rose(before, dma->interrupt);
 }
 
-static void dma_finish_channel(Machine* machine, u32 channel, bool bus_error) {
+static void dma_finish_channel(Machine* machine, u32 channel, bool bus_error, u32 words) {
     Dma* dma = &machine->dma;
     DmaChannel* ch = &dma->channel[channel];
 
@@ -187,8 +187,17 @@ static void dma_finish_channel(Machine* machine, u32 channel, bool bus_error) {
     if (bus_error) {
         irq3 = dma_set_bus_error(dma, true) || irq3;
     }
-    if (irq3) {
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_DMA);
+    if (irq3 && !dma->irq_pending) {
+        // ps1_docs/system/dmachannels.md: a GPU DMA takes about one cycle per
+        // word plus fixed overhead. Keep the DICR flag immediate and defer the
+        // CPU interrupt so it cannot preempt an exception handler's context
+        // restore.
+        u32 delay = words + 64u;
+        if (delay < 256u) {
+            delay = 256u;
+        }
+        dma->irq_delay = delay;
+        dma->irq_pending = true;
     }
     dma->pending_mask &= ~(1u << channel);
 }
@@ -263,7 +272,7 @@ static void dma_run_gpu_list(Machine* machine, bool to_device) {
         addr = next;
     }
 
-    dma_finish_channel(machine, DMA_CHANNEL_GPU, bus_error);
+    dma_finish_channel(machine, DMA_CHANNEL_GPU, bus_error, words);
 }
 
 static void dma_run_gpu_block(Machine* machine, bool to_device, bool update_madr, u64 word_count) {
@@ -305,7 +314,8 @@ static void dma_run_gpu_block(Machine* machine, bool to_device, bool update_madr
     if (update_madr) {
         ch->madr = addr;
     }
-    dma_finish_channel(machine, DMA_CHANNEL_GPU, bus_error);
+    dma_finish_channel(machine, DMA_CHANNEL_GPU, bus_error,
+                       word_count > 0xFFFFFFFFull ? 0xFFFFFFFFu : (u32)word_count);
 }
 
 static void dma_run_gpu(Machine* machine) {
@@ -321,7 +331,7 @@ static void dma_run_gpu(Machine* machine) {
     if (sync == 3) {
         // The reserved mode locks up real hardware; complete it here instead
         // of stalling the interpreter indefinitely.
-        dma_finish_channel(machine, DMA_CHANNEL_GPU, false);
+        dma_finish_channel(machine, DMA_CHANNEL_GPU, false, 0);
         return;
     }
 
@@ -371,7 +381,7 @@ static void dma_run_otc(Machine* machine) {
         addr = (addr - 4u) & 0x00FFFFFFu;
     }
 
-    dma_finish_channel(machine, DMA_CHANNEL_OTC, bus_error);
+    dma_finish_channel(machine, DMA_CHANNEL_OTC, bus_error, count);
 }
 
 void dma_run_pending(Machine* machine) {
@@ -394,5 +404,24 @@ void dma_run_pending(Machine* machine) {
         } else {
             dma->pending_mask &= ~bit;
         }
+    }
+}
+
+void dma_tick(Machine* machine) {
+    CHECK(machine);
+    Dma* dma = &machine->dma;
+    if (!dma->irq_pending) {
+        return;
+    }
+    if (dma->irq_delay <= MACHINE_CPU_CYCLES_PER_STEP) {
+        dma->irq_pending = false;
+        dma->irq_delay = 0;
+        // DICR.bit31 is the level the CPU sees; if software acknowledged the
+        // flags while the delay ran, there is no request left to deliver.
+        if ((dma->interrupt & DMA_DICR_MASTER_FLAG) != 0) {
+            interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_DMA);
+        }
+    } else {
+        dma->irq_delay -= MACHINE_CPU_CYCLES_PER_STEP;
     }
 }

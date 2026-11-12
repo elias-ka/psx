@@ -64,6 +64,8 @@ static s32 sign_extend_11(u32 value) {
     return (s32)(v ^ 0x400) - 0x400;
 }
 
+static void gpu_update_ready(Gpu* gpu);
+
 static void gpu_clear_state(Gpu* gpu) {
     u16* vram = gpu->vram;
     mem_zero(gpu, (iz)sizeof(*gpu));
@@ -84,15 +86,47 @@ static void gpu_clear_state(Gpu* gpu) {
     gpu->line_accumulator = 0;
     gpu->vblank = true;
     gpu->field_ready = false;
+    gpu_update_ready(gpu);
 }
 
 static void gpu_soft_reset(Gpu* gpu) { gpu_clear_state(gpu); }
+
+// ps1_docs/gpu/status-register.md
+static bool gpu_packet_pending(Gpu const* gpu) {
+    return gpu->gp0_param_needed != 0 || gpu->line_active || gpu->copy_active;
+}
+
+static void gpu_update_ready(Gpu* gpu) {
+    bool wfep = !gpu_packet_pending(gpu);
+    bool idle = wfep && !gpu->read_active;
+    u32 status = gpu->status & ~((1u << 25) | (1u << 26) | (1u << 28));
+    if (wfep) {
+        status |= 1u << 28;
+    }
+    if (idle) {
+        status |= 1u << 26;
+    }
+
+    u32 direction = gpu->dma_direction & 3;
+    u32 dreq = 0;
+    if (direction == 1) {
+        dreq = 1; // FIFO not full
+    } else if (direction == 2) {
+        dreq = wfep ? 1u : 0u;
+    } else if (direction == 3) {
+        dreq = (gpu->status & (1u << 27)) != 0 ? 1u : 0u;
+    }
+    if (dreq) {
+        status |= 1u << 25;
+    }
+    gpu->status = status;
+}
 
 static void gpu_abort_read(Gpu* gpu) {
     gpu->read_active = false;
     gpu->read_index = 0;
     gpu->status &= ~(1u << 27);
-    gpu->status |= 1u << 26;
+    gpu_update_ready(gpu);
 }
 
 static void begin_read(Gpu* gpu) {
@@ -108,8 +142,8 @@ static void begin_read(Gpu* gpu) {
     gpu->read_index = 0;
     gpu->read_active = true;
 
-    gpu->status |= 1u << 27;    // RFFL
-    gpu->status &= ~(1u << 26); // IDLE
+    gpu->status |= 1u << 27; // RFFL
+    gpu_update_ready(gpu);
 }
 
 static u32 read_halfword(Gpu const* gpu, u32 index) {
@@ -515,26 +549,21 @@ static void line_word(Gpu* gpu, u32 word) {
 static void gp0_write(Gpu* gpu, u32 word) {
     if (gpu->copy_active) {
         copy_word(gpu, word);
-        return;
-    }
-    if (gpu->line_active) {
+    } else if (gpu->line_active) {
         line_word(gpu, word);
-        return;
-    }
-
-    if (gpu->gp0_param_needed == 0) {
+    } else if (gpu->gp0_param_needed == 0) {
         gp0_start(gpu, word);
-        return;
-    }
+    } else {
+        if (gpu->gp0_param_count < GPU_GP0_MAX_PARAMS) {
+            gpu->gp0_params[gpu->gp0_param_count++] = word;
+        }
 
-    if (gpu->gp0_param_count < GPU_GP0_MAX_PARAMS) {
-        gpu->gp0_params[gpu->gp0_param_count++] = word;
+        if (gpu->gp0_param_count == gpu->gp0_param_needed) {
+            gp0_finalize(gpu);
+            gpu->gp0_param_needed = 0;
+        }
     }
-
-    if (gpu->gp0_param_count == gpu->gp0_param_needed) {
-        gp0_finalize(gpu);
-        gpu->gp0_param_needed = 0;
-    }
+    gpu_update_ready(gpu);
 }
 
 static void gp1_write(Gpu* gpu, u32 word) {
@@ -560,6 +589,7 @@ static void gp1_write(Gpu* gpu, u32 word) {
     case 0x04:
         gpu->dma_direction = param & 3;
         gpu->status = (gpu->status & ~(3u << 29)) | ((param & 3) << 29);
+        gpu_update_ready(gpu);
         break;
     case 0x05:
         gpu->display_start_x = param & 0x3FE;
@@ -613,7 +643,7 @@ u32 gpu_read(Gpu* gpu, u32 offset, u32 width) {
             if (gpu->read_index >= count) {
                 gpu->read_active = false;
                 gpu->status &= ~(1u << 27);
-                gpu->status |= 1u << 26;
+                gpu_update_ready(gpu);
             }
         }
         return value;
