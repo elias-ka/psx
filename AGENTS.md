@@ -22,12 +22,12 @@ reproduce every hardware or BIOS detail.
 
 - Optimize for observable boot/game progress. Stop emulating a subsystem once
   the visible behavior works.
-- Prefer high-level (HLE) implementations: a built-in BIOS, direct PS-EXE/disc
-  loading, high-level file/CD access, and pragmatic device stubs over faithful
-  register-level protocol emulation.
+- Games are sideloaded as PS-EXE binaries, the same way the test ROMs are
+  loaded. Do not build a BIOS boot path or an HLE BIOS unless the user asks for
+  it.
 - Do not reverse-engineer or emulate BIOS internals (kernel exception/TCB
-  handling, scheduler, CD command/IRQ protocol, memory-card protocols) unless a
-  concrete game or feature requires it.
+  handling, scheduler, CD command/IRQ protocol, memory-card protocols). Emulate
+  the CPU and the devices/commands the sideloaded binaries actually use.
 - `ps1_docs/` is reference material, not a mandate. Use it to understand
   behavior; do not turn every documented register or timing into a task.
 - Validate with the BIOS/game/test ROMs and visible output. Cycle accuracy,
