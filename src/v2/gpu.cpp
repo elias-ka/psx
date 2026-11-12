@@ -88,6 +88,36 @@ static void gpu_clear_state(Gpu* gpu) {
 
 static void gpu_soft_reset(Gpu* gpu) { gpu_clear_state(gpu); }
 
+static void gpu_abort_read(Gpu* gpu) {
+    gpu->read_active = false;
+    gpu->read_index = 0;
+    gpu->status &= ~(1u << 27);
+    gpu->status |= 1u << 26;
+}
+
+static void begin_read(Gpu* gpu) {
+    u32 xy = gpu->gp0_params[0];
+    u32 wh = gpu->gp0_params[1];
+    u32 w = (((wh & 0x3FF) - 1) & 0x3FF) + 1;
+    u32 h = ((((wh >> 16) & 0x1FF) - 1) & 0x1FF) + 1;
+
+    gpu->read_x = xy & 0x3FF;
+    gpu->read_y = (xy >> 16) & 0x1FF;
+    gpu->read_w = w;
+    gpu->read_h = h;
+    gpu->read_index = 0;
+    gpu->read_active = true;
+
+    gpu->status |= 1u << 27;    // RFFL
+    gpu->status &= ~(1u << 26); // IDLE
+}
+
+static u32 read_halfword(Gpu const* gpu, u32 index) {
+    u32 x = (gpu->read_x + index % gpu->read_w) & (GPU_VRAM_WIDTH - 1);
+    u32 y = (gpu->read_y + index / gpu->read_w) & (GPU_VRAM_HEIGHT - 1);
+    return gpu->vram[(iz)y * GPU_VRAM_WIDTH + x];
+}
+
 static bool gpu_interlace_enabled(Gpu const* gpu) { return (gpu->display_mode & 0x20) != 0; }
 
 static u32 gpu_field_lines_for(Gpu const* gpu, bool long_field) {
@@ -426,7 +456,7 @@ static void gp0_finalize(Gpu* gpu) {
         begin_upload(gpu);
         break;
     case 6:
-        // VRAM-to-CPU readback is deferred.
+        begin_read(gpu);
         break;
     case 7:
         apply_draw_state(gpu, opcode);
@@ -519,6 +549,7 @@ static void gp1_write(Gpu* gpu, u32 word) {
         gpu->gp0_param_count = 0;
         gpu->gp0_param_needed = 0;
         gpu->line_active = false;
+        gpu_abort_read(gpu);
         break;
     case 0x02:
         gpu->status &= ~(1u << 24);
@@ -568,6 +599,25 @@ void gpu_reset(Gpu* gpu) {
 }
 
 u32 gpu_read(Gpu* gpu, u32 offset, u32 width) {
+    if (offset == 0) {
+        // GP0 read port: two VRAM halfwords per 32-bit word, low first.
+        // ps1_docs/gpu/memory-transfer-commands.md
+        u32 value = 0;
+        if (gpu->read_active) {
+            u32 count = gpu->read_w * gpu->read_h;
+            u32 index = gpu->read_index;
+            u32 low = read_halfword(gpu, index);
+            u32 high = index + 1 < count ? read_halfword(gpu, index + 1) : 0;
+            value = low | (high << 16);
+            gpu->read_index = index + 2;
+            if (gpu->read_index >= count) {
+                gpu->read_active = false;
+                gpu->status &= ~(1u << 27);
+                gpu->status |= 1u << 26;
+            }
+        }
+        return value;
+    }
     if (offset == 4 || offset == 6) {
         u32 shift = (offset & 3) * 8;
         u32 mask = width == 1 ? 0xFFu : (width == 2 ? 0xFFFFu : 0xFFFFFFFFu);

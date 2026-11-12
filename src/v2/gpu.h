@@ -80,6 +80,14 @@ struct Gpu {
     bool vblank;
     bool field_ready;
     u64 line_accumulator;
+
+    // GP0(0xC0) VRAM-to-CPU readback. ps1_docs/gpu/memory-transfer-commands.md
+    bool read_active;
+    u32 read_x;
+    u32 read_y;
+    u32 read_w;
+    u32 read_h;
+    u32 read_index;
 };
 
 void gpu_init(Gpu* gpu, u16* vram);
