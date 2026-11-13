@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-11-13
+# Note-only capture: no spec-level behavior changes yet.
+skip_specs: true
