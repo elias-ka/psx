@@ -83,7 +83,9 @@ struct Gpu {
     u32 field_lines;
     bool long_field;
     bool vblank;
-    bool field_ready;
+    // Set when the scanline wraps from the last line of a field to line 0.
+    // Presentation waits on this; IRQ0 remains tied to the VBlank edge.
+    bool frame_ready;
     u64 line_accumulator;
 
     // GP1(0x10) readback value, returned through GPUREAD while no VRAM

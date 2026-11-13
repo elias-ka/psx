@@ -85,7 +85,7 @@ static void gpu_clear_state(Gpu* gpu) {
     gpu->long_field = true;
     gpu->line_accumulator = 0;
     gpu->vblank = true;
-    gpu->field_ready = false;
+    gpu->frame_ready = false;
     gpu_update_ready(gpu);
 }
 
@@ -198,6 +198,9 @@ static bool gpu_advance_scanline(Gpu* gpu) {
     u32 next = gpu->scanline + 1;
     if (next >= gpu->field_lines) {
         next = 0;
+        // Presentation follows the field boundary, not VBlank: an out-of-range
+        // Y2 suppresses IRQ0 but must not stop the picture.
+        gpu->frame_ready = true;
         if (gpu_interlace_enabled(gpu)) {
             gpu->long_field = !gpu->long_field;
             gpu->field_lines = gpu_field_lines_for(gpu, gpu->long_field);
@@ -211,9 +214,6 @@ static bool gpu_advance_scanline(Gpu* gpu) {
     bool was_vblank = gpu->vblank;
     gpu->vblank = gpu_in_vblank(gpu);
     bool vblank_started = gpu->vblank && !was_vblank;
-    if (vblank_started) {
-        gpu->field_ready = true;
-    }
     gpu_update_field_status(gpu);
     return vblank_started;
 }

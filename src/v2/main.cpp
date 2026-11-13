@@ -106,8 +106,8 @@ static int run(Machine* machine, bool headless, u32 scale, Arena* persistent) {
         do {
             machine_step(machine);
             tty_poll_bios(&tty, &machine->cpu);
-        } while (!machine->gpu.field_ready);
-        machine->gpu.field_ready = false;
+        } while (!machine->gpu.frame_ready);
+        machine->gpu.frame_ready = false;
         flush_tty(&tty);
         frontend_present(frontend);
     }

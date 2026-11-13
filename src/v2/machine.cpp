@@ -130,9 +130,9 @@ u32 machine_step(Machine* machine) {
 
 void machine_run_frame(Machine* machine) {
     CHECK(machine);
-    machine->gpu.field_ready = false;
+    machine->gpu.frame_ready = false;
     machine_frame_begin(machine);
-    while (!machine->gpu.field_ready) {
+    while (!machine->gpu.frame_ready) {
         machine_step(machine);
     }
 }
