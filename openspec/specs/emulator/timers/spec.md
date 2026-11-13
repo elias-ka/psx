@@ -27,9 +27,9 @@ register at offset 8. Software reads SHALL return the current register values.
 
 ### Requirement: Timers count from the system clock
 
-A free-running timer SHALL increment its counter from the system clock. Timer2
-SHALL increment once per eight system-clock cycles when its prescaler bit is
-set.
+Each timer SHALL increment from its selected clock source: the system clock by
+default, Timer1's hblank signal when `EXTC` is set, Timer0's dotclock when
+`EXTC` is set, and Timer2's system clock divided by eight when `PSCL` is set.
 
 #### Scenario: Free-run counter advances
 - **WHEN** a timer is left free-running in system-clock mode
@@ -38,6 +38,14 @@ set.
 #### Scenario: Timer2 prescaler
 - **WHEN** Timer2 has the prescaler bit set
 - **THEN** its counter advances once for every eight system-clock cycles
+
+#### Scenario: Timer1 hblank source
+- **WHEN** Timer1 has `EXTC` set and the GPU completes a scanline
+- **THEN** the Timer1 counter advances by one
+
+#### Scenario: Timer0 dotclock source
+- **WHEN** Timer0 has `EXTC` set
+- **THEN** its counter advances from the GPU dotclock rather than the system clock
 
 ### Requirement: Target compare resets or flags the counter
 

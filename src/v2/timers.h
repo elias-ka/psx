@@ -22,6 +22,7 @@ struct TimerChannel {
     bool one_shot_done;
     bool irq_line;
     u32 sub_cycles;
+    u32 ext_accumulator;
 };
 
 struct Timers {
@@ -35,6 +36,7 @@ u32 timers_read(Timers* timers, u32 offset, u32 width);
 void timers_write(Timers* timers, u32 offset, u32 value, u32 width);
 
 // Advances every counter and returns the current IRQ line mask (bits 0..2).
-// A pulse line is true for exactly one step; callers raise the interrupt on a
+// `hblank_ticks` is the number of scanline/hblank events in this step; a pulse
+// line is true for exactly one step and callers raise the interrupt on a
 // zero-to-one transition.
-u32 timers_step(Timers* timers, u32 cycles);
+u32 timers_step(Timers* timers, u32 cycles, u32 hblank_ticks);

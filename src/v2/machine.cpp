@@ -123,7 +123,15 @@ void machine_frame_begin(Machine* machine) {
 u32 machine_step(Machine* machine) {
     CHECK(machine);
 
-    u32 timer_levels = timers_step(&machine->timers, MACHINE_CPU_CYCLES_PER_STEP);
+    u32 retired = cpu_step(&machine->cpu, &machine->bus);
+    dma_run_pending(machine);
+    u32 hblank_before = machine->gpu.hblank_count;
+    if (gpu_step(&machine->gpu, MACHINE_CPU_CYCLES_PER_STEP)) {
+        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_VBLANK);
+    }
+    u32 hblank_ticks = machine->gpu.hblank_count - hblank_before;
+
+    u32 timer_levels = timers_step(&machine->timers, MACHINE_CPU_CYCLES_PER_STEP, hblank_ticks);
     u32 timer_rising = timer_levels & ~machine->timer_irq_levels;
     machine->timer_irq_levels = timer_levels;
     if (timer_rising & (1u << 0)) {
@@ -134,12 +142,6 @@ u32 machine_step(Machine* machine) {
     }
     if (timer_rising & (1u << 2)) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_TIMER2);
-    }
-
-    u32 retired = cpu_step(&machine->cpu, &machine->bus);
-    dma_run_pending(machine);
-    if (gpu_step(&machine->gpu, MACHINE_CPU_CYCLES_PER_STEP)) {
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_VBLANK);
     }
     if (machine->gpu.irq_request && !machine->gpu.irq_line) {
         machine->gpu.irq_line = true;

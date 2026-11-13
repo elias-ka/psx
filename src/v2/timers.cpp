@@ -53,6 +53,7 @@ static void write_mode(TimerChannel* channel, u16 value) {
     channel->one_shot_done = false;
     channel->irq_line = false;
     channel->sub_cycles = 0;
+    channel->ext_accumulator = 0;
 }
 
 static void write_register(TimerChannel* channel, u32 reg, u16 value) {
@@ -180,7 +181,7 @@ static void timer_tick(TimerChannel* channel) {
     }
 }
 
-u32 timers_step(Timers* timers, u32 cycles) {
+u32 timers_step(Timers* timers, u32 cycles, u32 hblank_ticks) {
     CHECK(timers);
     u32 mask = 0;
     for (u32 i = 0; i < TIMERS_COUNT; i++) {
@@ -189,8 +190,15 @@ u32 timers_step(Timers* timers, u32 cycles) {
 
         u32 ticks = 0;
         if (i != 2 && (channel->mode & TIMER_MODE_EXTC) != 0) {
-            // Dotclock/hblank sources are not modeled yet.
-            ticks = 0;
+            if (i == 0) {
+                // Timer0 dotclock: 53.2224 MHz / 33.8688 MHz ~= 11/7.
+                channel->ext_accumulator += cycles * 11;
+                ticks = channel->ext_accumulator / 7;
+                channel->ext_accumulator %= 7;
+            } else {
+                // Timer1 hblank: one tick per scanline event.
+                ticks = hblank_ticks;
+            }
         } else if (i == 2 && (channel->mode & TIMER_MODE_PSCL) != 0) {
             channel->sub_cycles += cycles;
             ticks = channel->sub_cycles / 8;

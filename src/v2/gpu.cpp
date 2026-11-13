@@ -195,6 +195,7 @@ static void gpu_update_field_status(Gpu* gpu) {
 }
 
 static bool gpu_advance_scanline(Gpu* gpu) {
+    gpu->hblank_count++;
     u32 next = gpu->scanline + 1;
     if (next >= gpu->field_lines) {
         next = 0;

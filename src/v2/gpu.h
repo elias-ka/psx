@@ -80,6 +80,7 @@ struct Gpu {
 
     // NTSC scanline/field clock. ps1_docs/gpu/status-register.md
     u32 scanline;
+    u32 hblank_count;
     u32 field_lines;
     bool long_field;
     bool vblank;
