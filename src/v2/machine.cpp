@@ -3,6 +3,9 @@
 static u32 machine_io_read(void* ctx, u32 offset, u32 width) {
     Machine* machine = (Machine*)ctx;
     u32 p = offset & 0xFFFu;
+    if (p >= 0x100 && p < 0x100 + TIMERS_SIZE) {
+        return timers_read(&machine->timers, p - 0x100, width);
+    }
     u32 value = 0;
     for (u32 i = 0; i < width && p + i < (u32)sizeof(machine->io_regs); i++) {
         value |= (u32)machine->io_regs[p + i] << (i * 8);
@@ -13,6 +16,10 @@ static u32 machine_io_read(void* ctx, u32 offset, u32 width) {
 static void machine_io_write(void* ctx, u32 offset, u32 value, u32 width) {
     Machine* machine = (Machine*)ctx;
     u32 p = offset & 0xFFFu;
+    if (p >= 0x100 && p < 0x100 + TIMERS_SIZE) {
+        timers_write(&machine->timers, p - 0x100, value, width);
+        return;
+    }
     for (u32 i = 0; i < width && p + i < (u32)sizeof(machine->io_regs); i++) {
         machine->io_regs[p + i] = (u8)(value >> (i * 8));
     }
@@ -86,6 +93,8 @@ Machine* machine_create(Arena* persistent, Arena* frame_scratch, u8 const* bios,
                        nullptr, RegionKind::OnDie));
     interrupts_reset(&machine->interrupts);
     dma_reset(&machine->dma);
+    timers_reset(&machine->timers);
+    machine->timer_irq_levels = 0;
     cpu_reset(&machine->cpu);
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
     return machine;
@@ -96,6 +105,8 @@ void machine_reset(Machine* machine) {
     bus_reset(&machine->bus);
     interrupts_reset(&machine->interrupts);
     dma_reset(&machine->dma);
+    timers_reset(&machine->timers);
+    machine->timer_irq_levels = 0;
     cpu_reset(&machine->cpu);
     gpu_reset(&machine->gpu);
     mem_zero(machine->bus.ram, BUS_RAM_SIZE);
@@ -111,6 +122,20 @@ void machine_frame_begin(Machine* machine) {
 
 u32 machine_step(Machine* machine) {
     CHECK(machine);
+
+    u32 timer_levels = timers_step(&machine->timers, MACHINE_CPU_CYCLES_PER_STEP);
+    u32 timer_rising = timer_levels & ~machine->timer_irq_levels;
+    machine->timer_irq_levels = timer_levels;
+    if (timer_rising & (1u << 0)) {
+        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_TIMER0);
+    }
+    if (timer_rising & (1u << 1)) {
+        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_TIMER1);
+    }
+    if (timer_rising & (1u << 2)) {
+        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_TIMER2);
+    }
+
     u32 retired = cpu_step(&machine->cpu, &machine->bus);
     dma_run_pending(machine);
     if (gpu_step(&machine->gpu, MACHINE_CPU_CYCLES_PER_STEP)) {

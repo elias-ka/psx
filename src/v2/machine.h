@@ -6,6 +6,7 @@
 #include "dma.h"
 #include "gpu.h"
 #include "interrupts.h"
+#include "timers.h"
 
 inline constexpr u32 MACHINE_CPU_CYCLES_PER_STEP = 3;
 
@@ -17,6 +18,8 @@ struct Machine {
     Gpu gpu;
     Interrupts interrupts;
     Dma dma;
+    Timers timers;
+    u32 timer_irq_levels;
     u8 io_regs[0x1000];
 };
 

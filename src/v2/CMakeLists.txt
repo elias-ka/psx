@@ -29,6 +29,8 @@ add_library(psx2_base STATIC
     "machine.cpp"
     "raster.h"
     "raster.cpp"
+    "timers.h"
+    "timers.cpp"
     "test_harness.h"
     "test_harness.cpp"
     "str_format.h"
