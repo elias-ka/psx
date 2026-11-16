@@ -103,13 +103,18 @@ static int run(Machine* machine, bool headless, u32 scale, Arena* persistent) {
     }
 
     while (frontend_pump(frontend)) {
+        // Anchor the field deadline before emulation so the emulated field,
+        // presentation, and any remaining sleep fit inside one field period.
+        u64 frame_start = frontend_now_ns();
         do {
             machine_step(machine);
             tty_poll_bios(&tty, &machine->cpu);
         } while (!machine->gpu.frame_ready);
         machine->gpu.frame_ready = false;
         flush_tty(&tty);
+
         frontend_present(frontend);
+        frontend_pace(frame_start + gpu_field_duration_ns(&machine->gpu));
     }
 
     frontend_destroy(frontend);

@@ -10,11 +10,20 @@ inline constexpr iz GPU_VRAM_PIXELS = (iz)GPU_VRAM_WIDTH * GPU_VRAM_HEIGHT;
 // words after the command word. ps1_docs/gpu/render-polygon-commands.md
 inline constexpr iz GPU_GP0_MAX_PARAMS = 11;
 
-// NTSC mode on an NTSC console runs one scanline every 2152.5 CPU cycles.
-// The clock keeps half-cycles so the .5 is not lost. ps1_docs/gpu/timings.md
+// Line periods for a matched console/mode pair: NTSC mode on an NTSC console
+// runs one scanline every 2152.5 CPU cycles, PAL mode on a PAL console every
+// 2167.5. The clock keeps half-cycles so the .5 is not lost.
+// ps1_docs/gpu/timings.md
 inline constexpr u32 GPU_NTSC_LINE_HALF_CYCLES = 4305;
+inline constexpr u32 GPU_PAL_LINE_HALF_CYCLES = 4335;
 inline constexpr u32 GPU_NTSC_FIELD_LINES = 263;
 inline constexpr u32 GPU_NTSC_INTERLACED_SHORT_LINES = 262;
+inline constexpr u32 GPU_PAL_FIELD_LINES = 314;
+inline constexpr u32 GPU_PAL_INTERLACED_LONG_LINES = 313;
+inline constexpr u32 GPU_PAL_INTERLACED_SHORT_LINES = 312;
+
+// CPU clock shared by NTSC and PAL consoles. ps1_docs/gpu/timings.md
+inline constexpr u64 GPU_CPU_CLOCK_HZ = 33'868'800;
 
 enum class GpuResult : u8 {
     Unknown,
@@ -87,6 +96,11 @@ struct Gpu {
     bool frame_ready;
     u64 line_accumulator;
 
+    // CPU half-cycles in the current field and in the field that last wrapped.
+    // The frontend uses the completed field to pace presentation.
+    u32 field_half_cycles;
+    u32 last_field_half_cycles;
+
     // GP1(0x10) readback value, returned through GPUREAD while no VRAM
     // readback is active. ps1_docs/gpu/display-control-commands-gp1.md
     u32 info_latch;
@@ -125,6 +139,10 @@ GpuResult gpu_scan_peterlemon(Gpu* gpu);
 
 // Derives the visible rectangle from GP1(03), GP1(05)..GP1(08).
 GpuDisplayArea gpu_display_area(Gpu const* gpu);
+
+// Wall-clock duration of the field that last wrapped, in nanoseconds.
+// Returns zero until the first field completes. ps1_docs/gpu/timings.md
+u64 gpu_field_duration_ns(Gpu const* gpu);
 
 // Converts one display pixel, relative to the rectangle's top-left, into
 // 0xAARRGGBB. Wraps at the VRAM edges and returns black while the display is

@@ -150,9 +150,24 @@ static u32 read_halfword(Gpu const* gpu, u32 index) {
 
 static bool gpu_interlace_enabled(Gpu const* gpu) { return (gpu->display_mode & 0x20) != 0; }
 
+// GP1(08) bit 3 selects NTSC (0) or PAL (1) video mode.
+// ps1_docs/gpu/display-control-commands-gp1.md
+static bool gpu_pal_mode(Gpu const* gpu) { return (gpu->display_mode & 0x08) != 0; }
+
+// ps1_docs/gpu/timings.md
+static u32 gpu_line_half_cycles(Gpu const* gpu) {
+    return gpu_pal_mode(gpu) ? GPU_PAL_LINE_HALF_CYCLES : GPU_NTSC_LINE_HALF_CYCLES;
+}
+
+// ps1_docs/gpu/timings.md: NTSC fields are 263 lines (263/262 interlaced),
+// PAL fields 314 lines (313/312 interlaced).
 static u32 gpu_field_lines_for(Gpu const* gpu, bool long_field) {
+    bool pal = gpu_pal_mode(gpu);
     if (!gpu_interlace_enabled(gpu)) {
-        return GPU_NTSC_FIELD_LINES;
+        return pal ? GPU_PAL_FIELD_LINES : GPU_NTSC_FIELD_LINES;
+    }
+    if (pal) {
+        return long_field ? GPU_PAL_INTERLACED_LONG_LINES : GPU_PAL_INTERLACED_SHORT_LINES;
     }
     return long_field ? GPU_NTSC_FIELD_LINES : GPU_NTSC_INTERLACED_SHORT_LINES;
 }
@@ -190,20 +205,23 @@ static void gpu_update_field_status(Gpu* gpu) {
     gpu->status = (gpu->status & ~((1u << 31) | (1u << 13))) | (bit31 << 31) | (bit13 << 13);
 }
 
-static bool gpu_advance_scanline(Gpu* gpu) {
+static bool gpu_advance_scanline(Gpu* gpu, u32 line_half_cycles) {
     gpu->hblank_count++;
+    gpu->field_half_cycles += line_half_cycles;
     u32 next = gpu->scanline + 1;
     if (next >= gpu->field_lines) {
         next = 0;
         // Presentation follows the field boundary, not VBlank: an out-of-range
         // Y2 suppresses IRQ0 but must not stop the picture.
         gpu->frame_ready = true;
+        gpu->last_field_half_cycles = gpu->field_half_cycles;
+        gpu->field_half_cycles = 0;
         if (gpu_interlace_enabled(gpu)) {
             gpu->long_field = !gpu->long_field;
             gpu->field_lines = gpu_field_lines_for(gpu, gpu->long_field);
         } else {
             gpu->long_field = true;
-            gpu->field_lines = GPU_NTSC_FIELD_LINES;
+            gpu->field_lines = gpu_field_lines_for(gpu, true);
         }
     }
     gpu->scanline = next;
@@ -783,15 +801,22 @@ bool gpu_step(Gpu* gpu, u32 cpu_cycles) {
     CHECK(gpu);
 
     // One CPU tick is one instruction in v2. Keep half-cycles so the NTSC
-    // 2152.5-cycle line period is represented without rounding.
+    // 2152.5 and PAL 2167.5-cycle line periods are represented without
+    // rounding. ps1_docs/gpu/timings.md
     gpu->line_accumulator += (u64)cpu_cycles * 2u;
 
     bool vblank_started = false;
-    while (gpu->line_accumulator >= GPU_NTSC_LINE_HALF_CYCLES) {
-        gpu->line_accumulator -= GPU_NTSC_LINE_HALF_CYCLES;
-        vblank_started = gpu_advance_scanline(gpu) || vblank_started;
+    u32 line_half_cycles = gpu_line_half_cycles(gpu);
+    while (gpu->line_accumulator >= line_half_cycles) {
+        gpu->line_accumulator -= line_half_cycles;
+        vblank_started = gpu_advance_scanline(gpu, line_half_cycles) || vblank_started;
     }
     return vblank_started;
+}
+
+u64 gpu_field_duration_ns(Gpu const* gpu) {
+    CHECK(gpu);
+    return (u64)gpu->last_field_half_cycles * 1'000'000'000ull / (2ull * GPU_CPU_CLOCK_HZ);
 }
 
 GpuResult gpu_scan_peterlemon(Gpu* gpu) {

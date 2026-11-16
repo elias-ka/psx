@@ -20,3 +20,11 @@ bool frontend_pump(Frontend* frontend);
 // Converts the active display rectangle to RGBA and presents it. Does nothing
 // while the window is minimized.
 void frontend_present(Frontend* frontend);
+
+// Monotonic host time in nanoseconds. Used to anchor a field deadline before
+// the emulated field runs.
+u64 frontend_now_ns();
+
+// Sleeps until the given host deadline. Returns immediately when the deadline
+// has already passed, so a slow presentation does not accumulate sleep debt.
+void frontend_pace(u64 deadline_ns);

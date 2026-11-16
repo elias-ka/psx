@@ -159,3 +159,13 @@ void frontend_present(Frontend* frontend) {
     SDL_RenderTexture(frontend->renderer, frontend->texture, &src_rect, nullptr);
     SDL_RenderPresent(frontend->renderer);
 }
+
+u64 frontend_now_ns() { return (u64)SDL_GetTicksNS(); }
+
+void frontend_pace(u64 deadline_ns) {
+    u64 now = (u64)SDL_GetTicksNS();
+    if (now >= deadline_ns) {
+        return;
+    }
+    SDL_DelayPrecise(deadline_ns - now);
+}
