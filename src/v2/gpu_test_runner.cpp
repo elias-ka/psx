@@ -196,18 +196,19 @@ static bool test_selected(Options const* options, Str name) {
 // channel with >>3 recovers the framebuffer value, regardless of whether the
 // generator used <<3 or (<<3)|(>>2) for the expansion.
 static void derive_image(Gpu const* gpu, u32 width, u32 height, u8* rgba) {
+    GpuDisplayArea area{};
+    area.x = gpu->display_start_x;
+    area.y = gpu->display_start_y;
+    area.enabled = true;
+    area.bpp24 = (gpu->display_mode & 0x10) != 0;
+
     for (u32 y = 0; y < height; y++) {
-        u32 sy = (gpu->display_start_y + y) & (GPU_VRAM_HEIGHT - 1);
         for (u32 x = 0; x < width; x++) {
-            u32 sx = (gpu->display_start_x + x) & (GPU_VRAM_WIDTH - 1);
-            u16 color = gpu->vram[(iz)sy * GPU_VRAM_WIDTH + sx];
-            u32 r = color & 0x1F;
-            u32 g = (color >> 5) & 0x1F;
-            u32 b = (color >> 10) & 0x1F;
+            u32 pixel = gpu_display_pixel(gpu, area, x, y);
             u8* p = rgba + ((iz)y * (iz)width + x) * 4;
-            p[0] = (u8)expand5(r);
-            p[1] = (u8)expand5(g);
-            p[2] = (u8)expand5(b);
+            p[0] = (u8)(pixel >> 16);
+            p[1] = (u8)(pixel >> 8);
+            p[2] = (u8)pixel;
             p[3] = 255;
         }
     }

@@ -145,7 +145,7 @@ GpuDisplayArea gpu_display_area(Gpu const* gpu);
 u64 gpu_field_duration_ns(Gpu const* gpu);
 
 // Converts one display pixel, relative to the rectangle's top-left, into
-// 0xAARRGGBB. Wraps at the VRAM edges and returns black while the display is
-// disabled or in unsupported 24bpp mode.
+// 0xAARRGGBB using the active color depth. Wraps at the VRAM edges and returns
+// black while the display is disabled.
 // ps1_docs/gpu/video-memory-vram.md
 u32 gpu_display_pixel(Gpu const* gpu, GpuDisplayArea const& area, u32 x, u32 y);

@@ -1,6 +1,7 @@
 # GPU golden-image tests. Paths are relative to this manifest.
 # name | PS-EXE path | reference PNG path | exact|coverage
 MemoryTransfer16BPP | PeterLemon-PSX/GPU/16BPP/MemoryTransfer/MemoryTransfer16BPP.exe | PeterLemon-PSX/GPU/16BPP/MemoryTransfer/MemoryTransfer16BPP.png | exact
+MemoryTransfer24BPP | PeterLemon-PSX/GPU/24BPP/MemoryTransfer/MemoryTransfer24BPP.exe | PeterLemon-PSX/GPU/24BPP/MemoryTransfer/MemoryTransfer24BPP.png | exact
 RenderPolygon16BPP | PeterLemon-PSX/GPU/16BPP/RenderPolygon/RenderPolygon16BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderPolygon/RenderPolygon16BPP.png | coverage
 RenderPolygonClip16BPP | PeterLemon-PSX/GPU/16BPP/RenderPolygonClip/RenderPolygonClip16BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderPolygonClip/RenderPolygonClip16BPP.png | coverage
 RenderRectangle16BPP | PeterLemon-PSX/GPU/16BPP/RenderRectangle/RenderRectangle16BPP.exe | PeterLemon-PSX/GPU/16BPP/RenderRectangle/RenderRectangle16BPP.png | coverage

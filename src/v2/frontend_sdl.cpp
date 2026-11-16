@@ -15,7 +15,6 @@ struct Frontend {
     u32 scale;
     u32 output_width;
     u32 output_height;
-    bool warned_24bpp;
 };
 
 // The source is intended for a 4:3 television, so widen narrow displays and
@@ -124,14 +123,9 @@ void frontend_present(Frontend* frontend) {
                                 (int)(out_height * frontend->scale));
     }
 
-    if (area.bpp24 && !frontend->warned_24bpp) {
-        std::println(stderr, "24bpp display output is not implemented; showing black");
-        frontend->warned_24bpp = true;
-    }
-
     // Convert only the active rectangle so horizontally wrapping displays form
-    // a contiguous image. PS1 display pixels are 5:5:5 with bit 15 unused for
-    // color. ps1_docs/gpu/video-memory-vram.md
+    // a contiguous image. PS1 display pixels are either RGB555 or three-byte
+    // 24bpp, selected by GP1(08). ps1_docs/gpu/video-memory-vram.md
     for (u32 y = 0; y < area.height; y++) {
         u32* dst = frontend->rgba + (iz)y * area.width;
         for (u32 x = 0; x < area.width; x++) {

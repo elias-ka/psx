@@ -901,15 +901,32 @@ GpuDisplayArea gpu_display_area(Gpu const* gpu) {
 u32 gpu_display_pixel(Gpu const* gpu, GpuDisplayArea const& area, u32 x, u32 y) {
     CHECK(gpu);
 
-    // 24bpp is not converted yet; show black instead of misreading 15bpp data.
-    if (!area.enabled || area.bpp24) {
+    if (!area.enabled) {
         return 0xFF000000u;
     }
 
-    // X and Y wrap independently at the VRAM edges.
-    u32 sx = (area.x + x) & (GPU_VRAM_WIDTH - 1);
+    // Y wraps independently at the VRAM edge for both color depths.
     u32 sy = (area.y + y) & (GPU_VRAM_HEIGHT - 1);
-    u16 color = gpu->vram[(iz)sy * GPU_VRAM_WIDTH + sx];
+    iz row = (iz)sy * GPU_VRAM_WIDTH;
+
+    if (area.bpp24) {
+        // 24bpp stores three consecutive bytes per pixel in R/G/B order, with
+        // two pixels per three halfwords. ps1_docs/gpu/video-memory-vram.md
+        u32 byte = x * 3u;
+        u32 half = (area.x + byte / 2u) & (GPU_VRAM_WIDTH - 1);
+        u32 lane = byte & 1u;
+        u16 lo = gpu->vram[row + half];
+        u16 hi = gpu->vram[row + ((half + 1u) & (GPU_VRAM_WIDTH - 1))];
+        u32 rgb = ((u32)lo | ((u32)hi << 16)) >> (lane * 8u);
+        u32 red = rgb & 0xFF;
+        u32 green = (rgb >> 8) & 0xFF;
+        u32 blue = (rgb >> 16) & 0xFF;
+        return 0xFF000000u | (red << 16) | (green << 8) | blue;
+    }
+
+    // 15bpp: X wraps at the VRAM edge and bit 15 does not contribute to color.
+    u32 sx = (area.x + x) & (GPU_VRAM_WIDTH - 1);
+    u16 color = gpu->vram[row + sx];
     u32 red = expand5((u32)(color & 0x1F));
     u32 green = expand5((u32)((color >> 5) & 0x1F));
     u32 blue = expand5((u32)((color >> 10) & 0x1F));
