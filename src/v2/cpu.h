@@ -2,6 +2,7 @@
 
 #include "base.h"
 #include "bus.h"
+#include "gte.h"
 
 enum : u32 {
     CPU_RESET_PC = 0xBFC00000,
@@ -51,7 +52,7 @@ struct PendingLoad {
 struct Cpu {
     u32 gpr[32];
     u32 cop0[16];
-    u32 cop2[32];
+    Gte gte;
 
     u32 hi;
     u32 lo;

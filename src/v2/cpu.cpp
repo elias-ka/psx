@@ -593,20 +593,6 @@ static void op_cop0(Cpu* cpu, Bus*, InstFields f) {
     }
 }
 
-static void cop_move(Cpu* cpu, u32 index, InstFields f, bool to_cop) {
-    if (!cop_enabled(cpu, index)) {
-        take_exception(cpu, EXC_CPU, 0);
-        return;
-    }
-    if (to_cop) {
-        if (index == 2) {
-            cpu->cop2[f.rd] = get_gpr(cpu, f.rt);
-        }
-    } else {
-        set_gpr(cpu, f.rt, index == 2 ? cpu->cop2[f.rd] : 0);
-    }
-}
-
 static void op_cop1(Cpu* cpu, Bus*, InstFields f) {
     if (!cop_enabled(cpu, 1)) {
         take_exception(cpu, EXC_CPU, 0);
@@ -622,10 +608,34 @@ static void op_cop2(Cpu* cpu, Bus*, InstFields f) {
         take_exception(cpu, EXC_CPU, 0);
         return;
     }
-    if (f.rs == 0) {
-        cop_move(cpu, 2, f, false);
-    } else if (f.rs == 4) {
-        cop_move(cpu, 2, f, true);
+
+    switch (f.rs) {
+    case 0:
+        queue_load(cpu, f.rt, gte_read_data(&cpu->gte, f.rd));
+        break;
+    case 2:
+        queue_load(cpu, f.rt, gte_read_control(&cpu->gte, f.rd + 32));
+        break;
+    case 4:
+        gte_write_data(&cpu->gte, f.rd, get_gpr(cpu, f.rt));
+        break;
+    case 6:
+        gte_write_control(&cpu->gte, f.rd + 32, get_gpr(cpu, f.rt));
+        break;
+    case 8: {
+        // No coprocessor drives the condition input, so BC2F always branches
+        // and BC2T never does. ps1_docs/cpu/cpuspecifications.md
+        bool take = (f.rt & 1u) == 0;
+        branch_set(cpu, branch_target(cpu, f), take);
+        break;
+    }
+    default:
+        if (f.rs >= 16) {
+            u32 command = ((f.rs & 0xFu) << 21) | (f.rt << 16) | (f.rd << 11) |
+                          (f.sa << 6) | f.funct;
+            gte_execute(&cpu->gte, command);
+        }
+        break;
     }
 }
 
@@ -653,12 +663,33 @@ static void op_swc(Cpu* cpu, Bus*, InstFields, u32 index) {
 
 static void op_lwc0(Cpu* c, Bus* b, InstFields f) { op_lwc(c, b, f, 0); }
 static void op_lwc1(Cpu* c, Bus* b, InstFields f) { op_lwc(c, b, f, 1); }
-static void op_lwc2(Cpu* c, Bus* b, InstFields f) { op_lwc(c, b, f, 2); }
 static void op_lwc3(Cpu* c, Bus* b, InstFields f) { op_lwc(c, b, f, 3); }
 static void op_swc0(Cpu* c, Bus* b, InstFields f) { op_swc(c, b, f, 0); }
 static void op_swc1(Cpu* c, Bus* b, InstFields f) { op_swc(c, b, f, 1); }
-static void op_swc2(Cpu* c, Bus* b, InstFields f) { op_swc(c, b, f, 2); }
 static void op_swc3(Cpu* c, Bus* b, InstFields f) { op_swc(c, b, f, 3); }
+
+static void op_lwc2(Cpu* cpu, Bus* bus, InstFields f) {
+    if (!cop_enabled(cpu, 2)) {
+        take_exception(cpu, EXC_CPU, 0);
+        return;
+    }
+
+    u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
+    u32 value = 0;
+    if (load_mem(cpu, bus, addr, 4, false, &value)) {
+        gte_write_data(&cpu->gte, f.rt, value);
+    }
+}
+
+static void op_swc2(Cpu* cpu, Bus* bus, InstFields f) {
+    if (!cop_enabled(cpu, 2)) {
+        take_exception(cpu, EXC_CPU, 0);
+        return;
+    }
+
+    u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
+    store_mem(cpu, bus, addr, 4, gte_read_data(&cpu->gte, f.rt));
+}
 
 static CpuOp const PRIMARY[64] = {
     op_special, op_regimm, op_j,    op_jal,  op_beq,  op_bne,  op_blez, op_bgtz, op_addi, op_addiu,
@@ -684,6 +715,7 @@ static void execute(Cpu* cpu, Bus* bus, u32 inst) {
 void cpu_reset(Cpu* cpu) {
     CHECK(cpu);
     mem_zero(cpu, (iz)sizeof(*cpu));
+    gte_reset(&cpu->gte);
     cpu->pc = CPU_RESET_PC;
     cpu->next_pc = CPU_RESET_PC + 4;
     cpu->current_pc = CPU_RESET_PC;

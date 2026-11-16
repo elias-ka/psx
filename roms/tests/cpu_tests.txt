@@ -4,3 +4,4 @@
 # io-access-bitwidth is excluded: it requires device-specific I/O masks.
 cop | bin/cpu/cop.exe | JaCzekanski-ps1-tests/cpu/cop/psx.log
 code-in-io | bin/cpu/code-in-io.exe | JaCzekanski-ps1-tests/cpu/code-in-io/psx.log
+gte-test-all | JaCzekanski-ps1-tests/gte/test-all/test-all.exe | JaCzekanski-ps1-tests/gte/test-all/psx.log
