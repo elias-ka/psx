@@ -7,17 +7,6 @@ enum : u32 {
     INTERRUPTS_MASK_OFFSET = 0x4,
 };
 
-static u32 width_mask(u32 width) {
-    switch (width) {
-    case 1:
-        return 0xFFu;
-    case 2:
-        return 0xFFFFu;
-    default:
-        return 0xFFFFFFFFu;
-    }
-}
-
 void interrupts_reset(Interrupts* interrupts) {
     CHECK(interrupts);
     interrupts->status = 0;

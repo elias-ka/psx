@@ -1,8 +1,9 @@
 #pragma once
 
 #include "base.h"
-#include "machine.h"
 #include "tty.h"
+
+struct Machine;
 
 inline constexpr u32 HARNESS_BIOS_HOOK = 0x80030000;
 inline constexpr u32 HARNESS_DEFAULT_BUDGET = 8'000'000;
@@ -45,7 +46,9 @@ struct TestHarness {
 
 bool psx_exe_load(Machine* machine, Str exe_data, PsxExe* out);
 bool manifest_load(TestManifest* manifest, Str manifest_data);
-bool manifest_validate(TestManifest* manifest);
+
+// Directory portion of a path, without the trailing separator.
+Str path_dir(Str path);
 
 bool harness_boot_bios(TestHarness* harness);
 bool harness_check_output(Tty* tty, Str expected, Str* mismatch);

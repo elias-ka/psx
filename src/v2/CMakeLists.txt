@@ -17,6 +17,7 @@ add_library(psx2_base STATIC
     "base.cpp"
     "bus.h"
     "bus.cpp"
+    "color.h"
     "cpu.h"
     "cpu.cpp"
     "dma.h"

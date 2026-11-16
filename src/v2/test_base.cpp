@@ -1,5 +1,6 @@
 #include "base.h"
 
+#include <cstdlib>
 #include <print>
 
 static void check(bool condition, char const* message) {

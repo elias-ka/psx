@@ -17,17 +17,6 @@ enum : u32 {
     DMA_GPU_NODE_BUDGET = 1u << 20,
 };
 
-static u32 width_mask(u32 width) {
-    switch (width) {
-    case 1:
-        return 0xFFu;
-    case 2:
-        return 0xFFFFu;
-    default:
-        return 0xFFFFFFFFu;
-    }
-}
-
 static u32 channel_flag_bit(u32 channel) { return 1u << (24u + channel); }
 
 static u32 channel_mask_bit(u32 channel) { return 1u << (16u + channel); }
@@ -56,7 +45,7 @@ void dma_reset(Dma* dma) {
     dma->channel[DMA_CHANNEL_OTC].chcr = DMA_CHCR_OTC_IDLE;
 }
 
-bool dma_channel_enabled(Dma const* dma, u32 channel) {
+static bool dma_channel_enabled(Dma const* dma, u32 channel) {
     CHECK(dma);
     CHECK(channel < DMA_CHANNEL_COUNT);
     return (dma->control & (1u << (channel * 4u + 3u))) != 0;

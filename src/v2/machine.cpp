@@ -57,13 +57,11 @@ static void machine_dma_write(void* ctx, u32 offset, u32 value, u32 width) {
     }
 }
 
-Machine* machine_create(Arena* persistent, Arena* frame_scratch, u8 const* bios, iz bios_len) {
+Machine* machine_create(Arena* persistent, u8 const* bios, iz bios_len) {
     CHECK(persistent);
-    CHECK(frame_scratch);
 
     Machine* machine = push_struct(persistent, Machine);
     machine->persistent = persistent;
-    machine->frame_scratch = frame_scratch;
 
     u8* ram = push_array(persistent, u8, BUS_RAM_SIZE);
     u8* bios_ram = push_array(persistent, u8, BUS_BIOS_SIZE);
@@ -115,25 +113,12 @@ void machine_reset(Machine* machine) {
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
 }
 
-void machine_frame_begin(Machine* machine) {
-    CHECK(machine);
-    arena_clear(machine->frame_scratch);
-}
-
-u32 machine_step(Machine* machine) {
-    CHECK(machine);
-
-    u32 retired = cpu_step(&machine->cpu, &machine->bus);
-    dma_run_pending(machine);
-    u32 hblank_before = machine->gpu.hblank_count;
-    if (gpu_step(&machine->gpu, MACHINE_CPU_CYCLES_PER_STEP)) {
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_VBLANK);
-    }
-    u32 hblank_ticks = machine->gpu.hblank_count - hblank_before;
-
+// Timer sources are level lines; raise the CPU interrupt on a 0->1 transition.
+static void raise_timer_interrupts(Machine* machine, u32 hblank_ticks) {
     u32 timer_levels = timers_step(&machine->timers, MACHINE_CPU_CYCLES_PER_STEP, hblank_ticks);
     u32 timer_rising = timer_levels & ~machine->timer_irq_levels;
     machine->timer_irq_levels = timer_levels;
+
     if (timer_rising & (1u << 0)) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_TIMER0);
     }
@@ -143,6 +128,10 @@ u32 machine_step(Machine* machine) {
     if (timer_rising & (1u << 2)) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_TIMER2);
     }
+}
+
+// GP0(1Fh) is a latched request line: raise on assertion, clear on release.
+static void sync_gpu_irq(Machine* machine) {
     if (machine->gpu.irq_request && !machine->gpu.irq_line) {
         machine->gpu.irq_line = true;
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_GPU);
@@ -150,16 +139,23 @@ u32 machine_step(Machine* machine) {
         machine->gpu.irq_line = false;
         interrupts_clear(&machine->interrupts, INTERRUPTS_IRQ_GPU);
     }
+}
+
+u32 machine_step(Machine* machine) {
+    CHECK(machine);
+
+    u32 retired = cpu_step(&machine->cpu, &machine->bus);
+    dma_run_pending(machine);
+
+    u32 hblank_before = machine->gpu.hblank_count;
+    if (gpu_step(&machine->gpu, MACHINE_CPU_CYCLES_PER_STEP)) {
+        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_VBLANK);
+    }
+    u32 hblank_ticks = machine->gpu.hblank_count - hblank_before;
+
+    raise_timer_interrupts(machine, hblank_ticks);
+    sync_gpu_irq(machine);
     dma_tick(machine);
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
     return retired;
-}
-
-void machine_run_frame(Machine* machine) {
-    CHECK(machine);
-    machine->gpu.frame_ready = false;
-    machine_frame_begin(machine);
-    while (!machine->gpu.frame_ready) {
-        machine_step(machine);
-    }
 }

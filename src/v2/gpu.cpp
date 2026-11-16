@@ -1,5 +1,8 @@
 #include "gpu.h"
 
+#include "color.h"
+#include "raster.h"
+
 // GP0 command lengths, indexed by the 8-bit opcode. The rendering flags live in
 // the opcode byte, so one table covers every polygon and rectangle variant.
 // ps1_docs/gpu/render-polygon-commands.md
@@ -54,11 +57,6 @@ struct Gp0LengthTable {
 
 static constexpr Gp0LengthTable GP0_LENGTHS{};
 
-static u16 color_15(u32 rgb) {
-    return (u16)(((rgb & 0xFF) >> 3) | (((rgb >> 8) & 0xFF) >> 3) << 5 |
-                 (((rgb >> 16) & 0xFF) >> 3) << 10);
-}
-
 static s32 sign_extend_11(u32 value) {
     u32 v = value & 0x7FF;
     return (s32)(v ^ 0x400) - 0x400;
@@ -88,8 +86,6 @@ static void gpu_clear_state(Gpu* gpu) {
     gpu->frame_ready = false;
     gpu_update_ready(gpu);
 }
-
-static void gpu_soft_reset(Gpu* gpu) { gpu_clear_state(gpu); }
 
 // ps1_docs/gpu/status-register.md
 static bool gpu_packet_pending(Gpu const* gpu) {
@@ -616,48 +612,42 @@ static void gp0_write(Gpu* gpu, u32 word) {
     gpu_update_ready(gpu);
 }
 
-static void gp1_write(Gpu* gpu, u32 word) {
-    u32 command = (word >> 24) & 0x3F;
-    u32 param = word & 0xFFFFFF;
-
-    // GP1(10h..1Fh) reads GPU state through GPUREAD.
-    // ps1_docs/gpu/display-control-commands-gp1.md
-    if ((command & 0x30u) == 0x10u) {
-        u32 sub = word & 0x0Fu;
-        u32 value = 0;
-        switch (sub) {
-        case 0x02:
-            value = gpu->tex_window & 0xFFFFF;
-            break;
-        case 0x03:
-            value = ((u32)gpu->draw_area_left & 0x3FF) |
-                    (((u32)gpu->draw_area_top & 0x3FF) << 10);
-            break;
-        case 0x04:
-            value = ((u32)gpu->draw_area_right & 0x3FF) |
-                    (((u32)gpu->draw_area_bottom & 0x3FF) << 10);
-            break;
-        case 0x05:
-            value = ((u32)gpu->draw_offset_x & 0x7FF) |
-                    (((u32)gpu->draw_offset_y & 0x7FF) << 11);
-            break;
-        case 0x07:
-            value = 2; // v2 GPU profile
-            break;
-        case 0x08:
-            value = 0;
-            break;
-        default:
-            return;
-        }
-        gpu->info_latch = value;
-        gpu->info_valid = true;
+// GP1(10h..1Fh) reads GPU state through GPUREAD.
+// ps1_docs/gpu/display-control-commands-gp1.md
+static void gp1_read_info(Gpu* gpu, u32 word) {
+    u32 sub = word & 0x0Fu;
+    u32 value = 0;
+    switch (sub) {
+    case 0x02:
+        value = gpu->tex_window & 0xFFFFF;
+        break;
+    case 0x03:
+        value = ((u32)gpu->draw_area_left & 0x3FF) | (((u32)gpu->draw_area_top & 0x3FF) << 10);
+        break;
+    case 0x04:
+        value =
+            ((u32)gpu->draw_area_right & 0x3FF) | (((u32)gpu->draw_area_bottom & 0x3FF) << 10);
+        break;
+    case 0x05:
+        value = ((u32)gpu->draw_offset_x & 0x7FF) | (((u32)gpu->draw_offset_y & 0x7FF) << 11);
+        break;
+    case 0x07:
+        value = 2; // v2 GPU profile
+        break;
+    case 0x08:
+        value = 0;
+        break;
+    default:
         return;
     }
+    gpu->info_latch = value;
+    gpu->info_valid = true;
+}
 
+static void gp1_write_command(Gpu* gpu, u32 command, u32 param) {
     switch (command) {
     case 0x00:
-        gpu_soft_reset(gpu);
+        gpu_clear_state(gpu);
         break;
     case 0x01:
         gpu->gp0_param_count = 0;
@@ -719,12 +709,18 @@ static void gp1_write(Gpu* gpu, u32 word) {
         gpu->status = (gpu->status & ~0x007F0000u) | bits;
         break;
     }
-    case 0x09:
-        gpu->upper_vram = (param & 1) != 0;
-        break;
     default:
         break;
     }
+}
+
+static void gp1_write(Gpu* gpu, u32 word) {
+    u32 command = (word >> 24) & 0x3F;
+    if ((command & 0x30u) == 0x10u) {
+        gp1_read_info(gpu, word);
+        return;
+    }
+    gp1_write_command(gpu, command, word & 0xFFFFFF);
 }
 
 void gpu_init(Gpu* gpu, u16* vram) {
@@ -876,8 +872,6 @@ GpuDisplayArea gpu_display_area(Gpu const* gpu) {
     area.height = height > GPU_VRAM_HEIGHT ? GPU_VRAM_HEIGHT : height;
     return area;
 }
-
-static u32 expand5(u32 value) { return (value << 3) | (value >> 2); }
 
 u32 gpu_display_pixel(Gpu const* gpu, GpuDisplayArea const& area, u32 x, u32 y) {
     CHECK(gpu);

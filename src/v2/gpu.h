@@ -1,7 +1,6 @@
 #pragma once
 
 #include "base.h"
-#include "raster.h"
 
 inline constexpr u32 GPU_VRAM_WIDTH = 1024;
 inline constexpr u32 GPU_VRAM_HEIGHT = 512;
@@ -76,7 +75,6 @@ struct Gpu {
     u32 display_mode;
     u32 dma_direction;
     bool display_enabled;
-    bool upper_vram;
 
     // NTSC scanline/field clock. ps1_docs/gpu/status-register.md
     u32 scanline;

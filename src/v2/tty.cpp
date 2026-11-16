@@ -7,7 +7,7 @@ void tty_reset(Tty* tty) {
     tty->overflow = false;
 }
 
-void tty_putc(Tty* tty, char c) {
+static void tty_putc(Tty* tty, char c) {
     if (tty->len >= (iz)sizeof(tty->data)) {
         tty->overflow = true;
         return;

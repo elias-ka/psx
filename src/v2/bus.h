@@ -16,7 +16,7 @@ enum : u32 {
 // Software fast path. Pages are indexed by the full virtual address, so segment
 // aliases and the KSEG1-only exclusions live in the map instead of in per-access
 // conditionals. 64 KiB pages cover every fast region exactly: RAM is 32 pages
-// and BIOS ROM is 8. See openspec/changes/bus-fastmem/design.md.
+// and BIOS ROM is 8.
 enum : u32 {
     BUS_PAGE_SHIFT = 16,
     BUS_PAGE_SIZE = 1u << BUS_PAGE_SHIFT,

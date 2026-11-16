@@ -43,7 +43,6 @@ struct Dma {
 void dma_reset(Dma* dma);
 u32 dma_read(Dma* dma, u32 offset, u32 width);
 bool dma_write(Dma* dma, u32 offset, u32 value, u32 width);
-bool dma_channel_enabled(Dma const* dma, u32 channel);
 void dma_run_pending(Machine* machine);
 
 // Advances the deferred completion interrupt by one CPU step.

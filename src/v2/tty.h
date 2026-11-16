@@ -13,7 +13,6 @@ struct Tty {
 };
 
 void tty_reset(Tty* tty);
-void tty_putc(Tty* tty, char c);
 Str tty_str(Tty* tty);
 bool tty_contains(Tty* tty, Str needle);
 

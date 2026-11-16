@@ -1,5 +1,7 @@
 #include "test_harness.h"
 
+#include "machine.h"
+
 #include <cstdlib>
 #include <print>
 #include <string_view>
@@ -13,15 +15,52 @@ static void usage(char const* program) {
                  program);
 }
 
-static Str path_dir(Str path) {
-    iz i = path.len;
-    while (i > 0 && path.data[i - 1] != '/' && path.data[i - 1] != '\\') {
-        i--;
+static bool run_entry(TestHarness* harness, TestEntry const* entry, Str manifest_base) {
+    Machine* machine = harness->machine;
+
+    std::print("[");
+    print_str(entry->name);
+    std::print("] ");
+
+    TestEntry resolved = *entry;
+    resolved.exe_path = str_join(harness->arena, manifest_base, entry->exe_path);
+    resolved.log_path = str_join(harness->arena, manifest_base, entry->log_path);
+
+    if (!file_exists(resolved.exe_path)) {
+        std::println("MISSING exe: {}", std::string_view((char const*)resolved.exe_path.data,
+                                                         (size_t)resolved.exe_path.len));
+        return false;
     }
-    if (i > 0) {
-        i--;
+    if (!file_exists(resolved.log_path)) {
+        std::println("MISSING log: {}", std::string_view((char const*)resolved.log_path.data,
+                                                         (size_t)resolved.log_path.len));
+        return false;
     }
-    return str_take_head(path, i);
+
+    TestResult result = harness_run_test(harness, &resolved);
+    if (result.passed) {
+        std::println("PASS");
+        return true;
+    }
+
+    if (result.boot_error) {
+        std::println("FAIL (BIOS did not reach hook)");
+    } else if (result.load_error) {
+        std::println("FAIL (load error)");
+    } else if (result.timeout) {
+        std::println("FAIL (timeout)");
+    } else if (result.output_mismatch) {
+        std::println("FAIL (TTY output mismatch)");
+    } else {
+        std::println("FAIL");
+    }
+    std::println(stderr, "  pc={:08x} cause={:08x} epc={:08x} tty_len={}", machine->cpu.pc,
+                 machine->cpu.cop0[COP0_CAUSE], machine->cpu.cop0[COP0_EPC], harness->tty.len);
+    if (harness->tty.len > 0) {
+        std::println(stderr, "  tty: {}",
+                     std::string_view((char const*)harness->tty.data, (size_t)harness->tty.len));
+    }
+    return false;
 }
 
 int main(int argc, char** argv) {
@@ -59,7 +98,6 @@ int main(int argc, char** argv) {
     }
 
     Arena* persistent = arena_create(64 << 20);
-    Arena* scratch = arena_create(4 << 20);
 
     Str bios_data;
     if (!file_read(persistent, str_from_cstr(bios_path), &bios_data)) {
@@ -72,7 +110,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    Machine* machine = machine_create(persistent, scratch, bios_data.data, bios_data.len);
+    Machine* machine = machine_create(persistent, bios_data.data, bios_data.len);
 
     Str manifest_data;
     if (!file_read(persistent, str_from_cstr(manifest_path), &manifest_data)) {
@@ -112,58 +150,15 @@ int main(int argc, char** argv) {
         }
 
         ran++;
-        std::print("[");
-        print_str(entry->name);
-        std::print("] ");
-
-        TestEntry resolved = *entry;
-        resolved.exe_path = str_join(persistent, manifest_base, entry->exe_path);
-        resolved.log_path = str_join(persistent, manifest_base, entry->log_path);
-
-        if (!file_exists(resolved.exe_path)) {
-            std::println("MISSING exe: {}", std::string_view((char const*)resolved.exe_path.data,
-                                                             (size_t)resolved.exe_path.len));
-            failed++;
-            continue;
-        }
-        if (!file_exists(resolved.log_path)) {
-            std::println("MISSING log: {}", std::string_view((char const*)resolved.log_path.data,
-                                                             (size_t)resolved.log_path.len));
-            failed++;
-            continue;
-        }
-
-        TestResult result = harness_run_test(&harness, &resolved);
-        if (result.passed) {
-            std::println("PASS");
+        if (run_entry(&harness, entry, manifest_base)) {
             passed++;
         } else {
-            if (result.boot_error) {
-                std::println("FAIL (BIOS did not reach hook)");
-            } else if (result.load_error) {
-                std::println("FAIL (load error)");
-            } else if (result.timeout) {
-                std::println("FAIL (timeout)");
-            } else if (result.output_mismatch) {
-                std::println("FAIL (TTY output mismatch)");
-            } else {
-                std::println("FAIL");
-            }
-            std::println(stderr, "  pc={:08x} cause={:08x} epc={:08x} tty_len={}", machine->cpu.pc,
-                         machine->cpu.cop0[COP0_CAUSE], machine->cpu.cop0[COP0_EPC],
-                         harness.tty.len);
-            if (harness.tty.len > 0) {
-                std::println(
-                    stderr, "  tty: {}",
-                    std::string_view((char const*)harness.tty.data, (size_t)harness.tty.len));
-            }
             failed++;
         }
     }
 
     std::println("summary: {} ran, {} passed, {} failed", ran, passed, failed);
 
-    arena_destroy(scratch);
     arena_destroy(persistent);
 
     if (ran == 0) {

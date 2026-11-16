@@ -99,6 +99,18 @@ static inline iz align_up_to(iz value, iz align) {
     return remainder ? value + (align - remainder) : value;
 }
 
+// Byte-lane mask for a little-endian register access of `width` bytes.
+static inline u32 width_mask(u32 width) {
+    switch (width) {
+    case 1:
+        return 0xFFu;
+    case 2:
+        return 0xFFFFu;
+    default:
+        return 0xFFFFFFFFu;
+    }
+}
+
 // OS layer. Implemented once per platform in win32_base.cpp or
 // posix_base.cpp (CMake selects exactly one).
 

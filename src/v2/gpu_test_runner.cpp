@@ -1,4 +1,5 @@
 #include "base.h"
+#include "color.h"
 #include "gpu.h"
 #include "machine.h"
 #include "test_harness.h"
@@ -55,17 +56,6 @@ struct CompareResult {
 // quantization and texture-border flips that a display-transformed reference
 // cannot resolve.
 inline constexpr u32 COVERAGE_NOISE_PERCENT = 10; // 0.1%
-
-static Str path_dir(Str path) {
-    iz i = path.len;
-    while (i > 0 && path.data[i - 1] != '/' && path.data[i - 1] != '\\') {
-        i--;
-    }
-    if (i > 0) {
-        i--;
-    }
-    return str_take_head(path, i);
-}
 
 static void print_str(Str s) {
     std::print("{}", std::string_view((char const*)s.data, (size_t)s.len));
@@ -215,9 +205,9 @@ static void derive_image(Gpu const* gpu, u32 width, u32 height, u8* rgba) {
             u32 g = (color >> 5) & 0x1F;
             u32 b = (color >> 10) & 0x1F;
             u8* p = rgba + ((iz)y * (iz)width + x) * 4;
-            p[0] = (u8)((r << 3) | (r >> 2));
-            p[1] = (u8)((g << 3) | (g >> 2));
-            p[2] = (u8)((b << 3) | (b >> 2));
+            p[0] = (u8)expand5(r);
+            p[1] = (u8)expand5(g);
+            p[2] = (u8)expand5(b);
             p[3] = 255;
         }
     }
@@ -307,6 +297,109 @@ static void dump_image(Arena* arena, Str dir, Str name, u8 const* rgba, u32 widt
     }
 }
 
+// Runs one manifest entry end to end, prints its result line, and reports
+// whether it passed.
+static bool run_entry(Options const& options, Str base, GpuTestEntry const& entry,
+                      Machine* machine, Arena* scratch) {
+    Arena* persistent = machine->persistent;
+
+    std::print("[");
+    print_str(entry.name);
+    std::print("] ");
+
+    arena_clear(scratch);
+
+    Str exe_path = str_join(persistent, base, entry.exe_path);
+    Str ref_path = str_join(persistent, base, entry.reference_path);
+
+    if (!file_exists(exe_path)) {
+        std::print("FAIL (missing exe: ");
+        print_str(exe_path);
+        std::println(")");
+        return false;
+    }
+    if (!file_exists(ref_path)) {
+        std::print("FAIL (missing reference: ");
+        print_str(ref_path);
+        std::println(")");
+        return false;
+    }
+
+    Str data;
+    if (!file_read(persistent, exe_path, &data)) {
+        std::println("FAIL (read error)");
+        return false;
+    }
+
+    machine_reset(machine);
+    PsxExe exe{};
+    if (!psx_exe_load(machine, data, &exe)) {
+        std::println("FAIL (load error)");
+        return false;
+    }
+
+    for (u32 step = 0; step < options.budget; step++) {
+        machine_step(machine);
+    }
+
+    int ref_width = 0;
+    int ref_height = 0;
+    int channels = 0;
+    u8* reference =
+        stbi_load(str_to_cstr(persistent, ref_path), &ref_width, &ref_height, &channels, 4);
+    if (!reference) {
+        std::println("FAIL (reference image decode error)");
+        return false;
+    }
+
+    u32 width = (u32)ref_width;
+    u32 height = (u32)ref_height;
+    u32 region_x = options.region_set ? options.region_x : 0;
+    u32 region_y = options.region_set ? options.region_y : 0;
+    u32 region_w = options.region_set ? options.region_w : width;
+    u32 region_h = options.region_set ? options.region_h : height;
+
+    if (region_x + region_w > width || region_y + region_h > height || region_w == 0 ||
+        region_h == 0) {
+        std::println("FAIL (region outside reference {}x{})", width, height);
+        stbi_image_free(reference);
+        return false;
+    }
+
+    u8* derived = push_array(scratch, u8, (iz)width * (iz)height * 4);
+    derive_image(&machine->gpu, width, height, derived);
+
+    if (options.dump_dir.len > 0) {
+        u8* vram_rgba = push_array(scratch, u8, GPU_VRAM_PIXELS * 4);
+        derive_vram_image(&machine->gpu, vram_rgba);
+        Str vram_name = str_concat(persistent, entry.name, str_from_cstr("-vram"));
+        dump_image(persistent, options.dump_dir, vram_name, vram_rgba, GPU_VRAM_WIDTH,
+                   GPU_VRAM_HEIGHT);
+    }
+
+    CompareResult cmp =
+        compare_images(derived, width, height, reference, region_x, region_y, region_w, region_h,
+                       entry.coverage);
+    stbi_image_free(reference);
+
+    if (cmp.ok) {
+        if (cmp.tolerated > 0 || cmp.diff_count > 0) {
+            std::println("PASS ({} edge pixels tolerated, {} dark-end pixels ignored)",
+                         cmp.tolerated, cmp.diff_count);
+        } else {
+            std::println("PASS");
+        }
+        return true;
+    }
+
+    std::println("FAIL ({} pixels differ, first at {}, {})", cmp.diff_count, cmp.first_x,
+                 cmp.first_y);
+    if (options.dump_dir.len > 0) {
+        dump_image(persistent, options.dump_dir, entry.name, derived, width, height);
+    }
+    return false;
+}
+
 int main(int argc, char** argv) {
     Options options;
     int parsed = parse_args(argc, argv, &options);
@@ -318,6 +411,8 @@ int main(int argc, char** argv) {
     }
 
     Arena* persistent = arena_create(64 << 20);
+    // Runner-owned work arena for decoded images; cleared between tests, never
+    // handed to the machine.
     Arena* scratch = arena_create(16 << 20);
 
     Str manifest_data;
@@ -334,7 +429,7 @@ int main(int argc, char** argv) {
     }
 
     Str base = path_dir(options.manifest_path);
-    Machine* machine = machine_create(persistent, scratch, nullptr, 0);
+    Machine* machine = machine_create(persistent, nullptr, 0);
 
     iz ran = 0;
     iz passed = 0;
@@ -347,107 +442,11 @@ int main(int argc, char** argv) {
         }
 
         ran++;
-        std::print("[");
-        print_str(entry.name);
-        std::print("] ");
-
-        arena_clear(scratch);
-
-        Str exe_path = str_join(persistent, base, entry.exe_path);
-        Str ref_path = str_join(persistent, base, entry.reference_path);
-
-        if (!file_exists(exe_path)) {
-            std::print("FAIL (missing exe: ");
-            print_str(exe_path);
-            std::println(")");
-            failed++;
-            continue;
-        }
-        if (!file_exists(ref_path)) {
-            std::print("FAIL (missing reference: ");
-            print_str(ref_path);
-            std::println(")");
-            failed++;
-            continue;
-        }
-
-        Str data;
-        if (!file_read(persistent, exe_path, &data)) {
-            std::println("FAIL (read error)");
-            failed++;
-            continue;
-        }
-
-        machine_reset(machine);
-        PsxExe exe{};
-        if (!psx_exe_load(machine, data, &exe)) {
-            std::println("FAIL (load error)");
-            failed++;
-            continue;
-        }
-
-        for (u32 step = 0; step < options.budget; step++) {
-            machine_step(machine);
-        }
-
-        int ref_width = 0;
-        int ref_height = 0;
-        int channels = 0;
-        u8* reference =
-            stbi_load(str_to_cstr(persistent, ref_path), &ref_width, &ref_height, &channels, 4);
-        if (!reference) {
-            std::println("FAIL (reference image decode error)");
-            failed++;
-            continue;
-        }
-
-        u32 width = (u32)ref_width;
-        u32 height = (u32)ref_height;
-        u32 region_x = options.region_set ? options.region_x : 0;
-        u32 region_y = options.region_set ? options.region_y : 0;
-        u32 region_w = options.region_set ? options.region_w : width;
-        u32 region_h = options.region_set ? options.region_h : height;
-
-        if (region_x + region_w > width || region_y + region_h > height || region_w == 0 ||
-            region_h == 0) {
-            std::println("FAIL (region outside reference {}x{})", width, height);
-            stbi_image_free(reference);
-            failed++;
-            continue;
-        }
-
-        u8* derived = push_array(scratch, u8, (iz)width * (iz)height * 4);
-        derive_image(&machine->gpu, width, height, derived);
-
-        if (options.dump_dir.len > 0) {
-            u8* vram_rgba = push_array(scratch, u8, GPU_VRAM_PIXELS * 4);
-            derive_vram_image(&machine->gpu, vram_rgba);
-            Str vram_name = str_concat(persistent, entry.name, str_from_cstr("-vram"));
-            dump_image(persistent, options.dump_dir, vram_name, vram_rgba, GPU_VRAM_WIDTH,
-                       GPU_VRAM_HEIGHT);
-        }
-
-        CompareResult cmp = compare_images(derived, width, height, reference, region_x, region_y,
-                                           region_w, region_h, entry.coverage);
-        stbi_image_free(reference);
-
-        if (cmp.ok) {
-            if (cmp.tolerated > 0 || cmp.diff_count > 0) {
-                std::println("PASS ({} edge pixels tolerated, {} dark-end pixels ignored)",
-                             cmp.tolerated, cmp.diff_count);
-            } else {
-                std::println("PASS");
-            }
+        if (run_entry(options, base, entry, machine, scratch)) {
             passed++;
-            continue;
+        } else {
+            failed++;
         }
-
-        std::println("FAIL ({} pixels differ, first at {}, {})", cmp.diff_count, cmp.first_x,
-                     cmp.first_y);
-        if (options.dump_dir.len > 0) {
-            dump_image(persistent, options.dump_dir, entry.name, derived, width, height);
-        }
-        failed++;
     }
 
     std::println("summary: {} ran, {} passed, {} failed", ran, passed, failed);

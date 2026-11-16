@@ -1,7 +1,22 @@
 #include "test_harness.h"
 
+#include "machine.h"
+
+#include <cstring>
+
 static u32 read_u32le(u8 const* p) {
     return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
+}
+
+Str path_dir(Str path) {
+    iz i = path.len;
+    while (i > 0 && path.data[i - 1] != '/' && path.data[i - 1] != '\\') {
+        i--;
+    }
+    if (i > 0) {
+        i--;
+    }
+    return str_take_head(path, i);
 }
 
 bool psx_exe_load(Machine* machine, Str exe_data, PsxExe* out) {
@@ -85,16 +100,6 @@ bool manifest_load(TestManifest* manifest, Str manifest_data) {
             return false;
         }
         manifest->entries[manifest->count++] = entry;
-    }
-    return true;
-}
-
-bool manifest_validate(TestManifest* manifest) {
-    for (iz i = 0; i < manifest->count; i++) {
-        TestEntry* entry = &manifest->entries[i];
-        if (!file_exists(entry->exe_path) || !file_exists(entry->log_path)) {
-            return false;
-        }
     }
     return true;
 }

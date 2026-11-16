@@ -1,5 +1,7 @@
 #include "raster.h"
 
+#include "color.h"
+
 // The rasterizer targets the hardware frame buffer directly.
 // ps1_docs/gpu/video-memory-vram.md
 inline constexpr s32 RASTER_WIDTH = 1024;
@@ -46,7 +48,33 @@ struct TextureInfo {
     s32 offset_x;
     s32 offset_y;
     u32 depth;
-    bool aliased;
+};
+
+// One scanline worth of rasterizer state. Textured spans use the texture fields;
+// untextured spans ignore them.
+struct SpanParams {
+    u16* dst;
+    s32 count;
+    s32 x;
+    s32 y;
+    bool flat;
+    bool dither;
+    bool semi;
+    bool mask_set;
+    bool mask_check;
+    u32 semi_mode;
+    s32 r;
+    s32 g;
+    s32 b;
+    s32 dr;
+    s32 dg;
+    s32 db;
+    TextureInfo tex;
+    bool raw;
+    s32 u;
+    s32 v;
+    s32 du;
+    s32 dv;
 };
 
 static inline s32 clamp_s32(s32 value, s32 lo, s32 hi) {
@@ -114,28 +142,6 @@ static u16 sample_texel(TextureInfo const& tex, s32 u, s32 v) {
     s32 tx = (tex.page_x + u) & (RASTER_WIDTH - 1);
     s32 ty = (tex.page_y + v) & (RASTER_HEIGHT - 1);
     return tex.vram[(iz)ty * RASTER_WIDTH + tx];
-}
-
-static u32 expand5(u32 value) { return (value << 3) | (value >> 2); }
-
-// A texture page or CLUT may overlap the primitive's destination. The common
-// disjoint case is the vector-friendly path; the overlapping case keeps the
-// per-pixel read-before-write order.
-static bool texture_overlaps_dest(TextureInfo const& tex, s32 left, s32 top, s32 right,
-                                  s32 bottom) {
-    if (tex.page_x < right && tex.page_x + 256 > left && tex.page_y < bottom &&
-        tex.page_y + 256 > top) {
-        return true;
-    }
-    if (tex.depth < 2 && tex.clut_x < right && tex.clut_x + 256 > left && tex.clut_y < bottom &&
-        tex.clut_y + 1 > top) {
-        return true;
-    }
-    return false;
-}
-
-static u16 sample_texel_ordered(TextureInfo const& tex, s32 u, s32 v) {
-    return sample_texel(tex, u, v);
 }
 
 static bool edge_within_limits(RasterVertexEx const& a, RasterVertexEx const& b) {
@@ -279,47 +285,49 @@ static u16 blend_semi(u16 back, u16 front, u32 mode) {
     return (u16)(r | (g << 5) | (b << 10));
 }
 
-static void write_span_untextured(u16* dst, s32 count, bool flat, s32 r, s32 g, s32 b, s32 dr,
-                                  s32 dg, s32 db, bool dither, u32 x, u32 y, u32 semi_mode,
-                                  bool semi, bool mask_set, bool mask_check) {
-    for (s32 i = 0; i < count; i++) {
-        u32 cr = flat ? (u32)r : clamp_u8(r >> 8);
-        u32 cg = flat ? (u32)g : clamp_u8(g >> 8);
-        u32 cb = flat ? (u32)b : clamp_u8(b >> 8);
+static void write_span_untextured(SpanParams const& p) {
+    s32 r = p.r;
+    s32 g = p.g;
+    s32 b = p.b;
+    for (s32 i = 0; i < p.count; i++) {
+        u32 cr = p.flat ? (u32)r : clamp_u8(r >> 8);
+        u32 cg = p.flat ? (u32)g : clamp_u8(g >> 8);
+        u32 cb = p.flat ? (u32)b : clamp_u8(b >> 8);
 
-        if (dither) {
-            iz d = (iz)((y & 3) * 4 + ((x + (u32)i) & 3));
+        if (p.dither) {
+            iz d = (iz)((p.y & 3) * 4 + ((p.x + (u32)i) & 3));
             cr = clamp_u8((s32)cr + DITHER[d]);
             cg = clamp_u8((s32)cg + DITHER[d]);
             cb = clamp_u8((s32)cb + DITHER[d]);
         }
 
         u16 front = (u16)((cr >> 3) | ((cg >> 3) << 5) | ((cb >> 3) << 10));
-        u16 back = dst[i];
-        u16 out = semi ? blend_semi(back, front, semi_mode) : front;
-        if (mask_check) {
+        u16 back = p.dst[i];
+        u16 out = p.semi ? blend_semi(back, front, p.semi_mode) : front;
+        if (p.mask_check) {
             out = (back & 0x8000) ? back : out;
         }
-        if (mask_set) {
+        if (p.mask_set) {
             out |= 0x8000;
         }
-        dst[i] = out;
+        p.dst[i] = out;
 
-        r += dr;
-        g += dg;
-        b += db;
+        r += p.dr;
+        g += p.dg;
+        b += p.db;
     }
 }
 
-static void write_span_textured(u16* dst, s32 count, bool flat, s32 r, s32 g, s32 b, s32 dr,
-                                s32 dg, s32 db, s32 u, s32 v, s32 du, s32 dv,
-                                TextureInfo const& tex, bool raw, bool semi, u32 semi_mode,
-                                bool dither, u32 x, u32 y, bool mask_set, bool mask_check) {
-    for (s32 i = 0; i < count; i++) {
-        u16 texel = tex.aliased ? sample_texel_ordered(tex, u >> 8, v >> 8)
-                                : sample_texel(tex, u >> 8, v >> 8);
-        u += du;
-        v += dv;
+static void write_span_textured(SpanParams const& p) {
+    s32 r = p.r;
+    s32 g = p.g;
+    s32 b = p.b;
+    s32 u = p.u;
+    s32 v = p.v;
+    for (s32 i = 0; i < p.count; i++) {
+        u16 texel = sample_texel(p.tex, u >> 8, v >> 8);
+        u += p.du;
+        v += p.dv;
 
         if (texel == 0) {
             continue;
@@ -329,10 +337,10 @@ static void write_span_textured(u16* dst, s32 count, bool flat, s32 r, s32 g, s3
         u32 tg8 = expand5((texel >> 5) & 0x1F);
         u32 tb8 = expand5((texel >> 10) & 0x1F);
 
-        if (!raw) {
-            u32 cr = flat ? (u32)r : clamp_u8(r >> 8);
-            u32 cg = flat ? (u32)g : clamp_u8(g >> 8);
-            u32 cb = flat ? (u32)b : clamp_u8(b >> 8);
+        if (!p.raw) {
+            u32 cr = p.flat ? (u32)r : clamp_u8(r >> 8);
+            u32 cg = p.flat ? (u32)g : clamp_u8(g >> 8);
+            u32 cb = p.flat ? (u32)b : clamp_u8(b >> 8);
             tr8 = (tr8 * cr) >> 7;
             tg8 = (tg8 * cg) >> 7;
             tb8 = (tb8 * cb) >> 7;
@@ -347,30 +355,84 @@ static void write_span_textured(u16* dst, s32 count, bool flat, s32 r, s32 g, s3
             }
         }
 
-        if (dither) {
-            iz d = (iz)((y & 3) * 4 + ((x + (u32)i) & 3));
+        if (p.dither) {
+            iz d = (iz)((p.y & 3) * 4 + ((p.x + (u32)i) & 3));
             tr8 = clamp_u8((s32)tr8 + DITHER[d]);
             tg8 = clamp_u8((s32)tg8 + DITHER[d]);
             tb8 = clamp_u8((s32)tb8 + DITHER[d]);
         }
 
         u16 front = (u16)((tr8 >> 3) | ((tg8 >> 3) << 5) | ((tb8 >> 3) << 10));
-        bool apply_semi = semi && (texel & 0x8000) != 0;
-        u16 back = dst[i];
-        u16 out = apply_semi ? blend_semi(back, front, semi_mode) : front;
-        if (mask_check) {
+        bool apply_semi = p.semi && (texel & 0x8000) != 0;
+        u16 back = p.dst[i];
+        u16 out = apply_semi ? blend_semi(back, front, p.semi_mode) : front;
+        if (p.mask_check) {
             out = (back & 0x8000) ? back : out;
         }
-        if (mask_set) {
+        if (p.mask_set) {
             out |= 0x8000;
         } else {
             out |= texel & 0x8000;
         }
-        dst[i] = out;
+        p.dst[i] = out;
 
-        r += dr;
-        g += dg;
-        b += db;
+        r += p.dr;
+        g += p.dg;
+        b += p.db;
+    }
+}
+
+static void sort_vertices(RasterVertexEx* v) {
+    for (iz i = 0; i < 3; i++) {
+        for (iz j = i + 1; j < 3; j++) {
+            bool swap = v[j].y < v[i].y || (v[j].y == v[i].y && v[j].x < v[i].x);
+            if (swap) {
+                RasterVertexEx tmp = v[i];
+                v[i] = v[j];
+                v[j] = tmp;
+            }
+        }
+    }
+}
+
+// Emits one clipped scanline. `p` carries the primitive-wide flags and texture;
+// this fills in the interpolation start point for the span.
+static void draw_span(SpanParams p, Triangle const& tri, u16* dst, s32 left, s32 y, s32 count,
+                      bool textured, bool gouraud) {
+    p.dst = dst;
+    p.count = count;
+    p.x = left;
+    p.y = y;
+
+    if (gouraud) {
+        p.r = plane_value(tri.verts[0].r, tri.gr_dx, tri.gr_dy, left, y, tri.verts[0].x,
+                          tri.verts[0].y);
+        p.g = plane_value(tri.verts[0].g, tri.gg_dx, tri.gg_dy, left, y, tri.verts[0].x,
+                          tri.verts[0].y);
+        p.b = plane_value(tri.verts[0].b, tri.gb_dx, tri.gb_dy, left, y, tri.verts[0].x,
+                          tri.verts[0].y);
+        p.dr = tri.gr_dx;
+        p.dg = tri.gg_dx;
+        p.db = tri.gb_dx;
+    } else {
+        p.r = tri.verts[0].r;
+        p.g = tri.verts[0].g;
+        p.b = tri.verts[0].b;
+        p.dr = 0;
+        p.dg = 0;
+        p.db = 0;
+    }
+
+    if (textured) {
+        p.u = plane_value(tri.verts[0].u, tri.gu_dx, tri.gu_dy, left, y, tri.verts[0].x,
+                          tri.verts[0].y);
+        p.v = plane_value(tri.verts[0].v, tri.gv_dx, tri.gv_dy, left, y, tri.verts[0].x,
+                          tri.verts[0].y);
+        p.du = tri.gu_dx;
+        p.dv = tri.gv_dx;
+        write_span_textured(p);
+    } else {
+        write_span_untextured(p);
     }
 }
 
@@ -391,25 +453,10 @@ static void draw_triangle(u16* vram, RasterState const* state, RasterPrim const*
     TextureInfo tex{};
     if (textured) {
         tex = make_texture(vram, tpage, prim->clut, state->tex_window);
-        s32 min_x = min_s32(tri.verts[0].x, min_s32(tri.verts[1].x, tri.verts[2].x));
-        s32 max_x = max_s32(tri.verts[0].x, max_s32(tri.verts[1].x, tri.verts[2].x));
-        s32 min_y = min_s32(tri.verts[0].y, min_s32(tri.verts[1].y, tri.verts[2].y));
-        s32 max_y = max_s32(tri.verts[0].y, max_s32(tri.verts[1].y, tri.verts[2].y));
-        tex.aliased = texture_overlaps_dest(tex, min_x, min_y, max_x + 1, max_y + 1);
     }
 
     RasterVertexEx sorted[3] = {tri.verts[0], tri.verts[1], tri.verts[2]};
-    for (iz i = 0; i < 3; i++) {
-        for (iz j = i + 1; j < 3; j++) {
-            bool swap = sorted[j].y < sorted[i].y ||
-                        (sorted[j].y == sorted[i].y && sorted[j].x < sorted[i].x);
-            if (swap) {
-                RasterVertexEx tmp = sorted[i];
-                sorted[i] = sorted[j];
-                sorted[j] = tmp;
-            }
-        }
-    }
+    sort_vertices(sorted);
 
     s32 y0 = sorted[0].y;
     s32 y1 = sorted[1].y;
@@ -423,11 +470,20 @@ static void draw_triangle(u16* vram, RasterState const* state, RasterPrim const*
     s32 short2_dx = sorted[2].x - sorted[1].x;
 
     s32 y_begin = max_s32(y0, max_s32(state->area_top, 0));
-    s32 y_end =
-        min_s32(y2 - 1, min_s32(state->area_bottom, RASTER_HEIGHT - 1));
+    s32 y_end = min_s32(y2 - 1, min_s32(state->area_bottom, RASTER_HEIGHT - 1));
     if (y_begin > y_end) {
         return;
     }
+
+    SpanParams span{};
+    span.flat = !gouraud;
+    span.dither = dither;
+    span.semi = semi;
+    span.mask_set = state->mask_set != 0;
+    span.mask_check = state->mask_check != 0;
+    span.semi_mode = semi_mode;
+    span.raw = raw;
+    span.tex = tex;
 
     for (s32 y = y_begin; y <= y_end; y++) {
         s32 long_floor = edge_floor(sorted[0].x, y0, long_dx, y2 - y0, y);
@@ -450,49 +506,9 @@ static void draw_triangle(u16* vram, RasterState const* state, RasterPrim const*
         right = min_s32(right, min_s32(state->area_right + 1, RASTER_WIDTH));
 
         if (left < right) {
-            s32 count = right - left;
             u16* dst = vram + (iz)y * RASTER_WIDTH + left;
-
-            if (textured) {
-                s32 u = plane_value(tri.verts[0].u, tri.gu_dx, tri.gu_dy, left, y,
-                                    tri.verts[0].x, tri.verts[0].y);
-                s32 v = plane_value(tri.verts[0].v, tri.gv_dx, tri.gv_dy, left, y,
-                                    tri.verts[0].x, tri.verts[0].y);
-                if (!gouraud) {
-                    write_span_textured(dst, count, true, tri.verts[0].r, tri.verts[0].g,
-                                        tri.verts[0].b, 0, 0, 0, u, v, tri.gu_dx, tri.gv_dx,
-                                        tex, raw, semi, semi_mode, dither, (u32)left, (u32)y,
-                                        state->mask_set != 0, state->mask_check != 0);
-                } else {
-                    s32 r = plane_value(tri.verts[0].r, tri.gr_dx, tri.gr_dy, left, y,
-                                        tri.verts[0].x, tri.verts[0].y);
-                    s32 g = plane_value(tri.verts[0].g, tri.gg_dx, tri.gg_dy, left, y,
-                                        tri.verts[0].x, tri.verts[0].y);
-                    s32 b = plane_value(tri.verts[0].b, tri.gb_dx, tri.gb_dy, left, y,
-                                        tri.verts[0].x, tri.verts[0].y);
-                    write_span_textured(dst, count, false, r, g, b, tri.gr_dx, tri.gg_dx,
-                                        tri.gb_dx, u, v, tri.gu_dx, tri.gv_dx, tex, raw, semi,
-                                        semi_mode, dither, (u32)left, (u32)y,
-                                        state->mask_set != 0, state->mask_check != 0);
-                }
-            } else if (!gouraud) {
-                write_span_untextured(dst, count, true, tri.verts[0].r, tri.verts[0].g,
-                                      tri.verts[0].b, 0, 0, 0, dither, (u32)left, (u32)y,
-                                      semi_mode, semi, state->mask_set != 0,
-                                      state->mask_check != 0);
-            } else {
-                s32 r = plane_value(tri.verts[0].r, tri.gr_dx, tri.gr_dy, left, y, tri.verts[0].x,
-                                    tri.verts[0].y);
-                s32 g = plane_value(tri.verts[0].g, tri.gg_dx, tri.gg_dy, left, y, tri.verts[0].x,
-                                    tri.verts[0].y);
-                s32 b = plane_value(tri.verts[0].b, tri.gb_dx, tri.gb_dy, left, y, tri.verts[0].x,
-                                    tri.verts[0].y);
-                write_span_untextured(dst, count, false, r, g, b, tri.gr_dx, tri.gg_dx,
-                                      tri.gb_dx, dither, (u32)left, (u32)y, semi_mode, semi,
-                                      state->mask_set != 0, state->mask_check != 0);
-            }
+            draw_span(span, tri, dst, left, y, right - left, textured, gouraud);
         }
-
     }
 }
 
@@ -523,25 +539,39 @@ static void draw_rect(u16* vram, RasterState const* state, RasterPrim const* pri
     TextureInfo tex{};
     if (textured) {
         tex = make_texture(vram, tpage, prim->clut, state->tex_window);
-        tex.aliased = texture_overlaps_dest(tex, x0, y0, x0 + w, y0 + h);
     }
 
+    SpanParams span{};
+    span.flat = true;
+    span.dither = false;
+    span.semi = semi;
+    span.mask_set = state->mask_set != 0;
+    span.mask_check = state->mask_check != 0;
+    span.semi_mode = semi_mode;
+    span.raw = raw;
+    span.tex = tex;
+    span.r = prim->verts[0].r;
+    span.g = prim->verts[0].g;
+    span.b = prim->verts[0].b;
+    span.dr = 0;
+    span.dg = 0;
+    span.db = 0;
+
     for (s32 y = top; y < bottom; y++) {
-        u16* dst = vram + (iz)y * RASTER_WIDTH + left;
-        s32 count = right - left;
+        span.dst = vram + (iz)y * RASTER_WIDTH + left;
+        span.count = right - left;
+        span.x = left;
+        span.y = y;
         if (textured) {
             s32 u = (s32)prim->verts[0].u + (flip_x ? -(left - x0) : (left - x0));
             s32 v = (s32)prim->verts[0].v + (flip_y ? -(y - y0) : (y - y0));
-            write_span_textured(dst, count, true, prim->verts[0].r, prim->verts[0].g,
-                                prim->verts[0].b, 0, 0, 0, u << 8, v << 8,
-                                flip_x ? -256 : 256, 0, tex, raw, semi, semi_mode, false,
-                                (u32)left, (u32)y, state->mask_set != 0,
-                                state->mask_check != 0);
+            span.u = u << 8;
+            span.v = v << 8;
+            span.du = flip_x ? -256 : 256;
+            span.dv = 0;
+            write_span_textured(span);
         } else {
-            write_span_untextured(dst, count, true, prim->verts[0].r, prim->verts[0].g,
-                                  prim->verts[0].b, 0, 0, 0, false, (u32)left, (u32)y,
-                                  semi_mode, semi, state->mask_set != 0,
-                                  state->mask_check != 0);
+            write_span_untextured(span);
         }
     }
 }

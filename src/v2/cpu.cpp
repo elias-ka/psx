@@ -1,16 +1,25 @@
 #include "cpu.h"
 
-static inline u32 field_rs(u32 inst) { return (inst >> 21) & 31; }
+// Operand fields decoded once per instruction. Handlers read named fields
+// instead of shifting the instruction word at every use.
+struct InstFields {
+    u32 rs;
+    u32 rt;
+    u32 rd;
+    u32 sa;
+    u32 imm;    // raw 16-bit immediate
+    u32 target; // raw 26-bit jump target
+    u32 funct;  // low 6 bits: SPECIAL function or COP0 function
+};
 
-static inline u32 field_rt(u32 inst) { return (inst >> 16) & 31; }
+static inline InstFields decode_fields(u32 inst) {
+    return {
+        (inst >> 21) & 31u, (inst >> 16) & 31u, (inst >> 11) & 31u, (inst >> 6) & 31u,
+        inst & 0xFFFFu,     inst & 0x03FFFFFFu, inst & 0x3Fu,
+    };
+}
 
-static inline u32 field_rd(u32 inst) { return (inst >> 11) & 31; }
-
-static inline u32 field_sa(u32 inst) { return (inst >> 6) & 31; }
-
-static inline u32 field_imm(u32 inst) { return inst & 0xFFFF; }
-
-static inline u32 field_imm_se(u32 inst) { return (u32)(s32)(s16)field_imm(inst); }
+static inline u32 imm_se(InstFields f) { return (u32)(s32)(s16)f.imm; }
 
 static inline u32 get_gpr(Cpu* cpu, u32 index) { return cpu->gpr[index]; }
 
@@ -65,8 +74,8 @@ static void branch_set(Cpu* cpu, u32 target, bool take) {
     }
 }
 
-static u32 branch_target(Cpu* cpu, u32 inst) {
-    return cpu->current_pc + 4 + (field_imm_se(inst) << 2);
+static u32 branch_target(Cpu* cpu, InstFields f) {
+    return cpu->current_pc + 4 + (imm_se(f) << 2);
 }
 
 static bool load_mem(Cpu* cpu, Bus* bus, u32 addr, u32 width, bool sign, u32* out) {
@@ -154,73 +163,109 @@ static void queue_load(Cpu* cpu, u32 reg, u32 value) {
     cpu->pending_load.valid = true;
 }
 
-static void op_illegal(Cpu* cpu, Bus*, u32) { take_exception(cpu, EXC_RI, 0); }
+// The unaligned load/store instructions read one aligned word and merge the
+// addressed bytes with the register or memory value. `shift` is
+// (addr & 3) * 8. ps1_docs/cpu/cpuspecifications.md
+static bool read_aligned_word(Cpu* cpu, Bus* bus, u32 addr, u32* word) {
+    bus->fault = false;
+    *word = bus_read32(bus, addr & ~3u);
+    if (bus->fault) {
+        take_exception(cpu, EXC_DBE, addr);
+        return false;
+    }
+    return true;
+}
+
+// LWL/LWR merge into the value the destination register had before the load.
+static u32 load_merge_base(Cpu* cpu, u32 reg) {
+    return (cpu->previous_load.valid && cpu->previous_load.reg == reg) ? cpu->previous_load.value
+                                                                      : get_gpr(cpu, reg);
+}
+
+static u32 merge_lwl(u32 existing, u32 word, u32 shift) {
+    u32 mask = 0x00FFFFFFu >> shift;
+    return (existing & mask) | (word << (24 - shift));
+}
+
+static u32 merge_lwr(u32 existing, u32 word, u32 shift) {
+    u32 mask = 0xFFFFFF00u << (24 - shift);
+    return (existing & mask) | (word >> shift);
+}
+
+static u32 merge_swl(u32 word, u32 data, u32 shift) {
+    u32 mem_mask = 0xFFFFFF00u << shift;
+    return (word & mem_mask) | (data >> (24 - shift));
+}
+
+static u32 merge_swr(u32 word, u32 data, u32 shift) {
+    u32 mem_mask = 0x00FFFFFFu >> (24 - shift);
+    return (word & mem_mask) | (data << shift);
+}
+
+static void op_illegal(Cpu* cpu, Bus*, InstFields) { take_exception(cpu, EXC_RI, 0); }
 
 // SPECIAL
 
-static void sp_sll(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rd(inst), get_gpr(cpu, field_rt(inst)) << field_sa(inst));
+static void sp_sll(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rd, get_gpr(cpu, f.rt) << f.sa);
 }
 
-static void sp_srl(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rd(inst), get_gpr(cpu, field_rt(inst)) >> field_sa(inst));
+static void sp_srl(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rd, get_gpr(cpu, f.rt) >> f.sa);
 }
 
-static void sp_sra(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rd(inst), (u32)((s32)get_gpr(cpu, field_rt(inst)) >> field_sa(inst)));
+static void sp_sra(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rd, (u32)((s32)get_gpr(cpu, f.rt) >> f.sa));
 }
 
-static void sp_sllv(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rd(inst),
-            get_gpr(cpu, field_rt(inst)) << (get_gpr(cpu, field_rs(inst)) & 31));
+static void sp_sllv(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rd, get_gpr(cpu, f.rt) << (get_gpr(cpu, f.rs) & 31));
 }
 
-static void sp_srlv(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rd(inst),
-            get_gpr(cpu, field_rt(inst)) >> (get_gpr(cpu, field_rs(inst)) & 31));
+static void sp_srlv(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rd, get_gpr(cpu, f.rt) >> (get_gpr(cpu, f.rs) & 31));
 }
 
-static void sp_srav(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rd(inst),
-            (u32)((s32)get_gpr(cpu, field_rt(inst)) >> (get_gpr(cpu, field_rs(inst)) & 31)));
+static void sp_srav(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rd, (u32)((s32)get_gpr(cpu, f.rt) >> (get_gpr(cpu, f.rs) & 31)));
 }
 
-static void sp_jr(Cpu* cpu, Bus*, u32 inst) { branch_set(cpu, get_gpr(cpu, field_rs(inst)), true); }
+static void sp_jr(Cpu* cpu, Bus*, InstFields f) { branch_set(cpu, get_gpr(cpu, f.rs), true); }
 
-static void sp_jalr(Cpu* cpu, Bus*, u32 inst) {
-    u32 target = get_gpr(cpu, field_rs(inst));
-    set_gpr(cpu, field_rd(inst), cpu->current_pc + 8);
+static void sp_jalr(Cpu* cpu, Bus*, InstFields f) {
+    u32 target = get_gpr(cpu, f.rs);
+    set_gpr(cpu, f.rd, cpu->current_pc + 8);
     branch_set(cpu, target, true);
 }
 
-static void sp_syscall(Cpu* cpu, Bus*, u32) { take_exception(cpu, EXC_SYS, 0); }
+static void sp_syscall(Cpu* cpu, Bus*, InstFields) { take_exception(cpu, EXC_SYS, 0); }
 
-static void sp_break(Cpu* cpu, Bus*, u32) { take_exception(cpu, EXC_BP, 0); }
+static void sp_break(Cpu* cpu, Bus*, InstFields) { take_exception(cpu, EXC_BP, 0); }
 
-static void sp_mfhi(Cpu* cpu, Bus*, u32 inst) { set_gpr(cpu, field_rd(inst), cpu->hi); }
+static void sp_mfhi(Cpu* cpu, Bus*, InstFields f) { set_gpr(cpu, f.rd, cpu->hi); }
 
-static void sp_mthi(Cpu* cpu, Bus*, u32 inst) { cpu->hi = get_gpr(cpu, field_rs(inst)); }
+static void sp_mthi(Cpu* cpu, Bus*, InstFields f) { cpu->hi = get_gpr(cpu, f.rs); }
 
-static void sp_mflo(Cpu* cpu, Bus*, u32 inst) { set_gpr(cpu, field_rd(inst), cpu->lo); }
+static void sp_mflo(Cpu* cpu, Bus*, InstFields f) { set_gpr(cpu, f.rd, cpu->lo); }
 
-static void sp_mtlo(Cpu* cpu, Bus*, u32 inst) { cpu->lo = get_gpr(cpu, field_rs(inst)); }
+static void sp_mtlo(Cpu* cpu, Bus*, InstFields f) { cpu->lo = get_gpr(cpu, f.rs); }
 
-static void sp_mult(Cpu* cpu, Bus*, u32 inst) {
-    s64 value = (s64)(s32)get_gpr(cpu, field_rs(inst)) * (s64)(s32)get_gpr(cpu, field_rt(inst));
+static void sp_mult(Cpu* cpu, Bus*, InstFields f) {
+    s64 value = (s64)(s32)get_gpr(cpu, f.rs) * (s64)(s32)get_gpr(cpu, f.rt);
     u64 bits = (u64)value;
     cpu->lo = (u32)bits;
     cpu->hi = (u32)(bits >> 32);
 }
 
-static void sp_multu(Cpu* cpu, Bus*, u32 inst) {
-    u64 value = (u64)get_gpr(cpu, field_rs(inst)) * (u64)get_gpr(cpu, field_rt(inst));
+static void sp_multu(Cpu* cpu, Bus*, InstFields f) {
+    u64 value = (u64)get_gpr(cpu, f.rs) * (u64)get_gpr(cpu, f.rt);
     cpu->lo = (u32)value;
     cpu->hi = (u32)(value >> 32);
 }
 
-static void sp_div(Cpu* cpu, Bus*, u32 inst) {
-    s32 numerator = (s32)get_gpr(cpu, field_rs(inst));
-    s32 denominator = (s32)get_gpr(cpu, field_rt(inst));
+static void sp_div(Cpu* cpu, Bus*, InstFields f) {
+    s32 numerator = (s32)get_gpr(cpu, f.rs);
+    s32 denominator = (s32)get_gpr(cpu, f.rt);
     if (denominator == 0) {
         cpu->lo = numerator < 0 ? 1u : 0xFFFFFFFFu;
         cpu->hi = (u32)numerator;
@@ -233,9 +278,9 @@ static void sp_div(Cpu* cpu, Bus*, u32 inst) {
     }
 }
 
-static void sp_divu(Cpu* cpu, Bus*, u32 inst) {
-    u32 numerator = get_gpr(cpu, field_rs(inst));
-    u32 denominator = get_gpr(cpu, field_rt(inst));
+static void sp_divu(Cpu* cpu, Bus*, InstFields f) {
+    u32 numerator = get_gpr(cpu, f.rs);
+    u32 denominator = get_gpr(cpu, f.rt);
     if (denominator == 0) {
         cpu->lo = 0xFFFFFFFFu;
         cpu->hi = numerator;
@@ -245,59 +290,57 @@ static void sp_divu(Cpu* cpu, Bus*, u32 inst) {
     }
 }
 
-static void sp_add(Cpu* cpu, Bus*, u32 inst) {
-    s64 value = (s64)(s32)get_gpr(cpu, field_rs(inst)) + (s64)(s32)get_gpr(cpu, field_rt(inst));
+static void sp_add(Cpu* cpu, Bus*, InstFields f) {
+    s64 value = (s64)(s32)get_gpr(cpu, f.rs) + (s64)(s32)get_gpr(cpu, f.rt);
     if (value > 0x7FFFFFFFll || value < -0x80000000ll) {
         take_exception(cpu, EXC_OVF, 0);
         return;
     }
-    set_gpr(cpu, field_rd(inst), (u32)value);
+    set_gpr(cpu, f.rd, (u32)value);
 }
 
-static void sp_addu(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rd(inst), get_gpr(cpu, field_rs(inst)) + get_gpr(cpu, field_rt(inst)));
+static void sp_addu(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rd, get_gpr(cpu, f.rs) + get_gpr(cpu, f.rt));
 }
 
-static void sp_sub(Cpu* cpu, Bus*, u32 inst) {
-    s64 value = (s64)(s32)get_gpr(cpu, field_rs(inst)) - (s64)(s32)get_gpr(cpu, field_rt(inst));
+static void sp_sub(Cpu* cpu, Bus*, InstFields f) {
+    s64 value = (s64)(s32)get_gpr(cpu, f.rs) - (s64)(s32)get_gpr(cpu, f.rt);
     if (value > 0x7FFFFFFFll || value < -0x80000000ll) {
         take_exception(cpu, EXC_OVF, 0);
         return;
     }
-    set_gpr(cpu, field_rd(inst), (u32)value);
+    set_gpr(cpu, f.rd, (u32)value);
 }
 
-static void sp_subu(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rd(inst), get_gpr(cpu, field_rs(inst)) - get_gpr(cpu, field_rt(inst)));
+static void sp_subu(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rd, get_gpr(cpu, f.rs) - get_gpr(cpu, f.rt));
 }
 
-static void sp_and(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rd(inst), get_gpr(cpu, field_rs(inst)) & get_gpr(cpu, field_rt(inst)));
+static void sp_and(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rd, get_gpr(cpu, f.rs) & get_gpr(cpu, f.rt));
 }
 
-static void sp_or(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rd(inst), get_gpr(cpu, field_rs(inst)) | get_gpr(cpu, field_rt(inst)));
+static void sp_or(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rd, get_gpr(cpu, f.rs) | get_gpr(cpu, f.rt));
 }
 
-static void sp_xor(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rd(inst), get_gpr(cpu, field_rs(inst)) ^ get_gpr(cpu, field_rt(inst)));
+static void sp_xor(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rd, get_gpr(cpu, f.rs) ^ get_gpr(cpu, f.rt));
 }
 
-static void sp_nor(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rd(inst), ~(get_gpr(cpu, field_rs(inst)) | get_gpr(cpu, field_rt(inst))));
+static void sp_nor(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rd, ~(get_gpr(cpu, f.rs) | get_gpr(cpu, f.rt)));
 }
 
-static void sp_slt(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rd(inst),
-            (s32)get_gpr(cpu, field_rs(inst)) < (s32)get_gpr(cpu, field_rt(inst)) ? 1u : 0u);
+static void sp_slt(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rd, (s32)get_gpr(cpu, f.rs) < (s32)get_gpr(cpu, f.rt) ? 1u : 0u);
 }
 
-static void sp_sltu(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rd(inst),
-            get_gpr(cpu, field_rs(inst)) < get_gpr(cpu, field_rt(inst)) ? 1u : 0u);
+static void sp_sltu(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rd, get_gpr(cpu, f.rs) < get_gpr(cpu, f.rt) ? 1u : 0u);
 }
 
-using CpuOp = void (*)(Cpu*, Bus*, u32);
+using CpuOp = void (*)(Cpu*, Bus*, InstFields);
 
 static CpuOp const SPECIAL[64] = {
     sp_sll,  nullptr, sp_srl,     sp_sra,   sp_sllv, nullptr,  sp_srlv, sp_srav, sp_jr,   sp_jalr,
@@ -309,54 +352,54 @@ static CpuOp const SPECIAL[64] = {
     nullptr, nullptr, nullptr,    nullptr,
 };
 
-static void op_special(Cpu* cpu, Bus* bus, u32 inst) {
-    CpuOp op = SPECIAL[inst & 0x3F];
+static void op_special(Cpu* cpu, Bus* bus, InstFields f) {
+    CpuOp op = SPECIAL[f.funct];
     if (op) {
-        op(cpu, bus, inst);
+        op(cpu, bus, f);
     } else {
-        op_illegal(cpu, bus, inst);
+        op_illegal(cpu, bus, f);
     }
 }
 
 // Branches and jumps
 
-static void op_j(Cpu* cpu, Bus*, u32 inst) {
-    u32 target = ((cpu->current_pc + 4) & 0xF0000000u) | ((inst & 0x03FFFFFFu) << 2);
+static void op_j(Cpu* cpu, Bus*, InstFields f) {
+    u32 target = ((cpu->current_pc + 4) & 0xF0000000u) | (f.target << 2);
     branch_set(cpu, target, true);
 }
 
-static void op_jal(Cpu* cpu, Bus*, u32 inst) {
-    u32 target = ((cpu->current_pc + 4) & 0xF0000000u) | ((inst & 0x03FFFFFFu) << 2);
+static void op_jal(Cpu* cpu, Bus*, InstFields f) {
+    u32 target = ((cpu->current_pc + 4) & 0xF0000000u) | (f.target << 2);
     set_gpr(cpu, 31, cpu->current_pc + 8);
     branch_set(cpu, target, true);
 }
 
-static void op_beq(Cpu* cpu, Bus*, u32 inst) {
-    bool take = get_gpr(cpu, field_rs(inst)) == get_gpr(cpu, field_rt(inst));
-    branch_set(cpu, branch_target(cpu, inst), take);
+static void op_beq(Cpu* cpu, Bus*, InstFields f) {
+    bool take = get_gpr(cpu, f.rs) == get_gpr(cpu, f.rt);
+    branch_set(cpu, branch_target(cpu, f), take);
 }
 
-static void op_bne(Cpu* cpu, Bus*, u32 inst) {
-    bool take = get_gpr(cpu, field_rs(inst)) != get_gpr(cpu, field_rt(inst));
-    branch_set(cpu, branch_target(cpu, inst), take);
+static void op_bne(Cpu* cpu, Bus*, InstFields f) {
+    bool take = get_gpr(cpu, f.rs) != get_gpr(cpu, f.rt);
+    branch_set(cpu, branch_target(cpu, f), take);
 }
 
-static void ri_bltz(Cpu* cpu, Bus*, u32 inst) {
-    branch_set(cpu, branch_target(cpu, inst), (s32)get_gpr(cpu, field_rs(inst)) < 0);
+static void ri_bltz(Cpu* cpu, Bus*, InstFields f) {
+    branch_set(cpu, branch_target(cpu, f), (s32)get_gpr(cpu, f.rs) < 0);
 }
 
-static void ri_bgez(Cpu* cpu, Bus*, u32 inst) {
-    branch_set(cpu, branch_target(cpu, inst), (s32)get_gpr(cpu, field_rs(inst)) >= 0);
+static void ri_bgez(Cpu* cpu, Bus*, InstFields f) {
+    branch_set(cpu, branch_target(cpu, f), (s32)get_gpr(cpu, f.rs) >= 0);
 }
 
-static void ri_bltzal(Cpu* cpu, Bus*, u32 inst) {
+static void ri_bltzal(Cpu* cpu, Bus*, InstFields f) {
     set_gpr(cpu, 31, cpu->current_pc + 8);
-    branch_set(cpu, branch_target(cpu, inst), (s32)get_gpr(cpu, field_rs(inst)) < 0);
+    branch_set(cpu, branch_target(cpu, f), (s32)get_gpr(cpu, f.rs) < 0);
 }
 
-static void ri_bgezal(Cpu* cpu, Bus*, u32 inst) {
+static void ri_bgezal(Cpu* cpu, Bus*, InstFields f) {
     set_gpr(cpu, 31, cpu->current_pc + 8);
-    branch_set(cpu, branch_target(cpu, inst), (s32)get_gpr(cpu, field_rs(inst)) >= 0);
+    branch_set(cpu, branch_target(cpu, f), (s32)get_gpr(cpu, f.rs) >= 0);
 }
 
 static CpuOp const REGIMM[32] = {
@@ -366,186 +409,159 @@ static CpuOp const REGIMM[32] = {
     nullptr,   nullptr,   nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
 };
 
-static void op_regimm(Cpu* cpu, Bus* bus, u32 inst) {
-    CpuOp op = REGIMM[field_rt(inst)];
+static void op_regimm(Cpu* cpu, Bus* bus, InstFields f) {
+    CpuOp op = REGIMM[f.rt];
     if (op) {
-        op(cpu, bus, inst);
+        op(cpu, bus, f);
     } else {
-        op_illegal(cpu, bus, inst);
+        op_illegal(cpu, bus, f);
     }
 }
 
-static void op_blez(Cpu* cpu, Bus*, u32 inst) {
-    branch_set(cpu, branch_target(cpu, inst), (s32)get_gpr(cpu, field_rs(inst)) <= 0);
+static void op_blez(Cpu* cpu, Bus*, InstFields f) {
+    branch_set(cpu, branch_target(cpu, f), (s32)get_gpr(cpu, f.rs) <= 0);
 }
 
-static void op_bgtz(Cpu* cpu, Bus*, u32 inst) {
-    branch_set(cpu, branch_target(cpu, inst), (s32)get_gpr(cpu, field_rs(inst)) > 0);
+static void op_bgtz(Cpu* cpu, Bus*, InstFields f) {
+    branch_set(cpu, branch_target(cpu, f), (s32)get_gpr(cpu, f.rs) > 0);
 }
 
 // Immediate
 
-static void op_addi(Cpu* cpu, Bus*, u32 inst) {
-    s64 value = (s64)(s32)get_gpr(cpu, field_rs(inst)) + (s64)(s32)field_imm_se(inst);
+static void op_addi(Cpu* cpu, Bus*, InstFields f) {
+    s64 value = (s64)(s32)get_gpr(cpu, f.rs) + (s64)(s32)(s16)f.imm;
     if (value > 0x7FFFFFFFll || value < -0x80000000ll) {
         take_exception(cpu, EXC_OVF, 0);
         return;
     }
-    set_gpr(cpu, field_rt(inst), (u32)value);
+    set_gpr(cpu, f.rt, (u32)value);
 }
 
-static void op_addiu(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rt(inst), get_gpr(cpu, field_rs(inst)) + field_imm_se(inst));
+static void op_addiu(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rt, get_gpr(cpu, f.rs) + imm_se(f));
 }
 
-static void op_slti(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rt(inst),
-            (s32)get_gpr(cpu, field_rs(inst)) < (s32)field_imm_se(inst) ? 1u : 0u);
+static void op_slti(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rt, (s32)get_gpr(cpu, f.rs) < (s32)imm_se(f) ? 1u : 0u);
 }
 
-static void op_sltiu(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rt(inst), get_gpr(cpu, field_rs(inst)) < field_imm_se(inst) ? 1u : 0u);
+static void op_sltiu(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rt, get_gpr(cpu, f.rs) < imm_se(f) ? 1u : 0u);
 }
 
-static void op_andi(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rt(inst), get_gpr(cpu, field_rs(inst)) & field_imm(inst));
+static void op_andi(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rt, get_gpr(cpu, f.rs) & f.imm);
 }
 
-static void op_ori(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rt(inst), get_gpr(cpu, field_rs(inst)) | field_imm(inst));
+static void op_ori(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rt, get_gpr(cpu, f.rs) | f.imm);
 }
 
-static void op_xori(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rt(inst), get_gpr(cpu, field_rs(inst)) ^ field_imm(inst));
+static void op_xori(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rt, get_gpr(cpu, f.rs) ^ f.imm);
 }
 
-static void op_lui(Cpu* cpu, Bus*, u32 inst) {
-    set_gpr(cpu, field_rt(inst), field_imm(inst) << 16);
+static void op_lui(Cpu* cpu, Bus*, InstFields f) {
+    set_gpr(cpu, f.rt, f.imm << 16);
 }
 
 // Loads
 
-static void op_lb(Cpu* cpu, Bus* bus, u32 inst) {
-    u32 addr = get_gpr(cpu, field_rs(inst)) + field_imm_se(inst);
+static void op_lb(Cpu* cpu, Bus* bus, InstFields f) {
+    u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
     u32 value = 0;
     if (load_mem(cpu, bus, addr, 1, true, &value)) {
-        queue_load(cpu, field_rt(inst), value);
+        queue_load(cpu, f.rt, value);
     }
 }
 
-static void op_lh(Cpu* cpu, Bus* bus, u32 inst) {
-    u32 addr = get_gpr(cpu, field_rs(inst)) + field_imm_se(inst);
+static void op_lh(Cpu* cpu, Bus* bus, InstFields f) {
+    u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
     u32 value = 0;
     if (load_mem(cpu, bus, addr, 2, true, &value)) {
-        queue_load(cpu, field_rt(inst), value);
+        queue_load(cpu, f.rt, value);
     }
 }
 
-static void op_lw(Cpu* cpu, Bus* bus, u32 inst) {
-    u32 addr = get_gpr(cpu, field_rs(inst)) + field_imm_se(inst);
+static void op_lw(Cpu* cpu, Bus* bus, InstFields f) {
+    u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
     u32 value = 0;
     if (load_mem(cpu, bus, addr, 4, false, &value)) {
-        queue_load(cpu, field_rt(inst), value);
+        queue_load(cpu, f.rt, value);
     }
 }
 
-static void op_lbu(Cpu* cpu, Bus* bus, u32 inst) {
-    u32 addr = get_gpr(cpu, field_rs(inst)) + field_imm_se(inst);
+static void op_lbu(Cpu* cpu, Bus* bus, InstFields f) {
+    u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
     u32 value = 0;
     if (load_mem(cpu, bus, addr, 1, false, &value)) {
-        queue_load(cpu, field_rt(inst), value);
+        queue_load(cpu, f.rt, value);
     }
 }
 
-static void op_lhu(Cpu* cpu, Bus* bus, u32 inst) {
-    u32 addr = get_gpr(cpu, field_rs(inst)) + field_imm_se(inst);
+static void op_lhu(Cpu* cpu, Bus* bus, InstFields f) {
+    u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
     u32 value = 0;
     if (load_mem(cpu, bus, addr, 2, false, &value)) {
-        queue_load(cpu, field_rt(inst), value);
+        queue_load(cpu, f.rt, value);
     }
 }
 
-static void op_lwl(Cpu* cpu, Bus* bus, u32 inst) {
-    u32 addr = get_gpr(cpu, field_rs(inst)) + field_imm_se(inst);
-    u32 aligned = addr & ~3u;
-    bus->fault = false;
-    u32 word = bus_read32(bus, aligned);
-    if (bus->fault) {
-        take_exception(cpu, EXC_DBE, addr);
+static void op_lwl(Cpu* cpu, Bus* bus, InstFields f) {
+    u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
+    u32 word = 0;
+    if (!read_aligned_word(cpu, bus, addr, &word)) {
         return;
     }
-    u32 shift = (addr & 3u) * 8;
-    u32 mask = 0x00FFFFFFu >> shift;
-    u32 existing = (cpu->previous_load.valid && cpu->previous_load.reg == field_rt(inst))
-                       ? cpu->previous_load.value
-                       : get_gpr(cpu, field_rt(inst));
-    u32 value = (existing & mask) | (word << (24 - shift));
-    queue_load(cpu, field_rt(inst), value);
+    u32 value = merge_lwl(load_merge_base(cpu, f.rt), word, (addr & 3u) * 8);
+    queue_load(cpu, f.rt, value);
 }
 
-static void op_lwr(Cpu* cpu, Bus* bus, u32 inst) {
-    u32 addr = get_gpr(cpu, field_rs(inst)) + field_imm_se(inst);
-    u32 aligned = addr & ~3u;
-    bus->fault = false;
-    u32 word = bus_read32(bus, aligned);
-    if (bus->fault) {
-        take_exception(cpu, EXC_DBE, addr);
+static void op_lwr(Cpu* cpu, Bus* bus, InstFields f) {
+    u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
+    u32 word = 0;
+    if (!read_aligned_word(cpu, bus, addr, &word)) {
         return;
     }
-    u32 shift = (addr & 3u) * 8;
-    u32 mask = 0xFFFFFF00u << (24 - shift);
-    u32 existing = (cpu->previous_load.valid && cpu->previous_load.reg == field_rt(inst))
-                       ? cpu->previous_load.value
-                       : get_gpr(cpu, field_rt(inst));
-    u32 value = (existing & mask) | (word >> shift);
-    queue_load(cpu, field_rt(inst), value);
+    u32 value = merge_lwr(load_merge_base(cpu, f.rt), word, (addr & 3u) * 8);
+    queue_load(cpu, f.rt, value);
 }
 
 // Stores
 
-static void op_sb(Cpu* cpu, Bus* bus, u32 inst) {
-    u32 addr = get_gpr(cpu, field_rs(inst)) + field_imm_se(inst);
-    store_mem(cpu, bus, addr, 1, get_gpr(cpu, field_rt(inst)));
+static void op_sb(Cpu* cpu, Bus* bus, InstFields f) {
+    u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
+    store_mem(cpu, bus, addr, 1, get_gpr(cpu, f.rt));
 }
 
-static void op_sh(Cpu* cpu, Bus* bus, u32 inst) {
-    u32 addr = get_gpr(cpu, field_rs(inst)) + field_imm_se(inst);
-    store_mem(cpu, bus, addr, 2, get_gpr(cpu, field_rt(inst)));
+static void op_sh(Cpu* cpu, Bus* bus, InstFields f) {
+    u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
+    store_mem(cpu, bus, addr, 2, get_gpr(cpu, f.rt));
 }
 
-static void op_sw(Cpu* cpu, Bus* bus, u32 inst) {
-    u32 addr = get_gpr(cpu, field_rs(inst)) + field_imm_se(inst);
-    store_mem(cpu, bus, addr, 4, get_gpr(cpu, field_rt(inst)));
+static void op_sw(Cpu* cpu, Bus* bus, InstFields f) {
+    u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
+    store_mem(cpu, bus, addr, 4, get_gpr(cpu, f.rt));
 }
 
-static void op_swl(Cpu* cpu, Bus* bus, u32 inst) {
-    u32 addr = get_gpr(cpu, field_rs(inst)) + field_imm_se(inst);
-    u32 aligned = addr & ~3u;
-    bus->fault = false;
-    u32 word = bus_read32(bus, aligned);
-    if (bus->fault) {
-        take_exception(cpu, EXC_DBE, addr);
+static void op_swl(Cpu* cpu, Bus* bus, InstFields f) {
+    u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
+    u32 word = 0;
+    if (!read_aligned_word(cpu, bus, addr, &word)) {
         return;
     }
-    u32 shift = (addr & 3u) * 8;
-    u32 mem_mask = 0xFFFFFF00u << shift;
-    u32 new_word = (word & mem_mask) | (get_gpr(cpu, field_rt(inst)) >> (24 - shift));
-    store_mem(cpu, bus, aligned, 4, new_word);
+    u32 new_word = merge_swl(word, get_gpr(cpu, f.rt), (addr & 3u) * 8);
+    store_mem(cpu, bus, addr & ~3u, 4, new_word);
 }
 
-static void op_swr(Cpu* cpu, Bus* bus, u32 inst) {
-    u32 addr = get_gpr(cpu, field_rs(inst)) + field_imm_se(inst);
-    u32 aligned = addr & ~3u;
-    bus->fault = false;
-    u32 word = bus_read32(bus, aligned);
-    if (bus->fault) {
-        take_exception(cpu, EXC_DBE, addr);
+static void op_swr(Cpu* cpu, Bus* bus, InstFields f) {
+    u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
+    u32 word = 0;
+    if (!read_aligned_word(cpu, bus, addr, &word)) {
         return;
     }
-    u32 shift = (addr & 3u) * 8;
-    u32 mem_mask = 0x00FFFFFFu >> (24 - shift);
-    u32 new_word = (word & mem_mask) | (get_gpr(cpu, field_rt(inst)) << shift);
-    store_mem(cpu, bus, aligned, 4, new_word);
+    u32 new_word = merge_swr(word, get_gpr(cpu, f.rt), (addr & 3u) * 8);
+    store_mem(cpu, bus, addr & ~3u, 4, new_word);
 }
 
 // Coprocessors
@@ -555,19 +571,16 @@ static bool cop_enabled(Cpu* cpu, u32 index) {
     return (cpu->cop0[COP0_SR] & bit) != 0;
 }
 
-static void op_cop0(Cpu* cpu, Bus*, u32 inst) {
-    u32 rs = field_rs(inst);
-    u32 rt = field_rt(inst);
-    u32 rd = field_rd(inst);
-    switch (rs) {
+static void op_cop0(Cpu* cpu, Bus*, InstFields f) {
+    switch (f.rs) {
     case 0:
-        set_gpr(cpu, rt, cpu->cop0[rd]);
+        set_gpr(cpu, f.rt, cpu->cop0[f.rd]);
         break;
     case 4:
-        cpu->cop0[rd] = get_gpr(cpu, rt);
+        cpu->cop0[f.rd] = get_gpr(cpu, f.rt);
         break;
     case 16:
-        if ((inst & 0x3F) == 0x10) {
+        if (f.funct == 0x10) {
             u32 sr = cpu->cop0[COP0_SR];
             cpu->cop0[COP0_SR] = (sr & ~0x0Fu) | ((sr >> 2) & 0x0Fu);
         } else {
@@ -580,81 +593,72 @@ static void op_cop0(Cpu* cpu, Bus*, u32 inst) {
     }
 }
 
-static void cop_move(Cpu* cpu, u32 index, u32 inst, bool to_cop) {
+static void cop_move(Cpu* cpu, u32 index, InstFields f, bool to_cop) {
     if (!cop_enabled(cpu, index)) {
         take_exception(cpu, EXC_CPU, 0);
         return;
     }
-    u32 rt = field_rt(inst);
-    u32 rd = field_rd(inst);
     if (to_cop) {
         if (index == 2) {
-            cpu->cop2[rd] = get_gpr(cpu, rt);
+            cpu->cop2[f.rd] = get_gpr(cpu, f.rt);
         }
     } else {
-        set_gpr(cpu, rt, index == 2 ? cpu->cop2[rd] : 0);
+        set_gpr(cpu, f.rt, index == 2 ? cpu->cop2[f.rd] : 0);
     }
 }
 
-static void op_cop1(Cpu* cpu, Bus*, u32 inst) {
-    u32 rs = field_rs(inst);
+static void op_cop1(Cpu* cpu, Bus*, InstFields f) {
     if (!cop_enabled(cpu, 1)) {
         take_exception(cpu, EXC_CPU, 0);
         return;
     }
-    if (rs == 0) {
-        set_gpr(cpu, field_rt(inst), 0);
+    if (f.rs == 0) {
+        set_gpr(cpu, f.rt, 0);
     }
 }
 
-static void op_cop2(Cpu* cpu, Bus*, u32 inst) {
-    u32 rs = field_rs(inst);
+static void op_cop2(Cpu* cpu, Bus*, InstFields f) {
     if (!cop_enabled(cpu, 2)) {
         take_exception(cpu, EXC_CPU, 0);
         return;
     }
-    if (rs == 0) {
-        cop_move(cpu, 2, inst, false);
-    } else if (rs == 4) {
-        cop_move(cpu, 2, inst, true);
+    if (f.rs == 0) {
+        cop_move(cpu, 2, f, false);
+    } else if (f.rs == 4) {
+        cop_move(cpu, 2, f, true);
     }
 }
 
-static void op_cop3(Cpu* cpu, Bus*, u32 inst) {
-    u32 rs = field_rs(inst);
+static void op_cop3(Cpu* cpu, Bus*, InstFields f) {
     if (!cop_enabled(cpu, 3)) {
         take_exception(cpu, EXC_CPU, 0);
         return;
     }
-    if (rs == 0) {
-        set_gpr(cpu, field_rt(inst), 0);
+    if (f.rs == 0) {
+        set_gpr(cpu, f.rt, 0);
     }
 }
 
-static void op_lwc(Cpu* cpu, Bus*, u32 inst, u32 index) {
+static void op_lwc(Cpu* cpu, Bus*, InstFields, u32 index) {
     if (!cop_enabled(cpu, index)) {
         take_exception(cpu, EXC_CPU, 0);
-        return;
     }
-    (void)inst;
 }
 
-static void op_swc(Cpu* cpu, Bus*, u32 inst, u32 index) {
+static void op_swc(Cpu* cpu, Bus*, InstFields, u32 index) {
     if (!cop_enabled(cpu, index)) {
         take_exception(cpu, EXC_CPU, 0);
-        return;
     }
-    (void)inst;
 }
 
-static void op_lwc0(Cpu* c, Bus* b, u32 i) { op_lwc(c, b, i, 0); }
-static void op_lwc1(Cpu* c, Bus* b, u32 i) { op_lwc(c, b, i, 1); }
-static void op_lwc2(Cpu* c, Bus* b, u32 i) { op_lwc(c, b, i, 2); }
-static void op_lwc3(Cpu* c, Bus* b, u32 i) { op_lwc(c, b, i, 3); }
-static void op_swc0(Cpu* c, Bus* b, u32 i) { op_swc(c, b, i, 0); }
-static void op_swc1(Cpu* c, Bus* b, u32 i) { op_swc(c, b, i, 1); }
-static void op_swc2(Cpu* c, Bus* b, u32 i) { op_swc(c, b, i, 2); }
-static void op_swc3(Cpu* c, Bus* b, u32 i) { op_swc(c, b, i, 3); }
+static void op_lwc0(Cpu* c, Bus* b, InstFields f) { op_lwc(c, b, f, 0); }
+static void op_lwc1(Cpu* c, Bus* b, InstFields f) { op_lwc(c, b, f, 1); }
+static void op_lwc2(Cpu* c, Bus* b, InstFields f) { op_lwc(c, b, f, 2); }
+static void op_lwc3(Cpu* c, Bus* b, InstFields f) { op_lwc(c, b, f, 3); }
+static void op_swc0(Cpu* c, Bus* b, InstFields f) { op_swc(c, b, f, 0); }
+static void op_swc1(Cpu* c, Bus* b, InstFields f) { op_swc(c, b, f, 1); }
+static void op_swc2(Cpu* c, Bus* b, InstFields f) { op_swc(c, b, f, 2); }
+static void op_swc3(Cpu* c, Bus* b, InstFields f) { op_swc(c, b, f, 3); }
 
 static CpuOp const PRIMARY[64] = {
     op_special, op_regimm, op_j,    op_jal,  op_beq,  op_bne,  op_blez, op_bgtz, op_addi, op_addiu,
@@ -667,12 +671,13 @@ static CpuOp const PRIMARY[64] = {
 };
 
 static void execute(Cpu* cpu, Bus* bus, u32 inst) {
+    InstFields f = decode_fields(inst);
     u32 opcode = inst >> 26;
     CpuOp op = PRIMARY[opcode];
     if (op) {
-        op(cpu, bus, inst);
+        op(cpu, bus, f);
     } else {
-        op_illegal(cpu, bus, inst);
+        op_illegal(cpu, bus, f);
     }
 }
 

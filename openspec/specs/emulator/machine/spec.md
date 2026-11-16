@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Owns the persistent and frame-scratch arenas that back all emulated state, and defines machine creation, reset, and per-frame lifetime boundaries.
+Owns the persistent arena that backs all emulated state, and defines machine creation, reset, and per-frame lifetime boundaries.
 
 ## Requirements
 
@@ -16,13 +16,6 @@ A machine SHALL allocate all long-lived emulated state from a persistent arena b
 #### Scenario: State survives frames
 - **WHEN** multiple emulated frames run
 - **THEN** long-lived machine state remains valid without reallocation between frames
-
-### Requirement: Frame scratch resets every frame
-The machine SHALL provide a frame scratch arena that is cleared at the start of each emulated frame. Temporary data allocated there SHALL NOT survive into the next frame.
-
-#### Scenario: Scratch is empty at the next frame
-- **WHEN** a frame allocates temporary scratch data
-- **THEN** the scratch arena position is zero at the start of the next frame
 
 ### Requirement: Reset restores power-on state
 Resetting a machine SHALL restore CPU and device state to their documented power-on values while preserving arena ownership and allocated storage capacity.

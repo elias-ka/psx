@@ -1,29 +1,26 @@
 #include "gpu.h"
 #include "machine.h"
+#include "str_format.h"
 #include "test_harness.h"
 
 #include <cstdlib>
 #include <print>
-#include <string_view>
-#include <vector>
+
+inline constexpr iz PETER_MANIFEST_ENTRIES = 64;
+inline constexpr iz PETER_SELECTED_ENTRIES = 32;
 
 struct PeterEntry {
     Str name;
     Str path;
 };
 
-static Str path_dir(Str path) {
-    iz i = path.len;
-    while (i > 0 && path.data[i - 1] != '/' && path.data[i - 1] != '\\') {
-        i--;
-    }
-    if (i > 0) {
-        i--;
-    }
-    return str_take_head(path, i);
-}
+struct PeterManifest {
+    PeterEntry entries[PETER_MANIFEST_ENTRIES];
+    iz count;
+};
 
-static bool parse_manifest(Str data, std::vector<PeterEntry>* entries) {
+static bool parse_manifest(Str data, PeterManifest* manifest) {
+    manifest->count = 0;
     Str rest = data;
     while (rest.len > 0) {
         Cut line = str_cut(rest, '\n');
@@ -45,15 +42,52 @@ static bool parse_manifest(Str data, std::vector<PeterEntry>* entries) {
         if (!entry.name.len || !entry.path.len) {
             return false;
         }
-        entries->push_back(entry);
+        if (manifest->count >= PETER_MANIFEST_ENTRIES) {
+            return false;
+        }
+        manifest->entries[manifest->count++] = entry;
     }
     return true;
+}
+
+static bool run_entry(Str base, PeterEntry const& entry, Machine* machine, u32 budget) {
+    machine_reset(machine);
+
+    Str exe_path = str_join(machine->persistent, base, entry.path);
+    Str data;
+    if (!file_read(machine->persistent, exe_path, &data)) {
+        std::println("[{}] FAIL (read)", entry.name);
+        return false;
+    }
+
+    PsxExe exe;
+    if (!psx_exe_load(machine, data, &exe)) {
+        std::println("[{}] FAIL (load)", entry.name);
+        return false;
+    }
+
+    for (u32 i = 0; i < budget; i++) {
+        machine_step(machine);
+    }
+
+    GpuResult result = gpu_scan_peterlemon(&machine->gpu);
+    if (result == GpuResult::Pass) {
+        std::println("[{}] PASS", entry.name);
+        return true;
+    }
+    if (result == GpuResult::Fail) {
+        std::println("[{}] FAIL", entry.name);
+        return false;
+    }
+    std::println("[{}] UNKNOWN (no PASS/FAIL pixels)", entry.name);
+    return false;
 }
 
 int main(int argc, char** argv) {
     char const* manifest_path = "roms/tests/peterlemon_cpu_tests.txt";
     u32 budget = 2'000'000;
-    std::vector<std::string> selected;
+    Str selected[PETER_SELECTED_ENTRIES];
+    iz selected_count = 0;
 
     for (int i = 1; i < argc; i++) {
         std::string_view arg = argv[i];
@@ -67,13 +101,15 @@ int main(int argc, char** argv) {
         } else if (arg.starts_with("--")) {
             std::println(stderr, "unknown option: {}", arg);
             return 1;
+        } else if (selected_count < (iz)countof(selected)) {
+            selected[selected_count++] = str_from_cstr(argv[i]);
         } else {
-            selected.emplace_back(arg);
+            std::println(stderr, "too many test names");
+            return 1;
         }
     }
 
     Arena* persistent = arena_create(64 << 20);
-    Arena* scratch = arena_create(4 << 20);
 
     Str manifest_data;
     if (!file_read(persistent, str_from_cstr(manifest_path), &manifest_data)) {
@@ -81,28 +117,28 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    std::vector<PeterEntry> entries;
-    if (!parse_manifest(manifest_data, &entries)) {
+    PeterManifest manifest{};
+    if (!parse_manifest(manifest_data, &manifest)) {
         std::println(stderr, "invalid manifest: {}", manifest_path);
         return 1;
     }
-    if (entries.empty()) {
+    if (manifest.count == 0) {
         std::println(stderr, "no tests in manifest: {}", manifest_path);
         return 1;
     }
 
     Str base = path_dir(str_from_cstr(manifest_path));
-    Machine* machine = machine_create(persistent, scratch, nullptr, 0);
+    Machine* machine = machine_create(persistent, nullptr, 0);
 
     iz ran = 0;
     iz passed = 0;
     iz failed = 0;
 
-    for (PeterEntry const& entry : entries) {
-        std::string_view name((char const*)entry.name.data, (size_t)entry.name.len);
-        bool wanted = selected.empty();
-        for (auto const& wanted_name : selected) {
-            if (wanted_name == name) {
+    for (iz i = 0; i < manifest.count; i++) {
+        PeterEntry const& entry = manifest.entries[i];
+        bool wanted = selected_count == 0;
+        for (iz j = 0; j < selected_count; j++) {
+            if (entry.name == selected[j]) {
                 wanted = true;
                 break;
             }
@@ -112,43 +148,15 @@ int main(int argc, char** argv) {
         }
 
         ran++;
-        machine_reset(machine);
-
-        Str exe_path = str_join(persistent, base, entry.path);
-        Str data;
-        if (!file_read(persistent, exe_path, &data)) {
-            std::println("[{}] FAIL (read)", name);
-            failed++;
-            continue;
-        }
-
-        PsxExe exe;
-        if (!psx_exe_load(machine, data, &exe)) {
-            std::println("[{}] FAIL (load)", name);
-            failed++;
-            continue;
-        }
-
-        for (u32 i = 0; i < budget; i++) {
-            machine_step(machine);
-        }
-
-        GpuResult result = gpu_scan_peterlemon(&machine->gpu);
-        if (result == GpuResult::Pass) {
-            std::println("[{}] PASS", name);
+        if (run_entry(base, entry, machine, budget)) {
             passed++;
-        } else if (result == GpuResult::Fail) {
-            std::println("[{}] FAIL", name);
-            failed++;
         } else {
-            std::println("[{}] UNKNOWN (no PASS/FAIL pixels)", name);
             failed++;
         }
     }
 
     std::println("summary: {} ran, {} passed, {} failed", ran, passed, failed);
 
-    arena_destroy(scratch);
     arena_destroy(persistent);
 
     if (ran == 0) {

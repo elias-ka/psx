@@ -116,6 +116,33 @@ static int run(Machine* machine, bool headless, u32 scale, Arena* persistent) {
     return 0;
 }
 
+static bool load_bios(Arena* persistent, Str path, Str* bios_data) {
+    if (!file_read(persistent, path, bios_data)) {
+        std::println(stderr, "could not read BIOS: {}", path);
+        return false;
+    }
+    if (bios_data->len != (iz)BUS_BIOS_SIZE) {
+        std::println(stderr, "invalid BIOS size: expected {}, got {}", (iz)BUS_BIOS_SIZE,
+                     bios_data->len);
+        return false;
+    }
+    return true;
+}
+
+static bool load_exe(Arena* persistent, Str path, Machine* machine) {
+    Str exe_data;
+    if (!file_read(persistent, path, &exe_data)) {
+        std::println(stderr, "could not read EXE: {}", path);
+        return false;
+    }
+    PsxExe exe{};
+    if (!psx_exe_load(machine, exe_data, &exe)) {
+        std::println(stderr, "invalid PS-EXE: {}", path);
+        return false;
+    }
+    return true;
+}
+
 int main(int argc, char** argv) {
     Options options;
     int parsed = parse_args(argc, argv, &options);
@@ -136,32 +163,16 @@ int main(int argc, char** argv) {
     }
 
     Arena* persistent = arena_create(64 << 20);
-    Arena* scratch = arena_create(4 << 20);
 
     Str bios_data;
-    if (options.bios.len > 0) {
-        if (!file_read(persistent, options.bios, &bios_data)) {
-            std::println(stderr, "could not read BIOS: {}", options.bios);
-            return 1;
-        }
-        if (bios_data.len != (iz)BUS_BIOS_SIZE) {
-            std::println(stderr, "invalid BIOS size: expected {}, got {}", (iz)BUS_BIOS_SIZE,
-                         bios_data.len);
-            return 1;
-        }
+    if (options.bios.len > 0 && !load_bios(persistent, options.bios, &bios_data)) {
+        return 1;
     }
 
-    Machine* machine = machine_create(persistent, scratch, bios_data.data, bios_data.len);
+    Machine* machine = machine_create(persistent, bios_data.data, bios_data.len);
 
     if (options.exe.len > 0) {
-        Str exe_data;
-        if (!file_read(persistent, options.exe, &exe_data)) {
-            std::println(stderr, "could not read EXE: {}", options.exe);
-            return 1;
-        }
-        PsxExe exe{};
-        if (!psx_exe_load(machine, exe_data, &exe)) {
-            std::println(stderr, "invalid PS-EXE: {}", options.exe);
+        if (!load_exe(persistent, options.exe, machine)) {
             return 1;
         }
         std::println("loaded EXE: {}", options.exe);
@@ -171,7 +182,6 @@ int main(int argc, char** argv) {
 
     int result = run(machine, options.headless, options.scale, persistent);
 
-    arena_destroy(scratch);
     arena_destroy(persistent);
     return result;
 }
