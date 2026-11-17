@@ -23,7 +23,8 @@ rules:
     - Write requirements as testable SHALL statements with at least one scenario.
     - Prefer observable behavior over internal implementation details.
   design:
-    - Describe data layout, lifetimes, and where memory comes from (arena or static).
+    - Describe data layout, lifetimes, and where memory comes from (arena or
+      static).
     - Call out timing, accuracy, and unresolved hardware assumptions.
   tasks:
     - Keep tasks independently verifiable and include the build/test target.
@@ -33,8 +34,10 @@ rules:
 operations:
   apply:
     guidance:
-      - Keep changes scoped to src/v2; do not modify the frozen v1 emulator unless asked.
+      - Keep changes scoped to src/v2; do not modify the frozen v1 emulator
+        unless asked.
       - Build and run the psx2 test target after changes.
   archive:
     guidance:
       - Confirm the archived specs reflect the implemented behavior.
+skillsScope: project

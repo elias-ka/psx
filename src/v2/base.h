@@ -54,45 +54,45 @@ using uz = std::size_t;    // unsigned size
 
 // Memory helpers
 
-static inline void mem_copy(void* dst, void const* src, iz len) {
+inline void mem_copy(void* dst, void const* src, iz len) {
     DCHECK(len >= 0);
     if (len) {
         std::memcpy(dst, src, (uz)len);
     }
 }
 
-static inline void mem_move(void* dst, void const* src, iz len) {
+inline void mem_move(void* dst, void const* src, iz len) {
     DCHECK(len >= 0);
     if (len) {
         std::memmove(dst, src, (uz)len);
     }
 }
 
-static inline void mem_set(void* dst, u8 value, iz len) {
+inline void mem_set(void* dst, u8 value, iz len) {
     DCHECK(len >= 0);
     if (len) {
         std::memset(dst, value, (uz)len);
     }
 }
 
-static inline void mem_zero(void* dst, iz len) { mem_set(dst, 0, len); }
+inline void mem_zero(void* dst, iz len) { mem_set(dst, 0, len); }
 
-static inline bool is_pow2(uz x) { return x != 0 && (x & (x - 1)) == 0; }
+inline bool is_pow2(uz x) { return x != 0 && (x & (x - 1)) == 0; }
 
-static inline iz align_up(iz value, iz align) {
+inline iz align_up(iz value, iz align) {
     DCHECK(value >= 0);
     DCHECK(align > 0 && is_pow2((uz)align));
     return (iz)(((uz)value + (uz)align - 1) & ~((uz)align - 1));
 }
 
-static inline iz align_down(iz value, iz align) {
+inline iz align_down(iz value, iz align) {
     DCHECK(value >= 0);
     DCHECK(align > 0 && is_pow2((uz)align));
     return (iz)((uz)value & ~((uz)align - 1));
 }
 
 // Round up to any positive alignment, not just powers of two.
-static inline iz align_up_to(iz value, iz align) {
+inline iz align_up_to(iz value, iz align) {
     DCHECK(value >= 0);
     DCHECK(align > 0);
     iz remainder = value % align;
@@ -100,7 +100,7 @@ static inline iz align_up_to(iz value, iz align) {
 }
 
 // Byte-lane mask for a little-endian register access of `width` bytes.
-static inline u32 width_mask(u32 width) {
+inline u32 width_mask(u32 width) {
     switch (width) {
     case 1:
         return 0xFFu;
@@ -242,38 +242,38 @@ struct Cut {
     bool ok;
 };
 
-static inline Str str_from_cstr(char const* s) {
+inline Str str_from_cstr(char const* s) {
     if (!s) {
         return {};
     }
     return {(u8*)s, (iz)std::strlen(s)};
 }
 
-static inline Str str_span(u8* beg, u8* end) {
+inline Str str_span(u8* beg, u8* end) {
     DCHECK(end >= beg);
     return {beg, (iz)(end - beg)};
 }
 
-static inline Str str_take_head(Str s, iz n) {
+inline Str str_take_head(Str s, iz n) {
     DCHECK(n >= 0 && n <= s.len);
     s.len = n;
     return s;
 }
 
-static inline Str str_cut_head(Str s, iz n) {
+inline Str str_cut_head(Str s, iz n) {
     DCHECK(n >= 0 && n <= s.len);
     s.data += n;
     s.len -= n;
     return s;
 }
 
-static inline Str str_take_tail(Str s, iz n) { return str_cut_head(s, s.len - n); }
+inline Str str_take_tail(Str s, iz n) { return str_cut_head(s, s.len - n); }
 
-static inline Str str_cut_tail(Str s, iz n) { return str_take_head(s, s.len - n); }
+inline Str str_cut_tail(Str s, iz n) { return str_take_head(s, s.len - n); }
 
-static inline bool str_is_empty(Str s) { return s.len == 0; }
+inline bool str_is_empty(Str s) { return s.len == 0; }
 
-static inline s32 str_compare(Str a, Str b) {
+inline s32 str_compare(Str a, Str b) {
     iz len = a.len < b.len ? a.len : b.len;
     for (iz i = 0; i < len; i++) {
         s32 d = (s32)a[i] - (s32)b[i];
@@ -284,7 +284,7 @@ static inline s32 str_compare(Str a, Str b) {
     return a.len < b.len ? -1 : a.len > b.len;
 }
 
-static inline bool str_equal_fold(Str a, Str b) {
+inline bool str_equal_fold(Str a, Str b) {
     if (a.len != b.len) {
         return false;
     }
@@ -304,15 +304,15 @@ static inline bool str_equal_fold(Str a, Str b) {
     return true;
 }
 
-static inline bool str_starts_with(Str s, Str prefix) {
+inline bool str_starts_with(Str s, Str prefix) {
     return s.len >= prefix.len && str_take_head(s, prefix.len) == prefix;
 }
 
-static inline bool str_ends_with(Str s, Str suffix) {
+inline bool str_ends_with(Str s, Str suffix) {
     return s.len >= suffix.len && str_take_tail(s, suffix.len) == suffix;
 }
 
-static inline iz str_find(Str s, Str needle) {
+inline iz str_find(Str s, Str needle) {
     if (!needle.len) {
         return 0;
     }
@@ -328,9 +328,9 @@ static inline iz str_find(Str s, Str needle) {
     return -1;
 }
 
-static inline bool str_contains(Str s, Str needle) { return str_find(s, needle) >= 0; }
+inline bool str_contains(Str s, Str needle) { return str_find(s, needle) >= 0; }
 
-static inline Cut str_cut(Str s, u8 c) {
+inline Cut str_cut(Str s, u8 c) {
     iz i = 0;
     for (; i < s.len && s[i] != c; i++) {
     }
@@ -341,25 +341,25 @@ static inline Cut str_cut(Str s, u8 c) {
     return r;
 }
 
-static inline bool str_is_space(u8 c) {
+inline bool str_is_space(u8 c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
 }
 
-static inline Str str_trim_left(Str s) {
+inline Str str_trim_left(Str s) {
     for (; s.len && str_is_space(s.data[0]); s.data++, s.len--) {
     }
     return s;
 }
 
-static inline Str str_trim_right(Str s) {
+inline Str str_trim_right(Str s) {
     for (; s.len && str_is_space(s.data[s.len - 1]); s.len--) {
     }
     return s;
 }
 
-static inline Str str_trim(Str s) { return str_trim_left(str_trim_right(s)); }
+inline Str str_trim(Str s) { return str_trim_left(str_trim_right(s)); }
 
-static inline Str str_clone(Arena* a, Str s) {
+inline Str str_clone(Arena* a, Str s) {
     if (!s.len) {
         return {};
     }
@@ -368,7 +368,7 @@ static inline Str str_clone(Arena* a, Str s) {
     return {data, s.len};
 }
 
-static inline Str str_concat(Arena* a, Str head, Str tail) {
+inline Str str_concat(Arena* a, Str head, Str tail) {
     iz len = head.len + tail.len;
     if (!len) {
         return {};
@@ -379,7 +379,7 @@ static inline Str str_concat(Arena* a, Str head, Str tail) {
     return {data, len};
 }
 
-static inline Str str_join(Arena* a, Str dir, Str name) {
+inline Str str_join(Arena* a, Str dir, Str name) {
     if (!name.len) {
         return dir;
     }
@@ -390,14 +390,14 @@ static inline Str str_join(Arena* a, Str dir, Str name) {
     return str_concat(a, with_slash, name);
 }
 
-static inline char* str_to_cstr(Arena* a, Str s) {
+inline char* str_to_cstr(Arena* a, Str s) {
     char* cstr = (char*)arena_push(a, s.len + 1, 1);
     mem_copy(cstr, s.data, s.len);
     cstr[s.len] = 0;
     return cstr;
 }
 
-static inline u64 str_hash(Str s) {
+inline u64 str_hash(Str s) {
     u64 h = 0x100;
     for (iz i = 0; i < s.len; i++) {
         h ^= s[i];
