@@ -433,5 +433,8 @@ compile_commands.json
 
 /ps1_docs
 /roms/tests/bin/
+/roms/tests/amidog/
+# Expected TTY logs sit next to their manifests and are committed.
+!/roms/tests/*.log
 /roms/*.BIN
 /roms/*.bin

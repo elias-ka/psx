@@ -30,7 +30,12 @@ enum : u32 {
     COP0_SR = 12,
     COP0_CAUSE = 13,
     COP0_EPC = 14,
+    COP0_PRID = 15,
 };
+
+// Documented processor revision for the PS1 CPU core.
+// ps1_docs/cpu/cpuspecifications.md (cop0r15 - PRID)
+inline constexpr u32 CPU_PRID_VALUE = 0x00000002;
 
 enum : u32 {
     SR_IEC = 0x00000001,
@@ -59,6 +64,10 @@ struct Cpu {
     u32 pc;
     u32 next_pc;
     u32 current_pc;
+
+    // Registers written by the instruction being executed. A pending load to a
+    // written register is discarded instead of committed at end of step.
+    u32 written_mask;
 
     bool in_delay_slot;
     bool delay_next;

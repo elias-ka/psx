@@ -1,0 +1,20 @@
+# Expected TTY output for amidog psxtest_cpu 1.3.
+# Required lines are substrings of the captured output; '!' marks text that must
+# not appear. The ROM prints "<test> value error" or "<test> exception error" for
+# every failing check, so a clean run contains no "error" at all.
+#
+# CPU 00000002 pins the documented COP0 PRID value: the ROM takes its
+# console path instead of the emulator path when it sees a real revision.
+PSX is NTSC with CPU 00000002
+Running tests
+Running CPU tests
+Running CPU LOG test
+Running CPU LOG IMM test
+Running CPU MEM test
+Running CPU BRA test
+Running CPU JMP test
+Running CPU EXC test
+Running CPU MEM DLY test
+Running CPU BRA ADV test
+!error
+Result:

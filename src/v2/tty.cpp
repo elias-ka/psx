@@ -19,6 +19,22 @@ Str tty_str(Tty* tty) { return {(u8*)tty->data, tty->len}; }
 
 bool tty_contains(Tty* tty, Str needle) { return str_contains(tty_str(tty), needle); }
 
+bool tty_contains_from(Tty* tty, Str needle, iz* cursor) {
+    CHECK(tty);
+    CHECK(cursor);
+    iz start = *cursor;
+    if (start > tty->len) {
+        start = tty->len;
+    }
+    iz overlap = needle.len > 0 ? needle.len - 1 : 0;
+    start = start > overlap ? start - overlap : 0;
+
+    Str window = {(u8*)tty->data + start, tty->len - start};
+    bool found = needle.len > 0 && str_contains(window, needle);
+    *cursor = tty->len;
+    return found;
+}
+
 void tty_poll_bios(Tty* tty, Cpu* cpu) {
     u32 pc = cpu->pc & 0x1FFFFFFF;
     u32 call = cpu->gpr[9];

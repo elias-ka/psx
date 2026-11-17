@@ -92,8 +92,18 @@ bool manifest_load(TestManifest* manifest, Str manifest_data) {
         TestEntry entry{};
         entry.name = str_trim(first.head);
         entry.exe_path = str_trim(second.head);
-        entry.log_path = str_trim(second.tail);
-        if (!entry.name.len || !entry.exe_path.len || !entry.log_path.len) {
+        entry.completion_marker = HARNESS_DEFAULT_MARKER;
+
+        // Optional fourth field overrides the completion marker.
+        Cut third = str_cut(second.tail, '|');
+        if (third.ok) {
+            entry.log_path = str_trim(third.head);
+            entry.completion_marker = str_trim(third.tail);
+        } else {
+            entry.log_path = str_trim(second.tail);
+        }
+        if (!entry.name.len || !entry.exe_path.len || !entry.log_path.len ||
+            !entry.completion_marker.len) {
             return false;
         }
         if (manifest->count >= HARNESS_MANIFEST_ENTRIES) {
@@ -104,16 +114,22 @@ bool manifest_load(TestManifest* manifest, Str manifest_data) {
     return true;
 }
 
+// The BIOS boot sequence lands here before the shell hands off; the emulator
+// sideloads the PS-EXE at this point. This matches the v1 sideload hook.
+static constexpr u32 SIDELOAD_HOOK = 0x80030000;
+
+bool harness_at_sideload_hook(u32 pc) { return pc == SIDELOAD_HOOK; }
+
 bool harness_boot_bios(TestHarness* harness) {
     Machine* machine = harness->machine;
-    if (machine->cpu.pc == HARNESS_BIOS_HOOK) {
+    if (harness_at_sideload_hook(machine->cpu.pc)) {
         return true;
     }
 
     for (u32 i = 0; i < harness->instruction_budget; i++) {
         machine_step(machine);
         tty_poll_bios(&harness->tty, &machine->cpu);
-        if (machine->cpu.pc == HARNESS_BIOS_HOOK) {
+        if (harness_at_sideload_hook(machine->cpu.pc)) {
             return true;
         }
     }
@@ -134,13 +150,21 @@ bool harness_check_output(Tty* tty, Str expected, Str* mismatch) {
         if (text.len == 0 || text.data[0] == '#') {
             continue;
         }
-        if (text.data[0] == '%') {
+
+        // '!' marks a forbidden line; '%' escapes a required line's prefix.
+        bool required = true;
+        if (text.data[0] == '!') {
+            required = false;
+            text = str_trim_left(str_cut_head(text, 1));
+        } else if (text.data[0] == '%') {
             text = str_trim_left(str_cut_head(text, 1));
         }
         if (text.len == 0) {
             continue;
         }
-        if (!str_contains(actual, text)) {
+
+        bool found = str_contains(actual, text);
+        if (found != required) {
             *mismatch = text;
             return false;
         }
@@ -171,10 +195,12 @@ TestResult harness_run_test(TestHarness* harness, TestEntry const* entry) {
     }
 
     bool done = false;
+    Str marker = entry->completion_marker;
+    harness->completion_cursor = 0;
     for (u32 i = 0; i < harness->instruction_budget; i++) {
         machine_step(harness->machine);
         tty_poll_bios(&harness->tty, &harness->machine->cpu);
-        if (tty_contains(&harness->tty, "Done.")) {
+        if (tty_contains_from(&harness->tty, marker, &harness->completion_cursor)) {
             done = true;
             break;
         }

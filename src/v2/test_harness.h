@@ -5,9 +5,16 @@
 
 struct Machine;
 
-inline constexpr u32 HARNESS_BIOS_HOOK = 0x80030000;
 inline constexpr u32 HARNESS_DEFAULT_BUDGET = 8'000'000;
 inline constexpr iz HARNESS_MANIFEST_ENTRIES = 64;
+
+// Used when a manifest entry does not declare its own completion marker.
+inline constexpr Str HARNESS_DEFAULT_MARKER = "Done.";
+
+// True when the CPU sits at the RAM address the BIOS boot sequence reaches
+// before handing off. The emulator loads a sideloaded PS-EXE there.
+// See ps1_docs/kernelbios/ for the boot/shell handoff.
+bool harness_at_sideload_hook(u32 pc);
 
 struct PsxExe {
     u32 entry;
@@ -22,6 +29,7 @@ struct TestEntry {
     Str name;
     Str exe_path;
     Str log_path;
+    Str completion_marker;
 };
 
 struct TestManifest {
@@ -42,6 +50,10 @@ struct TestHarness {
     Machine* machine;
     Tty tty;
     u32 instruction_budget;
+
+    // Completion scan position, advanced by tty_contains_from so polling does
+    // not rescan captured output.
+    iz completion_cursor;
 };
 
 bool psx_exe_load(Machine* machine, Str exe_data, PsxExe* out);

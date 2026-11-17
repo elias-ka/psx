@@ -71,6 +71,40 @@ JaCzekanski-ps1-tests/cpu/cop/psx.log
 `bin/` is intentionally not committed. The harness reports a missing binary or
 expected log for any incomplete manifest entry.
 
+## amidog CPU test
+
+`amidog/psxtest_cpu/psxtest_cpu.exe` is amidog's CPU conformance ROM (1.3). It is
+a BIOS-dependent PS-EXE: it reports through the BIOS TTY and draws a result screen
+into VRAM. The harness boots the kernel and then sideloads the EXE, the same way
+`psx2` does when it is given a BIOS path and `--exe`.
+
+The ROM is not vendored. Put `psxtest_cpu.exe` and `psxtest_cpu.txt` under
+`roms/tests/amidog/psxtest_cpu/`.
+
+```sh
+psx2_test_cpu --bios /path/to/SCPH1001.BIN --manifest roms/tests/amidog_cpu_tests.txt
+```
+
+The expected log forbids any `error` line and uses the ROM's final `Result:` line
+as the completion marker. When the ROM and BIOS are present,
+`ctest -R psx2` runs it as `psx2_amidog_cpu`.
+
+To watch the result screen:
+
+```sh
+psx2 /path/to/SCPH1001.BIN --exe roms/tests/amidog/psxtest_cpu/psxtest_cpu.exe
+```
+
+Each test shows three status letters: `X` exception, `F` flags, `V` value. Green
+is a pass, red a failure, and brown marks not applicable.
+
+Verified result:
+
+```text
+[PSXCPU] PASS
+summary: 1 ran, 1 passed, 0 failed
+```
+
 ## BIOS
 
 The JaCzekanski TTY harness requires a user-provided PlayStation BIOS image. No
@@ -86,13 +120,21 @@ The PeterLemon runner does not need a BIOS.
 name | relative/exe/path
 ```
 
-`cpu_tests.txt` uses:
+`cpu_tests.txt` and `amidog_cpu_tests.txt` use:
 
 ```text
-name | relative/exe/path | relative/expected/log
+name | relative/exe/path | relative/expected/log [| completion marker]
 ```
 
-Blank lines and lines starting with `#` are ignored.
+Blank lines and lines starting with `#` are ignored. The optional completion
+marker defaults to `Done.`.
+
+Expected-log lines are required substrings of the captured output, with these
+prefixes:
+
+- `#` starts a comment.
+- `%` escapes a required line whose first character would otherwise be a prefix.
+- `!` marks text that must not appear anywhere in the capture.
 
 ## Running the TTY harness
 

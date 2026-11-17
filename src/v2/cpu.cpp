@@ -26,6 +26,7 @@ static inline u32 get_gpr(Cpu* cpu, u32 index) { return cpu->gpr[index]; }
 static inline void set_gpr(Cpu* cpu, u32 index, u32 value) {
     if (index != 0) {
         cpu->gpr[index] = value;
+        cpu->written_mask |= 1u << index;
     }
 }
 
@@ -47,9 +48,10 @@ static void take_exception(Cpu* cpu, u32 code, u32 badvaddr) {
         cpu->cop0[COP0_BADVADDR] = badvaddr;
     }
 
+    // current -> previous, previous -> old, old cleared, matching rfe's inverse.
+    // ps1_docs/cpu/cpuspecifications.md (SR bit table)
     u32 sr = cpu->cop0[COP0_SR];
-    u32 mode = (sr & 0x30u) | ((sr & 0x0Fu) << 2);
-    cpu->cop0[COP0_SR] = (sr & ~0x3Fu) | mode;
+    cpu->cop0[COP0_SR] = (sr & ~0x3Fu) | ((sr & 0x0Fu) << 2);
 
     cpu->pc = CPU_EXCEPTION_VECTOR;
     cpu->next_pc = CPU_EXCEPTION_VECTOR + 4;
@@ -161,6 +163,8 @@ static void queue_load(Cpu* cpu, u32 reg, u32 value) {
     cpu->pending_load.reg = reg;
     cpu->pending_load.value = value;
     cpu->pending_load.valid = true;
+    // A newer load to the same register suppresses the older pending write.
+    cpu->written_mask |= 1u << reg;
 }
 
 // The unaligned load/store instructions read one aligned word and merge the
@@ -384,38 +388,19 @@ static void op_bne(Cpu* cpu, Bus*, InstFields f) {
     branch_set(cpu, branch_target(cpu, f), take);
 }
 
-static void ri_bltz(Cpu* cpu, Bus*, InstFields f) {
-    branch_set(cpu, branch_target(cpu, f), (s32)get_gpr(cpu, f.rs) < 0);
-}
-
-static void ri_bgez(Cpu* cpu, Bus*, InstFields f) {
-    branch_set(cpu, branch_target(cpu, f), (s32)get_gpr(cpu, f.rs) >= 0);
-}
-
-static void ri_bltzal(Cpu* cpu, Bus*, InstFields f) {
-    set_gpr(cpu, 31, cpu->current_pc + 8);
-    branch_set(cpu, branch_target(cpu, f), (s32)get_gpr(cpu, f.rs) < 0);
-}
-
-static void ri_bgezal(Cpu* cpu, Bus*, InstFields f) {
-    set_gpr(cpu, 31, cpu->current_pc + 8);
-    branch_set(cpu, branch_target(cpu, f), (s32)get_gpr(cpu, f.rs) >= 0);
-}
-
-static CpuOp const REGIMM[32] = {
-    ri_bltz,   ri_bgez,   nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-    nullptr,   nullptr,   nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-    ri_bltzal, ri_bgezal, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-    nullptr,   nullptr,   nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-};
-
-static void op_regimm(Cpu* cpu, Bus* bus, InstFields f) {
-    CpuOp op = REGIMM[f.rt];
-    if (op) {
-        op(cpu, bus, f);
-    } else {
-        op_illegal(cpu, bus, f);
+// Every opcode 01h encoding is a conditional branch on the PS1. `rt` bit 0
+// selects the condition (0: branch when rs < 0, 1: branch when rs >= 0) and
+// bits 1-4 select the link form when they encode 10h. The link is written even
+// when the branch is not taken, and the condition uses rs from before the link.
+// ps1_docs/cpu/cpuspecifications.md
+static void op_regimm(Cpu* cpu, Bus*, InstFields f) {
+    u32 rs_value = get_gpr(cpu, f.rs);
+    bool bgez = (f.rt & 1u) != 0;
+    bool take = ((s32)rs_value < 0) ^ bgez;
+    if ((f.rt & 0x1Eu) == 0x10u) {
+        set_gpr(cpu, 31, cpu->current_pc + 8);
     }
+    branch_set(cpu, branch_target(cpu, f), take);
 }
 
 static void op_blez(Cpu* cpu, Bus*, InstFields f) {
@@ -574,10 +559,13 @@ static bool cop_enabled(Cpu* cpu, u32 index) {
 static void op_cop0(Cpu* cpu, Bus*, InstFields f) {
     switch (f.rs) {
     case 0:
-        set_gpr(cpu, f.rt, cpu->cop0[f.rd]);
+        // PRID is a read-only constant, not storage.
+        set_gpr(cpu, f.rt, f.rd == COP0_PRID ? CPU_PRID_VALUE : cpu->cop0[f.rd]);
         break;
     case 4:
-        cpu->cop0[f.rd] = get_gpr(cpu, f.rt);
+        if (f.rd != COP0_PRID) {
+            cpu->cop0[f.rd] = get_gpr(cpu, f.rt);
+        }
         break;
     case 16:
         if (f.funct == 0x10) {
@@ -754,9 +742,13 @@ u32 cpu_step(Cpu* cpu, Bus* bus) {
     cpu->pc = cpu->next_pc;
     cpu->next_pc = cpu->pc + 4;
 
+    cpu->written_mask = 0;
     execute(cpu, bus, inst);
 
-    if (!cpu->exception_taken && previous.valid) {
+    // A write to the register during this instruction cancels the pending load,
+    // so the delay-slot value never becomes visible. ps1_docs/cpu/cpuspecifications.md
+    if (!cpu->exception_taken && previous.valid &&
+        (cpu->written_mask & (1u << previous.reg)) == 0) {
         set_gpr(cpu, previous.reg, previous.value);
     }
     cpu->previous_load.valid = false;

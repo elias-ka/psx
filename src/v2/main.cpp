@@ -55,7 +55,8 @@ static int parse_args(int argc, char** argv, Options* options) {
             std::println("Usage: {} [--headless] [--scale N] [--exe PATH] [BIOS path]", argv[0]);
             std::println("  --headless   run without a window");
             std::println("  --scale N    window scale, 1-8 (default 2)");
-            std::println("  --exe PATH   load a PS-EXE instead of booting the BIOS");
+            std::println("  --exe PATH   load a PS-EXE instead of the shell (boots the BIOS first "
+                         "when a BIOS path is given)");
             return 1;
         }
         if (arg == "--headless") {
@@ -84,8 +85,57 @@ static int parse_args(int argc, char** argv, Options* options) {
     return 0;
 }
 
-static int run(Machine* machine, bool headless, u32 scale, Arena* persistent) {
+struct Sideload {
+    Str exe_data;
+    bool pending = false;
+};
+
+enum class SideloadStep {
+    Continue,
+    Failed,
+};
+
+static bool read_exe(Arena* persistent, Str path, Str* exe_data) {
+    if (!file_read(persistent, path, exe_data)) {
+        std::println(stderr, "could not read EXE: {}", path);
+        return false;
+    }
+    return true;
+}
+
+// Loads the PS-EXE once the BIOS has booted far enough to provide a kernel.
+static bool apply_sideload(Machine* machine, Str exe_data) {
+    PsxExe exe{};
+    if (!psx_exe_load(machine, exe_data, &exe)) {
+        std::println(stderr, "invalid PS-EXE");
+        return false;
+    }
+    std::println("sideloaded EXE at entry {:08x}", exe.entry);
+    return true;
+}
+
+// Advances the boot-to-sideload handoff by one emulated step. The BIOS boot
+// lands on the shared sideload hook, where the PS-EXE replaces the shell.
+static SideloadStep sideload_step(Machine* machine, Sideload* sideload, u32* boot_budget) {
+    if (!sideload->pending) {
+        return SideloadStep::Continue;
+    }
+    if (harness_at_sideload_hook(machine->cpu.pc)) {
+        sideload->pending = false;
+        return apply_sideload(machine, sideload->exe_data) ? SideloadStep::Continue
+                                                           : SideloadStep::Failed;
+    }
+    if (*boot_budget == 0) {
+        std::println(stderr, "BIOS did not reach the sideload hook");
+        return SideloadStep::Failed;
+    }
+    (*boot_budget)--;
+    return SideloadStep::Continue;
+}
+
+static int run(Machine* machine, bool headless, u32 scale, Arena* persistent, Sideload sideload) {
     Tty tty{};
+    u32 boot_budget = HARNESS_DEFAULT_BUDGET;
 
     if (headless) {
         // The BIOS TTY hook only fires while the CPU is at the call site, so it
@@ -94,6 +144,9 @@ static int run(Machine* machine, bool headless, u32 scale, Arena* persistent) {
             machine_step(machine);
             tty_poll_bios(&tty, &machine->cpu);
             flush_tty(&tty);
+            if (sideload_step(machine, &sideload, &boot_budget) == SideloadStep::Failed) {
+                return 1;
+            }
         }
     }
 
@@ -102,6 +155,7 @@ static int run(Machine* machine, bool headless, u32 scale, Arena* persistent) {
         return 1;
     }
 
+    bool ok = true;
     while (frontend_pump(frontend)) {
         // Anchor the field deadline before emulation so the emulated field,
         // presentation, and any remaining sleep fit inside one field period.
@@ -109,7 +163,14 @@ static int run(Machine* machine, bool headless, u32 scale, Arena* persistent) {
         do {
             machine_step(machine);
             tty_poll_bios(&tty, &machine->cpu);
+            if (sideload_step(machine, &sideload, &boot_budget) == SideloadStep::Failed) {
+                ok = false;
+                break;
+            }
         } while (!machine->gpu.frame_ready);
+        if (!ok) {
+            break;
+        }
         machine->gpu.frame_ready = false;
         flush_tty(&tty);
 
@@ -118,7 +179,7 @@ static int run(Machine* machine, bool headless, u32 scale, Arena* persistent) {
     }
 
     frontend_destroy(frontend);
-    return 0;
+    return ok ? 0 : 1;
 }
 
 static bool load_bios(Arena* persistent, Str path, Str* bios_data) {
@@ -129,20 +190,6 @@ static bool load_bios(Arena* persistent, Str path, Str* bios_data) {
     if (bios_data->len != (iz)BUS_BIOS_SIZE) {
         std::println(stderr, "invalid BIOS size: expected {}, got {}", (iz)BUS_BIOS_SIZE,
                      bios_data->len);
-        return false;
-    }
-    return true;
-}
-
-static bool load_exe(Arena* persistent, Str path, Machine* machine) {
-    Str exe_data;
-    if (!file_read(persistent, path, &exe_data)) {
-        std::println(stderr, "could not read EXE: {}", path);
-        return false;
-    }
-    PsxExe exe{};
-    if (!psx_exe_load(machine, exe_data, &exe)) {
-        std::println(stderr, "invalid PS-EXE: {}", path);
         return false;
     }
     return true;
@@ -176,16 +223,26 @@ int main(int argc, char** argv) {
 
     Machine* machine = machine_create(persistent, bios_data.data, bios_data.len);
 
+    Sideload sideload{};
     if (options.exe.len > 0) {
-        if (!load_exe(persistent, options.exe, machine)) {
+        if (!read_exe(persistent, options.exe, &sideload.exe_data)) {
             return 1;
         }
-        std::println("loaded EXE: {}", options.exe);
+        // A supplied BIOS boots first so the program starts with a kernel; the
+        // EXE is loaded when the boot reaches the sideload hook.
+        sideload.pending = bios_data.len > 0;
+        if (sideload.pending) {
+            std::println("EXE {} sideloads after BIOS boot", options.exe);
+        } else {
+            if (!apply_sideload(machine, sideload.exe_data)) {
+                return 1;
+            }
+        }
     } else {
         std::println("loaded BIOS: {}", options.bios);
     }
 
-    int result = run(machine, options.headless, options.scale, persistent);
+    int result = run(machine, options.headless, options.scale, persistent, sideload);
 
     arena_destroy(persistent);
     return result;

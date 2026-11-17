@@ -1,0 +1,4 @@
+# amidog psxtest_cpu 1.3 (2014-02-07) CPU conformance ROM.
+# Paths are relative to this manifest. The fourth field is the completion
+# marker; the ROM's last TTY line is its result summary.
+PSXCPU | amidog/psxtest_cpu/psxtest_cpu.exe | amidog_cpu_tests.log | Result:

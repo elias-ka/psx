@@ -123,4 +123,13 @@ if(BUILD_TESTING)
         add_test(NAME psx2_gpu COMMAND psx2_test_gpu
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/gpu_tests.txt")
     endif()
+    # BIOS-dependent conformance ROMs boot the kernel before the PS-EXE starts.
+    if(EXISTS "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN" AND
+       EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/amidog/psxtest_cpu/psxtest_cpu.exe" AND
+       EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/amidog_cpu_tests.txt")
+        add_test(NAME psx2_amidog_cpu COMMAND psx2_test_cpu
+            --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
+            --manifest "${CMAKE_SOURCE_DIR}/roms/tests/amidog_cpu_tests.txt"
+            --budget 16000000)
+    endif()
 endif()
