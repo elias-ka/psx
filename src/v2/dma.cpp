@@ -467,13 +467,13 @@ void dma_run_pending(Machine* machine) {
     }
 }
 
-void dma_tick(Machine* machine) {
+void dma_tick(Machine* machine, u32 cycles) {
     CHECK(machine);
     Dma* dma = &machine->dma;
     if (!dma->irq_pending) {
         return;
     }
-    if (dma->irq_delay <= MACHINE_CPU_CYCLES_PER_STEP) {
+    if (dma->irq_delay <= cycles) {
         dma->irq_pending = false;
         dma->irq_delay = 0;
         // DICR.bit31 is the level the CPU sees; if software acknowledged the
@@ -482,6 +482,6 @@ void dma_tick(Machine* machine) {
             interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_DMA);
         }
     } else {
-        dma->irq_delay -= MACHINE_CPU_CYCLES_PER_STEP;
+        dma->irq_delay -= cycles;
     }
 }

@@ -64,6 +64,9 @@ struct Cpu {
     u32 pc;
     u32 next_pc;
     u32 current_pc;
+    u32 cycles;
+    u64 cycles_total;
+    u64 muldiv_ready;
 
     // Registers written by the instruction being executed. A pending load to a
     // written register is discarded instead of committed at end of step.

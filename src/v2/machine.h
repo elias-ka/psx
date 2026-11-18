@@ -11,8 +11,6 @@
 #include "sio0.h"
 #include "timers.h"
 
-inline constexpr u32 MACHINE_CPU_CYCLES_PER_STEP = 3;
-
 struct MachineConfig {
     u8 const* bios = nullptr;
     iz bios_len = 0;

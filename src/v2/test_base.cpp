@@ -114,6 +114,183 @@ static void test_arena() {
     arena_destroy(a);
 }
 
+static void test_bus_cycles() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+
+    check(bus_data_cycles(&machine->bus, 0x00100000) == 7, "ram data cycles");
+    check(bus_data_cycles(&machine->bus, 0x80100000) == 7, "kseg0 ram data cycles");
+    check(bus_data_cycles(&machine->bus, 0xA0100000) == 7, "kseg1 ram data cycles");
+    check(bus_data_cycles(&machine->bus, 0x1F800000) == 1, "scratchpad data cycles");
+    check(bus_data_cycles(&machine->bus, 0x1F801070) == 5, "on-die data cycles");
+    check(bus_data_cycles(&machine->bus, 0xBFC00000) == 27, "bios data cycles");
+    check(bus_fetch_cycles(&machine->bus, 0x00100000) == 1, "cached fetch cycles");
+    check(bus_fetch_cycles(&machine->bus, 0x80100000) == 1, "kseg0 fetch cycles");
+    check(bus_fetch_cycles(&machine->bus, 0xA0100000) == 7, "kseg1 ram fetch cycles");
+    check(bus_fetch_cycles(&machine->bus, 0xBFC00000) == 27, "bios fetch cycles");
+    check(bus_is_cached(0x00100000) && bus_is_cached(0x80100000) &&
+              !bus_is_cached(0xA0100000) && !bus_is_cached(0xBFC00000),
+          "cached region predicate");
+
+    bus_write32(&machine->bus, 0x1F801020, 0x0000132C);
+    check(bus_data_cycles(&machine->bus, 0xBFC00000) == 33, "bios slow access cost");
+    bus_write32(&machine->bus, 0x1F801020, 0x00031125);
+    check(bus_data_cycles(&machine->bus, 0xBFC00000) == 27, "bios fast access cost");
+
+    arena_destroy(arena);
+}
+
+static u32 run_one_instruction(Machine* machine, u32 pc, u32 instruction) {
+    bus_write32(&machine->bus, pc, instruction);
+    Cpu* cpu = &machine->cpu;
+    cpu->pc = pc;
+    cpu->next_pc = pc + 4;
+    cpu->current_pc = pc;
+    cpu->in_delay_slot = false;
+    cpu->delay_next = false;
+    cpu->pending_load.valid = false;
+    cpu->previous_load.valid = false;
+    cpu->exception_taken = false;
+    return cpu_step(cpu, &machine->bus);
+}
+
+static void test_cpu_cycles() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Cpu* cpu = &machine->cpu;
+
+    check(run_one_instruction(machine, 0x00100000, 0) == 1, "cached nop cycles");
+
+    cpu->gpr[4] = 0x00100000;
+    check(run_one_instruction(machine, 0x00100010, 0x8C820000) == 7, "ram load cycles");
+
+    cpu->gpr[4] = 0x1F800000;
+    check(run_one_instruction(machine, 0x00100010, 0x8C820000) == 1, "scratchpad load cycles");
+
+    cpu->gpr[4] = 0x1F801070;
+    check(run_one_instruction(machine, 0x00100010, 0x8C820000) == 5, "on-die load cycles");
+
+    cpu->gpr[4] = 0x00100000;
+    cpu->gpr[2] = 0x12345678;
+    check(run_one_instruction(machine, 0x00100010, 0xAC820000) == 1, "store cycles");
+
+    check(run_one_instruction(machine, 0xBFC00000, 0) == 27, "bios fetch cycles");
+
+    arena_destroy(arena);
+}
+
+static void test_machine_cycles() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    machine->cpu.pc = 0x00100000;
+    machine->cpu.next_pc = 0x00100004;
+    machine->cpu.current_pc = 0x00100000;
+    machine->gpu.frame_ready = false;
+
+    u64 total = 0;
+    u32 steps = 0;
+    while (!machine->gpu.frame_ready && steps++ < 1'000'000) {
+        total += machine_step(machine);
+    }
+
+    check(machine->gpu.frame_ready, "ntsc field completes");
+    u64 expected =
+        ((u64)GPU_NTSC_FIELD_LINES * (u64)GPU_NTSC_LINE_HALF_CYCLES + 1u) / 2u;
+    check(total == expected, "machine cycles match the ntsc field");
+
+    arena_destroy(arena);
+}
+
+static u32 mult_then_read(Machine* machine, u32 rs, u32 mult_instruction, u32 read_instruction) {
+    Cpu* cpu = &machine->cpu;
+    cpu->cycles_total = 0;
+    cpu->muldiv_ready = 0;
+    cpu->gpr[4] = rs;
+    cpu->gpr[5] = 3;
+    run_one_instruction(machine, 0x00100200, mult_instruction);
+    return run_one_instruction(machine, 0x00100204, read_instruction);
+}
+
+static void test_muldiv_cycles() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Cpu* cpu = &machine->cpu;
+
+    check(mult_then_read(machine, 1, 0x00850018, 0x00001012) == 7, "fast mult stall");
+    check(mult_then_read(machine, 0x1000, 0x00850018, 0x00001012) == 10, "medium mult stall");
+    check(mult_then_read(machine, 0x100000, 0x00850018, 0x00001012) == 14, "slow mult stall");
+    check(mult_then_read(machine, 0x100000, 0x00850019, 0x00001012) == 14, "slow multu stall");
+    check(mult_then_read(machine, 1, 0x0085001A, 0x00001010) == 37, "div stall");
+    check(mult_then_read(machine, 1, 0x0085001B, 0x00001010) == 37, "divu stall");
+
+    cpu->cycles_total = 0;
+    cpu->muldiv_ready = 0;
+    cpu->gpr[4] = 0x100000;
+    cpu->gpr[5] = 3;
+    run_one_instruction(machine, 0x00100200, 0x00850018);
+    cpu->gpr[4] = 1;
+    run_one_instruction(machine, 0x00100200, 0x00850018);
+    check(run_one_instruction(machine, 0x00100204, 0x00001012) == 7,
+          "new multiply replaces the pending one");
+
+    cpu->cycles_total = 0;
+    cpu->muldiv_ready = 0;
+    cpu->gpr[4] = 0x100000;
+    run_one_instruction(machine, 0x00100200, 0x00850018);
+    run_one_instruction(machine, 0x00100200, 0x00800011); // mthi $4
+    check(run_one_instruction(machine, 0x00100204, 0x00001012) == 1,
+          "mthi aborts the pending multiply");
+
+    arena_destroy(arena);
+}
+
+static void test_gte_cycles() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Cpu* cpu = &machine->cpu;
+
+    cpu->cop0[COP0_SR] = SR_CU2;
+    check(run_one_instruction(machine, 0x00100300, 0x4A000001) == 16, "rtps cycles");
+    check(run_one_instruction(machine, 0x00100300, 0x4A000006) == 9, "nclip cycles");
+    check(run_one_instruction(machine, 0x00100300, 0x4A000016) == 45, "ncdt cycles");
+    cpu->cop0[COP0_SR] = 0;
+
+    arena_destroy(arena);
+}
+
+static void test_load_completes_on_interrupt() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Cpu* cpu = &machine->cpu;
+
+    bus_write32(&machine->bus, 0x00100010, 0xDEADBEEFu);
+    bus_write32(&machine->bus, 0x00100000, 0x8C820000u);  // lw v0, 0(a0)
+
+    cpu->gpr[2] = 0x11111111u;
+    cpu->gpr[4] = 0x00100010u;
+    check(run_one_instruction(machine, 0x00100000, 0x8C820000u) == 7, "load cycles");
+    check(cpu->gpr[2] == 0x11111111u, "load waits for its delay slot");
+
+    // A pending interrupt between the load and its delay slot completes the load
+    // while the handler runs. ps1_docs/cpu/cpuspecifications.md (Load Delay)
+    cpu->cop0[COP0_SR] = SR_IEC | CAUSE_IP2;
+    cpu->cop0[COP0_CAUSE] = CAUSE_IP2;
+    cpu->pc = 0x00100004;
+    cpu->next_pc = 0x00100008;
+    cpu->current_pc = 0x00100004;
+    cpu->in_delay_slot = false;
+    cpu->delay_next = false;
+    bus_write32(&machine->bus, 0x00100004, 0);
+    cpu_step(cpu, &machine->bus);
+
+    check(cpu->exception_taken, "interrupt taken before the delay slot");
+    check(cpu->gpr[2] == 0xDEADBEEFu, "pending load completes before the handler");
+
+    cpu->cop0[COP0_SR] = 0;
+    cpu->cop0[COP0_CAUSE] = 0;
+    arena_destroy(arena);
+}
+
 static void test_disc_msf() {
     check(disc_to_bcd(59) == 0x59, "bcd encode");
     check(disc_from_bcd(0x59) == 59, "bcd decode");
@@ -1408,6 +1585,12 @@ static void test_memory_card_protocol() {
 int main() {
     test_str();
     test_arena();
+    test_bus_cycles();
+    test_cpu_cycles();
+    test_machine_cycles();
+    test_muldiv_cycles();
+    test_gte_cycles();
+    test_load_completes_on_interrupt();
     test_disc_msf();
     test_disc_cue();
     test_disc_sector();

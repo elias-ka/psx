@@ -41,6 +41,11 @@ static void machine_io_write(void* ctx, u32 offset, u32 value, u32 width) {
         timers_write(&machine->timers, p - 0x100, value, width);
         return;
     }
+    // COM_DELAY selects the slower BIOS ROM access timing once the CD-ROM
+    // code programs it. ps1_docs/cpu/cpuspecifications.md
+    if (p == 0x20) {
+        bus_set_bios_cycles(&machine->bus, (value >> 16) == 0 ? 33 : 27);
+    }
     for (u32 i = 0; i < width && p + i < (u32)sizeof(machine->io_regs); i++) {
         machine->io_regs[p + i] = (u8)(value >> (i * 8));
     }
@@ -165,8 +170,8 @@ void machine_reset(Machine* machine) {
 }
 
 // Timer sources are level lines; raise the CPU interrupt on a 0->1 transition.
-static void raise_timer_interrupts(Machine* machine, u32 hblank_ticks) {
-    u32 timer_levels = timers_step(&machine->timers, MACHINE_CPU_CYCLES_PER_STEP, hblank_ticks);
+static void raise_timer_interrupts(Machine* machine, u32 cycles, u32 hblank_ticks) {
+    u32 timer_levels = timers_step(&machine->timers, cycles, hblank_ticks);
     u32 timer_rising = timer_levels & ~machine->timer_irq_levels;
     machine->timer_irq_levels = timer_levels;
 
@@ -214,23 +219,23 @@ static void sync_cdrom_irq(Machine* machine) {
 u32 machine_step(Machine* machine) {
     CHECK(machine);
 
-    u32 retired = cpu_step(&machine->cpu, &machine->bus);
+    u32 cycles = cpu_step(&machine->cpu, &machine->bus);
     dma_run_pending(machine);
 
     u32 hblank_before = machine->gpu.hblank_count;
-    if (gpu_step(&machine->gpu, MACHINE_CPU_CYCLES_PER_STEP)) {
+    if (gpu_step(&machine->gpu, cycles)) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_VBLANK);
     }
     u32 hblank_ticks = machine->gpu.hblank_count - hblank_before;
 
-    raise_timer_interrupts(machine, hblank_ticks);
+    raise_timer_interrupts(machine, cycles, hblank_ticks);
     sync_gpu_irq(machine);
-    if (sio0_step(&machine->sio0, MACHINE_CPU_CYCLES_PER_STEP)) {
+    if (sio0_step(&machine->sio0, cycles)) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CONTROLLER);
     }
-    dma_tick(machine);
-    cdrom_step(&machine->cdrom, MACHINE_CPU_CYCLES_PER_STEP);
+    dma_tick(machine, cycles);
+    cdrom_step(&machine->cdrom, cycles);
     sync_cdrom_irq(machine);
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
-    return retired;
+    return cycles;
 }

@@ -48,7 +48,7 @@ bool dma_write(Dma* dma, u32 offset, u32 value, u32 width);
 void dma_run_pending(Machine* machine);
 
 // Advances the deferred completion interrupt by one CPU step.
-void dma_tick(Machine* machine);
+void dma_tick(Machine* machine, u32 cycles);
 
 // Completion and error helpers shared by the channel implementations.
 bool dma_set_channel_flag(Dma* dma, u32 channel);

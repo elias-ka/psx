@@ -66,3 +66,4 @@ void gte_write_data(Gte* gte, u32 reg, u32 value);
 u32 gte_read_control(Gte* gte, u32 reg);
 void gte_write_control(Gte* gte, u32 reg, u32 value);
 void gte_execute(Gte* gte, u32 command);
+u32 gte_command_cycles(u32 command);

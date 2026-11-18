@@ -100,3 +100,36 @@ cost. Cache refill and line-fill timing SHALL NOT be modeled.
 
 - **WHEN** the CPU executes a loop from KUSEG or KSEG0 RAM
 - **THEN** each fetch costs one cycle
+
+### Requirement: A pending load completes before exception handling
+
+A load whose delay slot has not run when an exception is taken SHALL complete
+during exception handling. The destination register SHALL hold the loaded value
+when the handler saves the context, and the delay slot re-executed after the
+handler returns SHALL observe that value. A load that raises the exception
+itself SHALL NOT write its destination register.
+
+#### Scenario: Interrupt between a load and its delay slot
+
+- **WHEN** an interrupt is taken immediately after a load, before its delay slot
+  executes
+- **THEN** the loaded value is written to the destination register before the
+  handler runs and the re-executed delay slot sees it
+
+#### Scenario: Faulting load
+
+- **WHEN** the load itself takes an address or bus error
+- **THEN** no value is written to the destination register
+
+## MODIFIED Requirements
+
+### Requirement: CPU steps one instruction at a time
+
+The CPU SHALL expose a step operation that executes one instruction and reports
+the cycles that instruction consumed.
+
+#### Scenario: Step a single instruction
+
+- **WHEN** the CPU is stepped once
+- **THEN** exactly one instruction is executed and the step reports the cycles it
+  consumed

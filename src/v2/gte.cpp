@@ -1024,3 +1024,32 @@ void gte_execute(Gte* gte, u32 command) {
         break;
     }
 }
+
+// ps1_docs/cpu/gte/geometrytransformationenginegte.md, command list.
+u32 gte_command_cycles(u32 command) {
+    switch (command & 0x3Fu) {
+    case 0x01: return 15; // RTPS
+    case 0x06: return 8;  // NCLIP
+    case 0x0C: return 6;  // OP
+    case 0x10: return 8;  // DPCS
+    case 0x11: return 8;  // INTPL
+    case 0x12: return 8;  // MVMVA
+    case 0x13: return 19; // NCDS
+    case 0x14: return 13; // CDP
+    case 0x16: return 44; // NCDT
+    case 0x1B: return 17; // NCCS
+    case 0x1C: return 11; // CC
+    case 0x1E: return 14; // NCS
+    case 0x20: return 30; // NCT
+    case 0x28: return 5;  // SQR
+    case 0x29: return 8;  // DCPL
+    case 0x2A: return 17; // DPCT
+    case 0x2D: return 5;  // AVSZ3
+    case 0x2E: return 6;  // AVSZ4
+    case 0x30: return 23; // RTPT
+    case 0x3D: return 5;  // GPF
+    case 0x3E: return 5;  // GPL
+    case 0x3F: return 39; // NCCT
+    default: return 1;
+    }
+}

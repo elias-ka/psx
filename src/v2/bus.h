@@ -52,7 +52,9 @@ struct Bus {
     // as discard_page, which swallows stores to read-only ROM.
     u8** read_page;
     u8** write_page;
+    u8* page_cycles;
     u8* discard_page;
+    u8 bios_cycles;
 
     Region io[16];
     iz io_count;
@@ -70,6 +72,12 @@ bool bus_register(Bus* bus, u32 base, u32 size, BusReadFn read, BusWriteFn write
                   RegionKind kind);
 void bus_set_ram_mirror(Bus* bus, bool enabled);
 void bus_set_bios_mirror(Bus* bus, bool enabled);
+
+// CPU-side access costs. ps1_docs/cpu/cpuspecifications.md
+bool bus_is_cached(u32 addr);
+u32 bus_data_cycles(Bus const* bus, u32 addr);
+u32 bus_fetch_cycles(Bus const* bus, u32 addr);
+void bus_set_bios_cycles(Bus* bus, u8 cycles);
 
 // Fast-path accesses dereference a host pointer directly. That is only valid
 // because the CPU rejects misaligned data accesses before they reach the bus, so

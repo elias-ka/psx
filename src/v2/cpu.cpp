@@ -34,6 +34,15 @@ static void take_exception(Cpu* cpu, u32 code, u32 badvaddr) {
     bool delay = cpu->in_delay_slot;
     u32 epc = delay ? cpu->current_pc - 4 : cpu->current_pc;
 
+    // A load that was still in its delay slot when the exception arrived
+    // completes while the handler runs, so both the saved context and the
+    // re-executed delay slot observe the loaded value.
+    // ps1_docs/cpu/cpuspecifications.md (Caution - Load Delay)
+    if (cpu->pending_load.valid) {
+        set_gpr(cpu, cpu->pending_load.reg, cpu->pending_load.value);
+        cpu->pending_load.valid = false;
+    }
+
     u32 cause = cpu->cop0[COP0_CAUSE];
     cause = (cause & ~0x7Cu) | (code << 2);
     if (delay) {
@@ -106,6 +115,10 @@ static bool load_mem(Cpu* cpu, Bus* bus, u32 addr, u32 width, bool sign, u32* ou
         break;
     }
 
+    // The documented load cost includes the one-cycle issue; the fetch cost is
+    // already part of this step. ps1_docs/cpu/cpuspecifications.md
+    cpu->cycles += bus_data_cycles(bus, addr) - 1u;
+
     if (bus->fault) {
         take_exception(cpu, EXC_DBE, addr);
         return false;
@@ -173,6 +186,7 @@ static void queue_load(Cpu* cpu, u32 reg, u32 value) {
 static bool read_aligned_word(Cpu* cpu, Bus* bus, u32 addr, u32* word) {
     bus->fault = false;
     *word = bus_read32(bus, addr & ~3u);
+    cpu->cycles += bus_data_cycles(bus, addr & ~3u) - 1u;
     if (bus->fault) {
         take_exception(cpu, EXC_DBE, addr);
         return false;
@@ -246,25 +260,60 @@ static void sp_syscall(Cpu* cpu, Bus*, InstFields) { take_exception(cpu, EXC_SYS
 
 static void sp_break(Cpu* cpu, Bus*, InstFields) { take_exception(cpu, EXC_BP, 0); }
 
-static void sp_mfhi(Cpu* cpu, Bus*, InstFields f) { set_gpr(cpu, f.rd, cpu->hi); }
+static void wait_muldiv(Cpu* cpu) {
+    if (cpu->muldiv_ready > cpu->cycles_total) {
+        cpu->cycles += (u32)(cpu->muldiv_ready - cpu->cycles_total);
+    }
+}
 
-static void sp_mthi(Cpu* cpu, Bus*, InstFields f) { cpu->hi = get_gpr(cpu, f.rs); }
+static u32 mul_latency(u32 rs, bool is_signed) {
+    u32 magnitude = rs;
+    if (is_signed) {
+        s32 value = (s32)rs;
+        magnitude = value < 0 ? (u32)(-(s64)value) : (u32)value;
+    }
+    if (magnitude <= 0x7FFu) {
+        return 6;
+    }
+    if (magnitude <= 0xFFFFFu) {
+        return 9;
+    }
+    return 13;
+}
 
-static void sp_mflo(Cpu* cpu, Bus*, InstFields f) { set_gpr(cpu, f.rd, cpu->lo); }
+static void sp_mfhi(Cpu* cpu, Bus*, InstFields f) {
+    wait_muldiv(cpu);
+    set_gpr(cpu, f.rd, cpu->hi);
+}
 
-static void sp_mtlo(Cpu* cpu, Bus*, InstFields f) { cpu->lo = get_gpr(cpu, f.rs); }
+static void sp_mthi(Cpu* cpu, Bus*, InstFields f) {
+    cpu->muldiv_ready = 0;
+    cpu->hi = get_gpr(cpu, f.rs);
+}
+
+static void sp_mflo(Cpu* cpu, Bus*, InstFields f) {
+    wait_muldiv(cpu);
+    set_gpr(cpu, f.rd, cpu->lo);
+}
+
+static void sp_mtlo(Cpu* cpu, Bus*, InstFields f) {
+    cpu->muldiv_ready = 0;
+    cpu->lo = get_gpr(cpu, f.rs);
+}
 
 static void sp_mult(Cpu* cpu, Bus*, InstFields f) {
     s64 value = (s64)(s32)get_gpr(cpu, f.rs) * (s64)(s32)get_gpr(cpu, f.rt);
     u64 bits = (u64)value;
     cpu->lo = (u32)bits;
     cpu->hi = (u32)(bits >> 32);
+    cpu->muldiv_ready = cpu->cycles_total + cpu->cycles + mul_latency(get_gpr(cpu, f.rs), true);
 }
 
 static void sp_multu(Cpu* cpu, Bus*, InstFields f) {
     u64 value = (u64)get_gpr(cpu, f.rs) * (u64)get_gpr(cpu, f.rt);
     cpu->lo = (u32)value;
     cpu->hi = (u32)(value >> 32);
+    cpu->muldiv_ready = cpu->cycles_total + cpu->cycles + mul_latency(get_gpr(cpu, f.rs), false);
 }
 
 static void sp_div(Cpu* cpu, Bus*, InstFields f) {
@@ -280,6 +329,7 @@ static void sp_div(Cpu* cpu, Bus*, InstFields f) {
         cpu->lo = (u32)(numerator / denominator);
         cpu->hi = (u32)(numerator % denominator);
     }
+    cpu->muldiv_ready = cpu->cycles_total + cpu->cycles + 36;
 }
 
 static void sp_divu(Cpu* cpu, Bus*, InstFields f) {
@@ -292,6 +342,7 @@ static void sp_divu(Cpu* cpu, Bus*, InstFields f) {
         cpu->lo = numerator / denominator;
         cpu->hi = numerator % denominator;
     }
+    cpu->muldiv_ready = cpu->cycles_total + cpu->cycles + 36;
 }
 
 static void sp_add(Cpu* cpu, Bus*, InstFields f) {
@@ -622,6 +673,7 @@ static void op_cop2(Cpu* cpu, Bus*, InstFields f) {
             u32 command = ((f.rs & 0xFu) << 21) | (f.rt << 16) | (f.rd << 11) |
                           (f.sa << 6) | f.funct;
             gte_execute(&cpu->gte, command);
+            cpu->cycles += gte_command_cycles(command);
         }
         break;
     }
@@ -709,30 +761,37 @@ void cpu_reset(Cpu* cpu) {
     cpu->current_pc = CPU_RESET_PC;
 }
 
+static u32 cpu_finish_step(Cpu* cpu) {
+    u32 cycles = cpu->cycles ? cpu->cycles : 1;
+    cpu->cycles_total += cycles;
+    return cycles;
+}
+
 u32 cpu_step(Cpu* cpu, Bus* bus) {
     CHECK(cpu);
     CHECK(bus);
 
+    cpu->cycles = 1;
     u32 fetch_pc = cpu->pc;
     cpu->current_pc = fetch_pc;
     cpu->exception_taken = false;
     cpu->in_delay_slot = cpu->delay_next;
     cpu->delay_next = false;
 
-    check_interrupt(cpu);
+    cpu->cycles = bus_fetch_cycles(bus, fetch_pc);    check_interrupt(cpu);
     if (cpu->exception_taken) {
-        return fetch_pc;
+        return cpu_finish_step(cpu);
     }
 
     if ((fetch_pc & 3u) != 0) {
         take_exception(cpu, EXC_ADEL, fetch_pc);
-        return fetch_pc;
+        return cpu_finish_step(cpu);
     }
 
     u32 inst = bus_fetch32(bus, fetch_pc);
     if (bus->fault) {
         take_exception(cpu, EXC_IBE, fetch_pc);
-        return fetch_pc;
+        return cpu_finish_step(cpu);
     }
 
     PendingLoad previous = cpu->pending_load;
@@ -753,5 +812,5 @@ u32 cpu_step(Cpu* cpu, Bus* bus) {
     }
     cpu->previous_load.valid = false;
     set_gpr(cpu, 0, 0);
-    return fetch_pc;
+    return cpu_finish_step(cpu);
 }

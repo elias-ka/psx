@@ -45,6 +45,37 @@ static bool region_overlaps_fast_page(Bus* bus, u32 base, u32 size) {
     return false;
 }
 
+static void map_costs(Bus* bus, u32 vbase, u32 size, u8 cost) {
+    u32 first = vbase >> BUS_PAGE_SHIFT;
+    u32 count = (size + BUS_PAGE_SIZE - 1u) >> BUS_PAGE_SHIFT;
+    for (u32 i = 0; i < count && first + i < BUS_PAGE_COUNT; i++) {
+        bus->page_cycles[first + i] = cost;
+    }
+}
+
+// The cost table is indexed by virtual address; the scratchpad and the I/O
+// block share the 1F80h page, so the 1 KiB scratchpad is special-cased in
+// bus_data_cycles.
+static void bus_rebuild_costs(Bus* bus) {
+    mem_zero(bus->page_cycles, (iz)sizeof(u8) * BUS_PAGE_COUNT);
+
+    static u32 const SEGMENT_BASES[] = {0x00000000u, 0x80000000u, 0xA0000000u};
+    u32 const bios_span =
+        bus->bios_mirror_enabled ? (BUS_BIOS_MIRROR_END - BUS_BIOS_BASE) : BUS_BIOS_SIZE;
+
+    for (iz i = 0; i < countof(SEGMENT_BASES); i++) {
+        u32 base = SEGMENT_BASES[i];
+        map_costs(bus, base + BUS_RAM_BASE, bus->ram_mirror_size, 7);
+        map_costs(bus, base + BUS_BIOS_BASE, bios_span, bus->bios_cycles);
+        // The on-die I/O and DEV8 regions share the 1F80h page; the I/O cost
+        // governs the page and the scratchpad is special-cased by address.
+        map_costs(bus, base + 0x1F801000u, 0x1000u, 5);
+    }
+
+    // Cache-control registers at FFFE0000h.
+    map_costs(bus, 0xFFFE0000u, 0x1000u, 5);
+}
+
 static void bus_rebuild_pages(Bus* bus) {
     mem_zero(bus->read_page, (iz)sizeof(u8*) * BUS_PAGE_COUNT);
     mem_zero(bus->write_page, (iz)sizeof(u8*) * BUS_PAGE_COUNT);
@@ -75,6 +106,8 @@ static void bus_rebuild_pages(Bus* bus) {
     DCHECK(bus->read_page[BUS_SCRATCH_BASE >> BUS_PAGE_SHIFT] == nullptr);
     DCHECK(bus->read_page[0xBF800000u >> BUS_PAGE_SHIFT] == nullptr);
     DCHECK(bus->read_page[0x1F801000u >> BUS_PAGE_SHIFT] == nullptr);
+
+    bus_rebuild_costs(bus);
 }
 
 void bus_init(Bus* bus, Arena* arena, u8* ram, u8* bios, u8* scratch) {
@@ -89,7 +122,9 @@ void bus_init(Bus* bus, Arena* arena, u8* ram, u8* bios, u8* scratch) {
     bus->scratch = scratch;
     bus->read_page = push_array(arena, u8*, BUS_PAGE_COUNT);
     bus->write_page = push_array(arena, u8*, BUS_PAGE_COUNT);
+    bus->page_cycles = push_array(arena, u8, BUS_PAGE_COUNT);
     bus->discard_page = push_array(arena, u8, BUS_PAGE_SIZE);
+    bus->bios_cycles = 27;
     bus_reset(bus);
 }
 
@@ -98,6 +133,7 @@ void bus_reset(Bus* bus) {
     bus->fault = false;
     bus->ram_mirror_size = BUS_RAM_MIRROR_SIZE;
     bus->bios_mirror_enabled = false;
+    bus->bios_cycles = 27;
     bus->cache_control = 0;
     bus_rebuild_pages(bus);
 }
@@ -130,6 +166,28 @@ void bus_set_ram_mirror(Bus* bus, bool enabled) {
 void bus_set_bios_mirror(Bus* bus, bool enabled) {
     bus->bios_mirror_enabled = enabled;
     bus_rebuild_pages(bus);
+}
+
+bool bus_is_cached(u32 addr) { return addr < 0xA0000000u; }
+
+u32 bus_data_cycles(Bus const* bus, u32 addr) {
+    CHECK(bus);
+    u32 paddr = addr & 0x1FFFFFFFu;
+    if (!is_kseg1(addr) && paddr >= BUS_SCRATCH_BASE && paddr < BUS_SCRATCH_BASE + BUS_SCRATCH_SIZE) {
+        return 1;
+    }
+    u8 cost = bus->page_cycles[addr >> BUS_PAGE_SHIFT];
+    return cost ? cost : 7;
+}
+
+u32 bus_fetch_cycles(Bus const* bus, u32 addr) {
+    return bus_is_cached(addr) ? 1u : bus_data_cycles(bus, addr);
+}
+
+void bus_set_bios_cycles(Bus* bus, u8 cycles) {
+    CHECK(bus);
+    bus->bios_cycles = cycles;
+    bus_rebuild_costs(bus);
 }
 
 template <u32 Width>

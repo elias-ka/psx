@@ -117,13 +117,32 @@ For a cached RAM load this is `1 + 7 - 1 = 7`; for a cached ALU instruction it
 is 1; for an uncached BIOS instruction it is 27. This matches the figures in
 `cpuspecifications.md` for the cases the boot path depends on.
 
+### A pending load completes before exception handling
+
+The first implementation dropped a load that was still in its delay slot when an
+interrupt arrived: `cpu_step` checked for interrupts before applying the pending
+load, and `take_exception` cleared it. `ps1_docs/cpu/cpuspecifications.md`
+("Caution - Load Delay") says the opposite: the load completes during IRQ
+handling, so the handler saves the new value and the re-executed delay slot sees
+it.
+
+`take_exception` now writes the pending load's value before it changes `EPC` or
+`SR`. A load that faults never sets `pending_load`, so a faulting load still
+leaves its destination untouched.
+
+This mattered in practice: with per-instruction timing the first VBlank interrupt
+in the `cop` ROM landed between `lw ra, 0x14(sp)` and the standalone `addiu sp`
+at `0x00004128` in the kernel's low-RAM copy, the dropped load restored a stale
+return address, and `ReturnFromException` jumped into stack data. The CPU suite
+failed until the load was completed.
+
 ### Multiply and divide use an absolute ready time
 
-`Cpu` keeps an absolute `cycles` counter and a `muldiv_ready` time.
+`Cpu` keeps an absolute `cycles_total` counter and a `muldiv_ready` time.
 
-- `mult`/`multu` set `ready = cycles + 1 + {6,9,13}` from the magnitude of `rs`.
-- `div`/`divu` set `ready = cycles + 1 + 36`.
-- `mflo`/`mfhi` add `max(0, ready - cycles)` to the instruction.
+- `mult`/`multu` set `ready = cycles_total + cycles + {6,9,13}` from the magnitude of `rs`.
+- `div`/`divu` set `ready = cycles_total + cycles + 36`.
+- `mflo`/`mfhi` add `max(0, ready - cycles_total)` to the instruction.
 - A new multiply or divide overwrites `ready`; `mthi`/`mtlo` abort it.
 
 Absolute time avoids a per-step countdown and handles variable instruction
@@ -164,12 +183,21 @@ If the shell still stops at the SCE logo, record the remaining state and field
 trace and treat the visual composition as the follow-up presentation change;
 do not add a boot hook or a game-specific patch.
 
+## Field duration
+
+`test_machine_cycles` advances NOPs until one NTSC field completes and expects
+the documented field length rather than the rounded product in the task text:
+263 lines of 2152.5 CPU cycles is 566,108 cycles, not 564,480 (which assumes 263
+lines of exactly 2152). `GPU_NTSC_LINE_HALF_CYCLES = 4305` already carried the
+half-cycle, so the test pins `(263 * 4305 + 1) / 2 = 566,108`.
+
 ## Data layout
 
 ```
 struct Cpu {
     ...
-    u64 cycles;          // absolute instruction time
+    u32 cycles;          // cycles consumed by the instruction in flight
+    u64 cycles_total;    // absolute instruction time
     u64 muldiv_ready;    // absolute time the HI/LO result is ready
 };
 
@@ -180,14 +208,39 @@ struct Bus {
 };
 ```
 
-`Machine` keeps a `u64 cycles` total for verification. The page-cost table is
-allocated from the persistent arena in `bus_init`; nothing allocates while the
-machine runs.
+The page-cost table is allocated from the persistent arena in `bus_init`; nothing
+allocates while the machine runs.
+
+## Boot results
+
+With the per-instruction model the retail boot advances past the previous stall:
+
+- The BIOS kernel banner, `ResetCallback: _96_remove`, the system-controller
+  version, and `PS-X Control PAD Driver Ver 3.0` print, followed by CD
+  `Test(20h)` and `Nop` commands with INT3 responses (`--trace-cd`).
+- The shell then draws the SCE logo: a VRAM dump shows the "SONY / COMPUTER
+  ENTERTAINMENT" logo and the two small logo sprites at the top right of VRAM.
+- No `GetID`, `GetTN`, `Setloc`, or `ReadN` is issued. The shell stays in the
+  frame loop around `0x8003D6FC..0x8003D710`, which waits on the counter at
+  `0x80083C58` (observed values cycle 0/1/2, so frames really do advance), with
+  `I_MASK = 0x004D` (VBlank, CD-ROM, DMA) and no CD command pending. The VRAM
+  content is the logo.
+
+The remaining blocker is therefore not the CD command set: the shell keeps running
+its logo frame loop and never enters the disc-read state, so the command that
+would open the disc is never issued. Whatever ends the logo phase (a shell flag,
+a timer, or an input state) does not happen yet; that belongs to the deferred
+presentation/input work, not to cycle accounting.
 
 ## Risks / Trade-offs
 
-- **Performance** -> the cost lookup is one table read; measure the manifest
-  runtimes before and after.
+- **Performance** -> measured on this machine: `psx2_test_cpu` over
+  `roms/tests/cpu_tests.txt` went from 3.35 s to 7.33 s (cop 0.66 -> 1.92,
+  code-in-io 0.63 -> 1.85, gte-test-all 2.03 -> 3.58), while the PeterLemon ROM
+  manifest went from 12.32 s to 11.10 s. The CPU manifest's extra time is
+  concentrated in the shared BIOS boot/TTY phase, which every test in that
+  manifest runs; the ROM suite is unchanged within noise. No fixed budget is
+  required, but the cost is real and worth watching.
 - **Overestimating loads** -> tight load loops run slower than hardware because
   the shadow overlap is skipped; document and revisit if a test depends on it.
 - **Uncached BIOS fetch at 27 cycles** -> early boot is slower in wall time but
@@ -196,9 +249,10 @@ machine runs.
 - **DMA handler preemption** -> re-run the DMA handler-return test with variable
   cycles; raise the minimum deferral only if the measured handler no longer
   fits.
-- **The shell may still stall** -> the cycle model is necessary but may not be
-  sufficient; the boot spike records the remaining cause before any presentation
-  work is proposed.
+- **The shell may still stall** -> the cycle model is necessary but not
+  sufficient: the shell reaches the SCE logo and stays in its logo frame loop
+  without issuing a disc read. The blocker is recorded above; presentation/input
+  work stays in the follow-up change.
 - **Existing golden tests** -> GPU/PeterLemon manifests use instruction budgets
   and frame scans; re-run all of them because VBlank cadence changes.
 
