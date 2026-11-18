@@ -13,8 +13,10 @@
 struct Options {
     Str bios;
     Str exe;
+    Str cd;
     u32 scale = 2;
     bool headless = false;
+    bool trace_cd = false;
 };
 
 static Str prompt_bios_path(char* buffer, iz capacity) {
@@ -52,15 +54,21 @@ static int parse_args(int argc, char** argv, Options* options) {
     for (int i = 1; i < argc; i++) {
         std::string_view arg = argv[i];
         if (arg == "--help" || arg == "-h") {
-            std::println("Usage: {} [--headless] [--scale N] [--exe PATH] [BIOS path]", argv[0]);
+            std::println("Usage: {} [--headless] [--scale N] [--trace-cd] [--cd PATH] "
+                         "[--exe PATH] [BIOS path]",
+                         argv[0]);
             std::println("  --headless   run without a window");
             std::println("  --scale N    window scale, 1-8 (default 2)");
+            std::println("  --cd PATH    mount a disc image (.cue, .bin, or .iso)");
+            std::println("  --trace-cd   log CD-ROM commands, responses, and sectors");
             std::println("  --exe PATH   load a PS-EXE instead of the shell (boots the BIOS first "
                          "when a BIOS path is given)");
             return 1;
         }
         if (arg == "--headless") {
             options->headless = true;
+        } else if (arg == "--trace-cd") {
+            options->trace_cd = true;
         } else if (arg == "--scale") {
             if (i + 1 >= argc || !parse_scale(argv[++i], &options->scale)) {
                 std::println(stderr, "invalid --scale value, expected 1-8");
@@ -72,6 +80,12 @@ static int parse_args(int argc, char** argv, Options* options) {
                 return -1;
             }
             options->exe = str_from_cstr(argv[++i]);
+        } else if (arg == "--cd") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--cd requires a path");
+                return -1;
+            }
+            options->cd = str_from_cstr(argv[++i]);
         } else if (arg.starts_with("--")) {
             std::println(stderr, "unknown option: {}", arg);
             return -1;
@@ -111,6 +125,7 @@ static bool apply_sideload(Machine* machine, Str exe_data) {
         return false;
     }
     std::println("sideloaded EXE at entry {:08x}", exe.entry);
+    std::fflush(stdout);
     return true;
 }
 
@@ -240,11 +255,23 @@ int main(int argc, char** argv) {
 
     HostInput host_input{};
 
+    Disc disc{};
+    if (options.cd.len > 0) {
+        Str error;
+        if (!disc_load(&disc, options.cd, DiscRegion::America, &error)) {
+            std::println(stderr, "could not load disc {}: {}", options.cd, error);
+            return 1;
+        }
+        std::println("mounted disc: {}", options.cd);
+    }
+
     MachineConfig config{};
     config.bios = bios_data.data;
     config.bios_len = bios_data.len;
     config.pad_input = host_pad_buttons;
     config.pad_input_ctx = &host_input;
+    config.disc = disc.present ? &disc : nullptr;
+    config.trace_cd = options.trace_cd;
     Machine* machine = machine_create(persistent, config);
 
     Sideload sideload{};
@@ -268,6 +295,7 @@ int main(int argc, char** argv) {
 
     int result = run(machine, options.headless, options.scale, persistent, sideload, &host_input);
 
+    disc_unload(&disc);
     arena_destroy(persistent);
     return result;
 }

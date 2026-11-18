@@ -411,3 +411,15 @@ inline u64 str_hash(Str s) {
 
 bool file_read(Arena* arena, Str path, Str* out);
 bool file_exists(Str path);
+
+// Read-only file mapping for large media such as disc images. The mapping is
+// not arena memory and must be released with file_unmap.
+struct FileMap {
+    void* mapping = nullptr;
+    void* file = nullptr;
+    u8 const* data = nullptr;
+    uz size = 0;
+};
+
+bool file_map(Str path, FileMap* out);
+void file_unmap(FileMap* map);

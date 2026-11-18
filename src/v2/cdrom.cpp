@@ -1,0 +1,726 @@
+#include "cdrom.h"
+
+#include <print>
+
+// CD-ROM decoder host interface. Register banks and bit layouts follow
+// ps1_docs/cdr/cdromdrive.md ("CDROM Controller I/O Ports").
+
+static u8 cdrom_hsts(Cdrom const* cdrom) {
+    u8 value = (u8)(cdrom->bank & 3u);
+    if (cdrom->param_count == 0) {
+        value |= 0x08; // PRMEMPT
+    }
+    if (cdrom->param_count < CDROM_PARAM_SIZE) {
+        value |= 0x10; // PRMWRDY
+    }
+    if (cdrom->result_read < cdrom->result_count) {
+        value |= 0x20; // RSLRRDY
+    }
+    if (cdrom->data_request) {
+        value |= 0x40; // DRQSTS
+    }
+    if (cdrom->busy) {
+        value |= 0x80; // BUSYSTS
+    }
+    return value;
+}
+
+static u8 cdrom_read_result(Cdrom* cdrom) {
+    if (cdrom->result_read < cdrom->result_count) {
+        return cdrom->result[cdrom->result_read++];
+    }
+    return 0;
+}static u8 cdrom_read_data(Cdrom* cdrom) {
+    if (cdrom->data_request && cdrom->data_pos < cdrom->data_len) {
+        u8 value = cdrom->data[cdrom->data_pos++];
+        if (cdrom->data_pos >= cdrom->data_len) {
+            cdrom->data_request = false;
+        }
+        return value;
+    }
+
+    // Reading past the window repeats a byte near its end; 8 bytes back in
+    // 2048-byte mode and 4 bytes back in 2340-byte mode.
+    // ps1_docs/cdr/cdromdrive.md, RDDATA.
+    if (cdrom->data_len > 0 && cdrom->data_pos >= cdrom->data_len) {
+        u16 pad = cdrom->data_len == DISC_DATA_WINDOW_SIZE ? 4 : 8;
+        if (cdrom->data_len >= pad) {
+            return cdrom->data[cdrom->data_len - pad];
+        }
+    }
+    return 0;
+}
+
+static u8 cdrom_read_byte(Cdrom* cdrom, u32 offset) {
+    switch (offset) {
+    case 0:
+        return cdrom_hsts(cdrom);
+    case 1: {
+        u8 value = cdrom_read_result(cdrom);
+        return value;
+    }
+    case 2:
+        return cdrom_read_data(cdrom);
+    case 3:
+        if (cdrom->bank == 0 || cdrom->bank == 2) {
+            return (u8)(cdrom->hintmsk | 0xE0);
+        }
+        return (u8)(cdrom->cause | 0xE0);
+    default:
+        return 0;
+    }
+}
+
+u32 cdrom_read(Cdrom* cdrom, u32 offset, u32 width) {
+    CHECK(cdrom);
+    if (width == 0) {
+        return 0;
+    }
+
+    // The two FIFOs return one byte per access; a wider access reads that
+    // many successive bytes. Other registers repeat their byte because the
+    // BIU auto-increment is off. ps1_docs/cdr/cdromdrive.md, "Misc".
+    if (offset == 1 || offset == 2) {
+        u32 value = 0;
+        for (u32 i = 0; i < width; i++) {
+            value |= (u32)cdrom_read_byte(cdrom, offset) << (i * 8);
+        }
+        return value;
+    }
+
+    u32 byte = cdrom_read_byte(cdrom, offset);
+    u32 value = 0;
+    for (u32 i = 0; i < width; i++) {
+        value |= byte << (i * 8);
+    }
+    return value;
+}
+
+[[maybe_unused]] static void cdrom_push_response(Cdrom* cdrom, u8 cause, u8 const* bytes,
+                                                 u8 count) {
+    if (cdrom->pending_count >= CDROM_RESPONSE_QUEUE) {
+        return;
+    }
+    if (count > CDROM_RESULT_SIZE) {
+        count = CDROM_RESULT_SIZE;
+    }
+    if (cdrom->trace) {
+        std::print(stderr, "[cd] response irq {}:", cause);
+        for (u8 i = 0; i < count; i++) {
+            std::print(stderr, " {:02x}", bytes[i]);
+        }
+        std::println(stderr);
+    }
+    CdromResponse* response = &cdrom->pending[cdrom->pending_count++];
+    response->cause = cause;
+    response->count = count;
+    mem_copy(response->bytes, bytes, count);
+}
+
+// A queued response becomes visible only when the previous cause is cleared.
+static void cdrom_deliver_response(Cdrom* cdrom) {
+    if (cdrom->cause != CDROM_CAUSE_NONE || cdrom->pending_count == 0) {
+        return;
+    }
+
+    CdromResponse response = cdrom->pending[0];
+    if (cdrom->pending_count > 1) {
+        mem_move(&cdrom->pending[0], &cdrom->pending[1],
+                 (iz)sizeof(CdromResponse) * (cdrom->pending_count - 1));
+    }
+    cdrom->pending_count--;
+
+    cdrom->result_count = response.count;
+    cdrom->result_read = 0;
+    mem_copy(cdrom->result, response.bytes, response.count);
+    cdrom->cause = response.cause;
+}
+
+static void cdrom_write_hclrctl(Cdrom* cdrom, u8 value) {
+    if ((value & 0x80u) != 0) { // CHPRST resets the decoder
+        cdrom_reset(cdrom);
+        return;
+    }
+    if ((value & 0x40u) != 0) { // CLRPRM
+        cdrom->param_count = 0;
+    }
+    if ((value & 0x1Fu) != 0 && (value & cdrom->cause) != 0) {
+        cdrom->cause = CDROM_CAUSE_NONE;
+        // The result FIFO stays readable until the next response arrives; the
+        // HC05 needs a main-loop pass before it posts that response.
+        cdrom->promote_timer = CDROM_PROMOTE_CYCLES;
+    }
+}
+
+static void cdrom_write_hchpctl(Cdrom* cdrom, u8 value) {
+    cdrom->hchpctl = value;
+    if ((value & 0x80u) != 0 && cdrom->data_pending) { // BFRD
+        cdrom->data_pos = 0;
+        cdrom->data_request = true;
+        cdrom->data_pending = false;
+    }
+}
+
+void cdrom_write(Cdrom* cdrom, u32 offset, u32 value, u32 width) {
+    CHECK(cdrom);
+    (void)width;
+
+    // On-die MMIO stores arrive as a 32-bit write shifted into the addressed
+    // byte lane; recover the byte and dispatch on the register offset.
+    u32 shift = (offset & 3u) * 8u;
+    u32 data = shift ? value >> shift : value;
+
+    switch (offset) {
+    case 0:
+        cdrom->bank = (u8)(data & 3u);
+        break;
+    case 1:
+        if (cdrom->bank == 0) { // COMMAND
+            cdrom->command = (u8)data;
+            cdrom->busy = true;
+        }
+        break;
+    case 2:
+        if (cdrom->bank == 0) { // PARAMETER
+            if (cdrom->param_count < CDROM_PARAM_SIZE) {
+                cdrom->param[cdrom->param_count++] = (u8)data;
+            }
+        } else if (cdrom->bank == 1) { // HINTMSK
+            cdrom->hintmsk = (u8)(data & 0x1Fu);
+        }
+        break;
+    case 3:
+        if (cdrom->bank == 0) { // HCHPCTL
+            cdrom_write_hchpctl(cdrom, (u8)data);
+        } else if (cdrom->bank == 1) { // HCLRCTL
+            cdrom_write_hclrctl(cdrom, (u8)data);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+void cdrom_reset(Cdrom* cdrom) {
+    CHECK(cdrom);
+    Disc disc = cdrom->disc;
+    bool trace = cdrom->trace;
+
+    mem_zero(cdrom, (iz)sizeof(*cdrom));
+    cdrom->disc = disc;
+    cdrom->trace = trace;
+    cdrom->stat = 0;
+    cdrom->last_data_lba = 0xFFFFFFFFu;
+}
+
+void cdrom_init(Cdrom* cdrom, Disc const* disc) {
+    CHECK(cdrom);
+    mem_zero(cdrom, (iz)sizeof(*cdrom));
+    if (disc && disc->present) {
+        cdrom->disc = *disc;
+    }
+    cdrom_reset(cdrom);
+}
+
+bool cdrom_irq_level(Cdrom const* cdrom) {
+    CHECK(cdrom);
+    return (cdrom->cause & cdrom->hintmsk) != 0;
+}
+
+u32 cdrom_read_word(Cdrom* cdrom) {
+    CHECK(cdrom);
+    u32 value = 0;
+    for (u32 i = 0; i < 4; i++) {
+        value |= (u32)cdrom_read_data(cdrom) << (i * 8);
+    }
+    return value;
+}
+
+// Command execution and sector delivery are added by the following tasks.
+static void cdrom_region_string(Cdrom const* cdrom, u8 const** text, u8* length) {
+    switch (cdrom->disc.region) {
+    case DiscRegion::Europe:
+        *text = (u8 const*)"for Europe";
+        *length = 10;
+        break;
+    case DiscRegion::Japan:
+        *text = (u8 const*)"for Japan";
+        *length = 9;
+        break;
+    default:
+        *text = (u8 const*)"for U/C";
+        *length = 7;
+        break;
+    }
+}
+
+static void cdrom_error(Cdrom* cdrom, u8 status, u8 error) {
+    u8 response[2] = {(u8)(status | CDROM_STAT_ERROR), error};
+    cdrom_push_response(cdrom, CDROM_CAUSE_ERROR, response, 2);
+}
+
+static void cdrom_seek_complete(Cdrom* cdrom) {
+    cdrom->seeking = false;
+    cdrom->stat = (u8)((cdrom->stat & ~CDROM_STAT_SEEKING) | CDROM_STAT_MOTOR);
+    cdrom->position_lba = cdrom->target_lba;
+    cdrom->position_valid = true;
+
+    if (cdrom->read_after_seek) {
+        // ReadN/ReadS seek implicitly and produce no completion cause: the
+        // first data-ready follows the seek.
+        cdrom->read_after_seek = false;
+        cdrom->reading = true;
+        cdrom->sector_timer =
+            (cdrom->mode & 0x80u) != 0 ? CDROM_SECTOR_CYCLES / 2 : CDROM_SECTOR_CYCLES;
+        cdrom->stat |= CDROM_STAT_READING;
+        return;
+    }
+
+    u8 stat = cdrom->stat;
+    cdrom_push_response(cdrom, CDROM_CAUSE_COMPLETE, &stat, 1);
+}
+
+static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) {
+    switch (command) {
+    case CDROM_CMD_NOP: {
+        u8 stat = cdrom->stat;
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
+        break;
+    }
+    case CDROM_CMD_SETLOC: {
+        if (count != 3) {
+            cdrom_error(cdrom, cdrom->stat, 0x20);
+            break;
+        }
+        DiscMsf msf{params[0], params[1], params[2]};
+        u32 lba = 0;
+        if (!disc_msf_to_lba(msf, &lba)) {
+            cdrom_error(cdrom, cdrom->stat, 0x10);
+            break;
+        }
+        cdrom->target_lba = lba;
+        u8 stat = cdrom->stat;
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
+        break;
+    }
+    case CDROM_CMD_SEEKL:
+    case CDROM_CMD_SEEKP: {
+        if (cdrom->target_lba >= cdrom->disc.lead_out_lba) {
+            cdrom_error(cdrom, (u8)(cdrom->stat | CDROM_STAT_SEEK_ERROR), 0x04);
+            break;
+        }
+        cdrom->reading = false;
+        cdrom->playing = false;
+        cdrom->seeking = true;
+        cdrom->read_after_seek = false;
+        cdrom->seek_timer = CDROM_SEEK_CYCLES;
+        cdrom->position_lba = cdrom->target_lba;
+        cdrom->stat = (u8)((cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_PLAYING)) |
+                           CDROM_STAT_SEEKING | CDROM_STAT_MOTOR);
+        u8 stat = cdrom->stat;
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
+        break;
+    }
+    case CDROM_CMD_GETLOCL: {
+        if (!cdrom->position_valid) {
+            cdrom_error(cdrom, cdrom->stat, 0x80);
+            break;
+        }
+        u32 lba = cdrom->reading ? cdrom->last_data_lba : cdrom->position_lba;
+        DiscSector sector{};
+        if (!disc_read_sector(&cdrom->disc, lba, &sector) || sector.mode == 0) {
+            cdrom_error(cdrom, cdrom->stat, 0x80);
+            break;
+        }
+        u8 response[8];
+        mem_copy(response, sector.raw + 12, 4);
+        mem_copy(response + 4, sector.raw + 16, 4);
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, response, 8);
+        break;
+    }
+    case CDROM_CMD_GETLOCP: {
+        DiscPosition position{};
+        if (!disc_position(&cdrom->disc, cdrom->position_lba, &position)) {
+            cdrom_error(cdrom, cdrom->stat, 0x80);
+            break;
+        }
+        u8 response[8] = {position.track,
+                          position.index,
+                          position.relative.minute,
+                          position.relative.second,
+                          position.relative.frame,
+                          position.absolute.minute,
+                          position.absolute.second,
+                          position.absolute.frame};
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, response, 8);
+        break;
+    }
+    case CDROM_CMD_GETTN: {
+        if (cdrom->disc.track_count == 0) {
+            cdrom_error(cdrom, cdrom->stat, 0x10);
+            break;
+        }
+        u8 response[3] = {
+            cdrom->stat,
+            disc_to_bcd(cdrom->disc.tracks[0].number),
+            disc_to_bcd(cdrom->disc.tracks[cdrom->disc.track_count - 1].number),
+        };
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, response, 3);
+        break;
+    }
+    case CDROM_CMD_GETTD: {
+        if (count != 1 || !disc_bcd_valid(params[0])) {
+            cdrom_error(cdrom, cdrom->stat, 0x10);
+            break;
+        }
+        u32 track_number = disc_from_bcd(params[0]);
+        u32 lba = cdrom->disc.lead_out_lba;
+        if (track_number != 0) {
+            iz index = -1;
+            for (iz i = 0; i < cdrom->disc.track_count; i++) {
+                if (cdrom->disc.tracks[i].number == track_number) {
+                    index = i;
+                    break;
+                }
+            }
+            if (index < 0) {
+                cdrom_error(cdrom, cdrom->stat, 0x10);
+                break;
+            }
+            lba = cdrom->disc.tracks[index].start_lba;
+        }
+        DiscMsf msf = disc_lba_to_msf(lba);
+        u8 response[3] = {cdrom->stat, msf.minute, msf.second};
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, response, 3);
+        break;
+    }
+    case CDROM_CMD_READN:
+    case CDROM_CMD_READS: {
+        cdrom->playing = false;
+        cdrom->reading = false;
+        cdrom->seeking = true;
+        cdrom->read_after_seek = true;
+        cdrom->seek_timer = CDROM_SEEK_CYCLES;
+        cdrom->stat = (u8)((cdrom->stat &
+                            ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
+                           CDROM_STAT_SEEKING | CDROM_STAT_MOTOR);
+        u8 stat = cdrom->stat;
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
+        break;
+    }
+    case CDROM_CMD_STANDBY: {
+        cdrom->motor_on = true;
+        cdrom->stat |= CDROM_STAT_MOTOR;
+        u8 ack_stat = cdrom->stat;
+        u8 complete_stat = cdrom->stat;
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &ack_stat, 1);
+        cdrom_push_response(cdrom, CDROM_CAUSE_COMPLETE, &complete_stat, 1);
+        break;
+    }
+    case CDROM_CMD_PAUSE: {
+        u8 ack_stat = cdrom->stat;
+        cdrom->reading = false;
+        cdrom->playing = false;
+        cdrom->seeking = false;
+        cdrom->read_after_seek = false;
+        cdrom->sector_timer = 0;
+        cdrom->stat =
+            (u8)((cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
+                 CDROM_STAT_MOTOR);
+        u8 complete_stat = cdrom->stat;
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &ack_stat, 1);
+        cdrom_push_response(cdrom, CDROM_CAUSE_COMPLETE, &complete_stat, 1);
+        break;
+    }
+    case CDROM_CMD_STOP: {
+        u8 ack_stat = (u8)(cdrom->stat & ~CDROM_STAT_READING);
+        cdrom->reading = false;
+        cdrom->playing = false;
+        cdrom->seeking = false;
+        cdrom->read_after_seek = false;
+        cdrom->position_valid = false;
+        cdrom->motor_on = false;
+        cdrom->sector_timer = 0;
+        cdrom->stat = (u8)(cdrom->stat &
+                           ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING |
+                             CDROM_STAT_MOTOR));
+        cdrom->position_lba = 0;
+        u8 complete_stat = cdrom->stat;
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &ack_stat, 1);
+        cdrom_push_response(cdrom, CDROM_CAUSE_COMPLETE, &complete_stat, 1);
+        break;
+    }
+    case CDROM_CMD_MUTE:
+    case CDROM_CMD_DEMUTE:
+    case CDROM_CMD_RESET: {
+        if (command == CDROM_CMD_RESET) {
+            cdrom->reading = false;
+            cdrom->playing = false;
+            cdrom->seeking = false;
+            cdrom->read_after_seek = false;
+            cdrom->position_valid = false;
+            cdrom->sector_timer = 0;
+            cdrom->stat = 0;
+            cdrom->position_lba = 0;
+        }
+        u8 stat = cdrom->stat;
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
+        break;
+    }
+    case CDROM_CMD_SETMODE: {
+        if (count != 1) {
+            cdrom_error(cdrom, cdrom->stat, 0x20);
+            break;
+        }
+        cdrom->mode = params[0];
+        u8 stat = cdrom->stat;
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
+        break;
+    }
+    case CDROM_CMD_SETFILTER: {
+        if (count != 2) {
+            cdrom_error(cdrom, cdrom->stat, 0x20);
+            break;
+        }
+        cdrom->filter_file = params[0];
+        cdrom->filter_channel = params[1];
+        u8 stat = cdrom->stat;
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
+        break;
+    }
+    case CDROM_CMD_GETID: {
+        u8 ack_stat = cdrom->stat;
+        u8 response[8] = {0x02, 0x00, 0x20, 0x00, 'S', 'C', 'E', 'A'};
+        if (cdrom->disc.region == DiscRegion::Europe) {
+            response[7] = 'E';
+        } else if (cdrom->disc.region == DiscRegion::Japan) {
+            response[7] = 'I';
+        }
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &ack_stat, 1);
+        cdrom_push_response(cdrom, CDROM_CAUSE_COMPLETE, response, 8);
+        break;
+    }
+    case CDROM_CMD_GETPARAM: {
+        u8 response[5] = {cdrom->stat, cdrom->mode, 0x00, cdrom->filter_file,
+                          cdrom->filter_channel};
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, response, 5);
+        break;
+    }
+    case CDROM_CMD_TEST: {
+        u8 subfunction = count > 0 ? params[0] : 0xFF;
+        if (subfunction == 0x20) {
+            u8 response[4] = {0x95, 0x07, 0x24, 0xC1};
+            cdrom_push_response(cdrom, CDROM_CAUSE_ACK, response, 4);
+        } else if (subfunction == 0x21) {
+            u8 switches = cdrom->motor_on ? 0x00 : 0x01; // head at POS0 when stopped
+            cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &switches, 1);
+        } else if (subfunction == 0x22) {
+            u8 const* text = nullptr;
+            u8 length = 0;
+            cdrom_region_string(cdrom, &text, &length);
+            cdrom_push_response(cdrom, CDROM_CAUSE_ACK, text, length);
+        } else {
+            u8 response[2] = {(u8)(cdrom->stat | CDROM_STAT_ERROR), 0x10};
+            cdrom_push_response(cdrom, CDROM_CAUSE_ERROR, response, 2);
+        }
+        break;
+    }
+    case CDROM_CMD_INIT: {
+        cdrom->reading = false;
+        cdrom->playing = false;
+        cdrom->seeking = false;
+        cdrom->read_after_seek = false;
+        cdrom->position_valid = false;
+        cdrom->motor_on = true;
+        cdrom->mode = 0x20;
+        cdrom->stat = (u8)((cdrom->stat &
+                            ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
+                           CDROM_STAT_MOTOR);
+        u8 stat = cdrom->stat;
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
+        cdrom_push_response(cdrom, CDROM_CAUSE_COMPLETE, &stat, 1);
+        break;
+    }
+    default: {
+        u8 response[2] = {(u8)(cdrom->stat | CDROM_STAT_ERROR), 0x40};
+        cdrom_push_response(cdrom, CDROM_CAUSE_ERROR, response, 2);
+        break;
+    }
+    }
+}
+
+[[maybe_unused]] static bool cdrom_data_cause_pending(Cdrom const* cdrom) {
+    if (cdrom->cause == CDROM_CAUSE_DATA) {
+        return true;
+    }
+    for (u8 i = 0; i < cdrom->pending_count; i++) {
+        if (cdrom->pending[i].cause == CDROM_CAUSE_DATA) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Decodes the sector at the current position. Real-time XA sectors are
+// consumed without host delivery, per ps1_docs/cdr/cdromdrive.md
+// ("Data/ADPCM Sector Filtering/Delivery").
+static void cdrom_deliver_sector(Cdrom* cdrom) {
+    if (cdrom->position_lba >= cdrom->disc.lead_out_lba) {
+        cdrom->reading = false;
+        cdrom->stat &= (u8)~CDROM_STAT_READING;
+        u8 stat = cdrom->stat;
+        cdrom_push_response(cdrom, CDROM_CAUSE_END, &stat, 1);
+        return;
+    }
+
+    DiscSector sector{};
+    if (!disc_read_sector(&cdrom->disc, cdrom->position_lba, &sector)) {
+        cdrom->reading = false;
+        cdrom->stat &= (u8)~CDROM_STAT_READING;
+        u8 stat = cdrom->stat;
+        cdrom_push_response(cdrom, CDROM_CAUSE_END, &stat, 1);
+        return;
+    }
+
+    bool realtime_audio = sector.mode == 2 && (sector.submode & 0x04u) != 0 &&
+                          (sector.submode & 0x40u) != 0;
+    bool drop = false;
+    if (realtime_audio) {
+        if ((cdrom->mode & 0x40u) != 0) {
+            drop = true;
+        } else if ((cdrom->mode & 0x08u) != 0 &&
+                   (sector.raw[16] != cdrom->filter_file ||
+                    sector.raw[17] != cdrom->filter_channel)) {
+            drop = true;
+        }
+    }
+
+    cdrom->last_data_lba = cdrom->position_lba;
+    cdrom->position_lba++;
+    if (cdrom->trace) {
+        std::println(stderr, "[cd] sector {} {}", cdrom->last_data_lba,
+                     drop ? "dropped" : "delivered");
+    }
+    if (drop) {
+        return;
+    }
+
+    if ((cdrom->mode & 0x20u) != 0) {
+        mem_copy(cdrom->data, sector.raw + 12, DISC_DATA_WINDOW_SIZE);
+        cdrom->data_len = DISC_DATA_WINDOW_SIZE;
+    } else {
+        mem_copy(cdrom->data, sector.raw + sector.data_offset, DISC_USER_DATA_SIZE);
+        cdrom->data_len = DISC_USER_DATA_SIZE;
+    }
+    cdrom->data_pos = 0;
+    cdrom->data_pending = true;
+    cdrom->data_request = false;
+
+    // Only one data-ready cause may wait; sectors decoded in between are
+    // skipped so the newest is delivered.
+    if (cdrom_data_cause_pending(cdrom)) {
+        return;
+    }
+    u8 stat = cdrom->stat;
+    cdrom_push_response(cdrom, CDROM_CAUSE_DATA, &stat, 1);
+}
+
+static char const* cdrom_command_name(u8 command) {
+    switch (command) {
+    case CDROM_CMD_NOP: return "Nop";
+    case CDROM_CMD_SETLOC: return "Setloc";
+    case CDROM_CMD_PLAY: return "Play";
+    case CDROM_CMD_READN: return "ReadN";
+    case CDROM_CMD_STANDBY: return "Standby";
+    case CDROM_CMD_STOP: return "Stop";
+    case CDROM_CMD_PAUSE: return "Pause";
+    case CDROM_CMD_INIT: return "Init";
+    case CDROM_CMD_MUTE: return "Mute";
+    case CDROM_CMD_DEMUTE: return "Demute";
+    case CDROM_CMD_SETFILTER: return "Setfilter";
+    case CDROM_CMD_SETMODE: return "Setmode";
+    case CDROM_CMD_GETPARAM: return "Getparam";
+    case CDROM_CMD_GETLOCL: return "GetlocL";
+    case CDROM_CMD_GETLOCP: return "GetlocP";
+    case CDROM_CMD_GETTN: return "GetTN";
+    case CDROM_CMD_GETTD: return "GetTD";
+    case CDROM_CMD_SEEKL: return "SeekL";
+    case CDROM_CMD_SEEKP: return "SeekP";
+    case CDROM_CMD_TEST: return "Test";
+    case CDROM_CMD_GETID: return "GetID";
+    case CDROM_CMD_READS: return "ReadS";
+    case CDROM_CMD_RESET: return "Reset";
+    default: return "unknown";
+    }
+}
+
+static void cdrom_trace_command(u8 command, u8 const* params, u8 count) {
+    std::print(stderr, "[cd] cmd {:02x} {}", command, cdrom_command_name(command));
+    if (count > 0) {
+        std::print(stderr, " (");
+        for (u8 i = 0; i < count; i++) {
+            std::print(stderr, "{}{:02x}", i == 0 ? "" : " ", params[i]);
+        }
+        std::print(stderr, ")");
+    }
+    std::println(stderr);
+}
+
+void cdrom_step(Cdrom* cdrom, u32 cycles) {
+    CHECK(cdrom);
+    if (!cdrom->disc.present) {
+        return;
+    }
+
+    // The HC05 needs a main-loop pass before a queued response becomes
+    // visible; keep the previous response readable in the result FIFO for
+    // software that acknowledges the cause before reading it.
+    if (cdrom->promote_timer > 0) {
+        if (cdrom->promote_timer > cycles) {
+            cdrom->promote_timer -= cycles;
+        } else {
+            cdrom->promote_timer = 0;
+        }
+    }
+    if (cdrom->cause == CDROM_CAUSE_NONE && cdrom->pending_count > 0 &&
+        cdrom->promote_timer == 0) {
+        cdrom_deliver_response(cdrom);
+    }
+
+    // The HC05 takes a command only when no cause is visible; a command
+    // written in the meantime waits. ps1_docs/cdr/cdromdrive-overview.md
+    if (cdrom->busy && cdrom->cause == CDROM_CAUSE_NONE) {
+        u8 command = cdrom->command;
+        u8 count = cdrom->param_count;
+        u8 params[CDROM_PARAM_SIZE];
+        mem_copy(params, cdrom->param, count);
+        cdrom->param_count = 0;
+        cdrom->busy = false;
+        if (cdrom->trace) {
+            cdrom_trace_command(command, params, count);
+        }
+        cdrom_execute(cdrom, command, params, count);
+        cdrom_deliver_response(cdrom);
+    }
+
+    if (cdrom->seeking) {
+        if (cdrom->seek_timer > cycles) {
+            cdrom->seek_timer -= cycles;
+        } else {
+            cdrom->seek_timer = 0;
+            cdrom_seek_complete(cdrom);
+        }
+    } else if (cdrom->reading) {
+        if (cdrom->sector_timer > cycles) {
+            cdrom->sector_timer -= cycles;
+        } else {
+            cdrom->sector_timer =
+                (cdrom->mode & 0x80u) != 0 ? CDROM_SECTOR_CYCLES / 2 : CDROM_SECTOR_CYCLES;
+            cdrom_deliver_sector(cdrom);
+        }
+    }
+
+    if (cdrom->cause == CDROM_CAUSE_NONE && cdrom->promote_timer == 0) {
+        cdrom_deliver_response(cdrom);
+    }
+}

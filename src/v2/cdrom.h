@@ -1,0 +1,136 @@
+#pragma once
+
+#include "base.h"
+#include "disc.h"
+
+// CD-ROM decoder host interface. The CPU only reaches the decoder's four
+// banked registers; commands, responses, and sector delivery are modeled
+// behind them. ps1_docs/cdr/cdromdrive.md
+enum : u32 {
+    CDROM_BASE = 0x1F801800,
+    CDROM_SIZE = 4,
+    CDROM_IO_OFFSET = 0x800,
+    CDROM_PARAM_SIZE = 16,
+    CDROM_RESULT_SIZE = 16,
+    CDROM_DATA_SIZE = DISC_DATA_WINDOW_SIZE,
+    CDROM_RESPONSE_QUEUE = 8,
+    CDROM_SECTOR_CYCLES = 451584, // 33.8688 MHz / 75 sectors per second
+    CDROM_SEEK_CYCLES = 30000,
+    CDROM_PROMOTE_CYCLES = 2000,
+};
+
+enum : u8 {
+    CDROM_CMD_NOP = 0x01,
+    CDROM_CMD_SETLOC = 0x02,
+    CDROM_CMD_PLAY = 0x03,
+    CDROM_CMD_FORWARD = 0x04,
+    CDROM_CMD_BACKWARD = 0x05,
+    CDROM_CMD_READN = 0x06,
+    CDROM_CMD_STANDBY = 0x07,
+    CDROM_CMD_STOP = 0x08,
+    CDROM_CMD_PAUSE = 0x09,
+    CDROM_CMD_INIT = 0x0A,
+    CDROM_CMD_MUTE = 0x0B,
+    CDROM_CMD_DEMUTE = 0x0C,
+    CDROM_CMD_SETFILTER = 0x0D,
+    CDROM_CMD_SETMODE = 0x0E,
+    CDROM_CMD_GETPARAM = 0x0F,
+    CDROM_CMD_GETLOCL = 0x10,
+    CDROM_CMD_GETLOCP = 0x11,
+    CDROM_CMD_SETSESSION = 0x12,
+    CDROM_CMD_GETTN = 0x13,
+    CDROM_CMD_GETTD = 0x14,
+    CDROM_CMD_SEEKL = 0x15,
+    CDROM_CMD_SEEKP = 0x16,
+    CDROM_CMD_TEST = 0x19,
+    CDROM_CMD_GETID = 0x1A,
+    CDROM_CMD_READS = 0x1B,
+    CDROM_CMD_RESET = 0x1C,
+};
+
+// ps1_docs/cdr/cdromdrive.md, HINTSTS bits 0-2.
+enum : u8 {
+    CDROM_CAUSE_NONE = 0,
+    CDROM_CAUSE_DATA = 1,
+    CDROM_CAUSE_COMPLETE = 2,
+    CDROM_CAUSE_ACK = 3,
+    CDROM_CAUSE_END = 4,
+    CDROM_CAUSE_ERROR = 5,
+};
+
+// ps1_docs/cdr/cdromdrive.md, status code.
+enum : u8 {
+    CDROM_STAT_ERROR = 1u << 0,
+    CDROM_STAT_MOTOR = 1u << 1,
+    CDROM_STAT_SEEK_ERROR = 1u << 2,
+    CDROM_STAT_ID_ERROR = 1u << 3,
+    CDROM_STAT_SHELL_OPEN = 1u << 4,
+    CDROM_STAT_READING = 1u << 5,
+    CDROM_STAT_SEEKING = 1u << 6,
+    CDROM_STAT_PLAYING = 1u << 7,
+};
+
+// A response waits in this queue until the previous cause is cleared. The
+// HC05 never writes a second response over an unread one.
+struct CdromResponse {
+    u8 cause;
+    u8 count;
+    u8 bytes[CDROM_RESULT_SIZE];
+};
+
+struct Cdrom {
+    Disc disc;
+
+    u8 bank;
+    u8 command;
+    bool busy;
+    u8 param[CDROM_PARAM_SIZE];
+    u8 param_count;
+
+    u8 result[CDROM_RESULT_SIZE];
+    u8 result_count;
+    u8 result_read;
+
+    u8 cause;
+    CdromResponse pending[CDROM_RESPONSE_QUEUE];
+    u8 pending_count;
+    u32 promote_timer;
+
+    u8 hintmsk;
+    u8 hchpctl;
+    u8 mode;
+    u8 filter_file;
+    u8 filter_channel;
+    u8 stat;
+
+    u32 target_lba;
+    u32 position_lba;
+    u32 last_data_lba;
+    u8 data[CDROM_DATA_SIZE];
+    u16 data_len;
+    u16 data_pos;
+    bool data_pending;
+    bool data_request;
+
+    bool reading;
+    bool seeking;
+    bool playing;
+    bool motor_on;
+    bool position_valid;
+    bool read_after_seek;
+    bool irq_line;
+    u32 sector_timer;
+    u32 seek_timer;
+
+    bool trace;
+};
+
+void cdrom_init(Cdrom* cdrom, Disc const* disc);
+void cdrom_reset(Cdrom* cdrom);
+u32 cdrom_read(Cdrom* cdrom, u32 offset, u32 width);
+void cdrom_write(Cdrom* cdrom, u32 offset, u32 value, u32 width);
+void cdrom_step(Cdrom* cdrom, u32 cycles);
+bool cdrom_irq_level(Cdrom const* cdrom);
+
+// DMA channel 3 source. Returns four successive data-port bytes.
+u32 cdrom_read_word(Cdrom* cdrom);

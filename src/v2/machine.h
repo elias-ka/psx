@@ -2,6 +2,7 @@
 
 #include "base.h"
 #include "bus.h"
+#include "cdrom.h"
 #include "cpu.h"
 #include "dma.h"
 #include "gpu.h"
@@ -17,6 +18,8 @@ struct MachineConfig {
     iz bios_len = 0;
     PadInputFn pad_input = nullptr;
     void* pad_input_ctx = nullptr;
+    Disc const* disc = nullptr;
+    bool trace_cd = false;
 };
 
 struct Machine {
@@ -24,6 +27,7 @@ struct Machine {
     Bus bus;
     Cpu cpu;
     Gpu gpu;
+    Cdrom cdrom;
     Interrupts interrupts;
     Dma dma;
     Timers timers;

@@ -1,7 +1,9 @@
 // POSIX implementation of the psx v2 OS layer.
 #include "base.h"
 
+#include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #ifndef MAP_ANONYMOUS
@@ -29,3 +31,50 @@ bool os_commit_range(void* start, iz len) {
 }
 
 void os_release(void* map, uz cap) { munmap(map, cap); }
+
+bool file_map(Str path, FileMap* out) {
+    CHECK(out);
+    *out = {};
+    if (path.len <= 0 || path.len >= 4096) {
+        return false;
+    }
+
+    char buffer[4096];
+    mem_copy(buffer, path.data, path.len);
+    buffer[path.len] = 0;
+
+    int fd = open(buffer, O_RDONLY);
+    if (fd < 0) {
+        return false;
+    }
+
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size <= 0) {
+        close(fd);
+        return false;
+    }
+
+    void* data = mmap(nullptr, (uz)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (data == MAP_FAILED) {
+        close(fd);
+        return false;
+    }
+
+    out->mapping = (void*)(iz)fd;
+    out->data = (u8 const*)data;
+    out->size = (uz)st.st_size;
+    return true;
+}
+
+void file_unmap(FileMap* map) {
+    if (!map) {
+        return;
+    }
+    if (map->data) {
+        munmap((void*)map->data, map->size);
+    }
+    if (map->mapping) {
+        close((int)(iz)map->mapping);
+    }
+    *map = {};
+}

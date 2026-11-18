@@ -2,6 +2,8 @@
 
 #include "machine.h"
 
+#include <print>
+
 enum : u32 {
     DMA_CHANNEL_REG_MASK = 0xFu,
     DMA_CHCR_DIRECTION = 1u << 0,
@@ -15,6 +17,7 @@ enum : u32 {
     DMA_GP0_ADDRESS = 0x1F801810u,
     DMA_GPU_WORD_BUDGET = 1u << 20,
     DMA_GPU_NODE_BUDGET = 1u << 20,
+    DMA_CDROM_WORD_BUDGET = 1u << 20,
 };
 
 static u32 channel_flag_bit(u32 channel) { return 1u << (24u + channel); }
@@ -105,7 +108,7 @@ bool dma_write(Dma* dma, u32 offset, u32 value, u32 width) {
                 }
             } else {
                 ch->chcr = value;
-                if (channel == DMA_CHANNEL_GPU) {
+                if (channel == DMA_CHANNEL_GPU || channel == DMA_CHANNEL_CDROM) {
                     if ((ch->chcr & DMA_CHCR_START) != 0) {
                         dma->pending_mask |= 1u << channel;
                     } else {
@@ -373,6 +376,72 @@ static void dma_run_otc(Machine* machine) {
     dma_finish_channel(machine, DMA_CHANNEL_OTC, bus_error, count);
 }
 
+static void dma_run_cdrom(Machine* machine) {
+    Dma* dma = &machine->dma;
+    DmaChannel* ch = &dma->channel[DMA_CHANNEL_CDROM];
+    u32 sync = (ch->chcr & DMA_CHCR_SYNC_MASK) >> DMA_CHCR_SYNC_SHIFT;
+    bool to_device = (ch->chcr & DMA_CHCR_DIRECTION) != 0;
+
+    if (to_device) {
+        // The CD-ROM data port is read-only for DMA.
+        dma_finish_channel(machine, DMA_CHANNEL_CDROM, false, 0);
+        return;
+    }
+
+    u64 word_count = 0;
+    if (sync == 0) {
+        u32 words = ch->bcr & 0xFFFFu;
+        if (words == 0) {
+            words = 0x10000;
+        }
+        word_count = words;
+    } else {
+        u32 blocks = (ch->bcr >> 16) & 0xFFFFu;
+        u32 block_size = ch->bcr & 0xFFFFu;
+        if (blocks == 0) {
+            blocks = 0x10000;
+        }
+        if (block_size == 0) {
+            block_size = 0x10000;
+        }
+        word_count = (u64)blocks * (u64)block_size;
+    }
+
+    if (!machine->cdrom.data_request && !dma->cdrom_underflow_reported) {
+        std::print(stderr, "psx2: CD-ROM DMA started with no prepared sector\n");
+        dma->cdrom_underflow_reported = true;
+    }
+
+    u32 addr = ch->madr & 0x00FFFFFFu;
+    u32 words = 0;
+    bool bus_error = false;
+    for (u64 i = 0; i < word_count; i++) {
+        if (words >= DMA_CDROM_WORD_BUDGET) {
+            bus_error = true;
+            break;
+        }
+        if (!dma_address_in_ram(machine, addr)) {
+            bus_error = true;
+            break;
+        }
+
+        u32 word = cdrom_read_word(&machine->cdrom);
+        bus_write32(&machine->bus, addr, word);
+        if (machine->bus.fault) {
+            bus_error = true;
+            break;
+        }
+
+        addr = (addr + 4u) & 0x00FFFFFFu;
+        words++;
+    }
+    ch->madr = addr;
+    if (machine->cdrom.trace) {
+        std::println(stderr, "[cd] dma {} words -> {:08x}", words, addr);
+    }
+    dma_finish_channel(machine, DMA_CHANNEL_CDROM, bus_error, words);
+}
+
 void dma_run_pending(Machine* machine) {
     CHECK(machine);
     Dma* dma = &machine->dma;
@@ -390,6 +459,8 @@ void dma_run_pending(Machine* machine) {
             dma_run_otc(machine);
         } else if (channel == DMA_CHANNEL_GPU) {
             dma_run_gpu(machine);
+        } else if (channel == DMA_CHANNEL_CDROM) {
+            dma_run_cdrom(machine);
         } else {
             dma->pending_mask &= ~bit;
         }

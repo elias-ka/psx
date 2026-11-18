@@ -29,3 +29,62 @@ bool os_commit_range(void* start, iz len) {
 }
 
 void os_release(void* map, uz) { VirtualFree(map, 0, MEM_RELEASE); }
+
+bool file_map(Str path, FileMap* out) {
+    CHECK(out);
+    *out = {};
+    if (path.len <= 0 || path.len >= 4096) {
+        return false;
+    }
+
+    char buffer[4096];
+    mem_copy(buffer, path.data, path.len);
+    buffer[path.len] = 0;
+
+    HANDLE file = CreateFileA(buffer, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+
+    LARGE_INTEGER size;
+    if (!GetFileSizeEx(file, &size) || size.QuadPart <= 0) {
+        CloseHandle(file);
+        return false;
+    }
+
+    HANDLE mapping = CreateFileMappingA(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    if (!mapping) {
+        CloseHandle(file);
+        return false;
+    }
+
+    void* data = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+    if (!data) {
+        CloseHandle(mapping);
+        CloseHandle(file);
+        return false;
+    }
+
+    out->mapping = mapping;
+    out->file = file;
+    out->data = (u8 const*)data;
+    out->size = (uz)size.QuadPart;
+    return true;
+}
+
+void file_unmap(FileMap* map) {
+    if (!map) {
+        return;
+    }
+    if (map->data) {
+        UnmapViewOfFile((void const*)map->data);
+    }
+    if (map->mapping) {
+        CloseHandle((HANDLE)map->mapping);
+    }
+    if (map->file) {
+        CloseHandle((HANDLE)map->file);
+    }
+    *map = {};
+}

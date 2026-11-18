@@ -13,6 +13,7 @@ enum : u32 {
     DMA_DICR_OFFSET = 0x74,
     DMA_DPCR_RESET = 0x07654321,
     DMA_CHANNEL_GPU = 2,
+    DMA_CHANNEL_CDROM = 3,
     DMA_CHANNEL_OTC = 6,
     DMA_CHCR_START = 1u << 24,
     DMA_CHCR_FORCE = 1u << 28,
@@ -38,6 +39,7 @@ struct Dma {
     // duration so it cannot preempt an exception handler's context restore.
     u32 irq_delay;
     bool irq_pending;
+    bool cdrom_underflow_reported;
 };
 
 void dma_reset(Dma* dma);
