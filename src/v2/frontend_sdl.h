@@ -25,6 +25,10 @@ void frontend_present(Frontend* frontend);
 // the emulated field runs.
 u64 frontend_now_ns();
 
+// Active-low controller button halfword from the current keyboard state.
+// Returns PAD_BUTTONS_RELEASED when nothing is held.
+u16 frontend_pad_buttons(Frontend* frontend);
+
 // Sleeps until the given host deadline. Returns immediately when the deadline
 // has already passed, so a slow presentation does not accumulate sleep debt.
 void frontend_pace(u64 deadline_ns);

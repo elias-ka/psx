@@ -110,7 +110,10 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    Machine* machine = machine_create(persistent, bios_data.data, bios_data.len);
+    MachineConfig config{};
+    config.bios = bios_data.data;
+    config.bios_len = bios_data.len;
+    Machine* machine = machine_create(persistent, config);
 
     Str manifest_data;
     if (!file_read(persistent, str_from_cstr(manifest_path), &manifest_data)) {

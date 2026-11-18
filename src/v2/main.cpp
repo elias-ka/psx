@@ -133,7 +133,22 @@ static SideloadStep sideload_step(Machine* machine, Sideload* sideload, u32* boo
     return SideloadStep::Continue;
 }
 
-static int run(Machine* machine, bool headless, u32 scale, Arena* persistent, Sideload sideload) {
+struct HostInput {
+    Frontend* frontend = nullptr;
+};
+
+// Supplied to the machine at construction. Before the window exists the BIOS is
+// already probing the ports, so report an idle controller.
+static u16 host_pad_buttons(void* ctx) {
+    HostInput* input = (HostInput*)ctx;
+    if (!input || !input->frontend) {
+        return PAD_BUTTONS_RELEASED;
+    }
+    return frontend_pad_buttons(input->frontend);
+}
+
+static int run(Machine* machine, bool headless, u32 scale, Arena* persistent, Sideload sideload,
+               HostInput* host_input) {
     Tty tty{};
     u32 boot_budget = HARNESS_DEFAULT_BUDGET;
 
@@ -154,6 +169,7 @@ static int run(Machine* machine, bool headless, u32 scale, Arena* persistent, Si
     if (!frontend) {
         return 1;
     }
+    host_input->frontend = frontend;
 
     bool ok = true;
     while (frontend_pump(frontend)) {
@@ -179,6 +195,7 @@ static int run(Machine* machine, bool headless, u32 scale, Arena* persistent, Si
     }
 
     frontend_destroy(frontend);
+    host_input->frontend = nullptr;
     return ok ? 0 : 1;
 }
 
@@ -221,7 +238,14 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    Machine* machine = machine_create(persistent, bios_data.data, bios_data.len);
+    HostInput host_input{};
+
+    MachineConfig config{};
+    config.bios = bios_data.data;
+    config.bios_len = bios_data.len;
+    config.pad_input = host_pad_buttons;
+    config.pad_input_ctx = &host_input;
+    Machine* machine = machine_create(persistent, config);
 
     Sideload sideload{};
     if (options.exe.len > 0) {
@@ -242,7 +266,7 @@ int main(int argc, char** argv) {
         std::println("loaded BIOS: {}", options.bios);
     }
 
-    int result = run(machine, options.headless, options.scale, persistent, sideload);
+    int result = run(machine, options.headless, options.scale, persistent, sideload, &host_input);
 
     arena_destroy(persistent);
     return result;

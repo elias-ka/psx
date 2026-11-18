@@ -15,6 +15,7 @@ enum : u32 {
     INTERRUPTS_IRQ_TIMER0 = 4,
     INTERRUPTS_IRQ_TIMER1 = 5,
     INTERRUPTS_IRQ_TIMER2 = 6,
+    INTERRUPTS_IRQ_CONTROLLER = 7,
 };
 
 struct Interrupts {

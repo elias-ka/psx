@@ -3,6 +3,9 @@
 static u32 machine_io_read(void* ctx, u32 offset, u32 width) {
     Machine* machine = (Machine*)ctx;
     u32 p = offset & 0xFFFu;
+    if (p >= SIO0_IO_OFFSET && p < SIO0_IO_OFFSET + SIO0_SIZE) {
+        return sio0_read(&machine->sio0, p - SIO0_IO_OFFSET, width);
+    }
     if (p >= 0x100 && p < 0x100 + TIMERS_SIZE) {
         return timers_read(&machine->timers, p - 0x100, width);
     }
@@ -16,6 +19,10 @@ static u32 machine_io_read(void* ctx, u32 offset, u32 width) {
 static void machine_io_write(void* ctx, u32 offset, u32 value, u32 width) {
     Machine* machine = (Machine*)ctx;
     u32 p = offset & 0xFFFu;
+    if (p >= SIO0_IO_OFFSET && p < SIO0_IO_OFFSET + SIO0_SIZE) {
+        sio0_write(&machine->sio0, p - SIO0_IO_OFFSET, value, width);
+        return;
+    }
     if (p >= 0x100 && p < 0x100 + TIMERS_SIZE) {
         timers_write(&machine->timers, p - 0x100, value, width);
         return;
@@ -38,11 +45,20 @@ static void machine_gpu_write(void* ctx, u32 offset, u32 value, u32 width) {
 }
 
 static u32 machine_interrupts_read(void* ctx, u32 offset, u32 width) {
-    return interrupts_read((Interrupts*)ctx, offset, width);
+    Machine* machine = (Machine*)ctx;
+    return interrupts_read(&machine->interrupts, offset, width);
 }
 
 static void machine_interrupts_write(void* ctx, u32 offset, u32 value, u32 width) {
-    interrupts_write((Interrupts*)ctx, offset, value, width);
+    Machine* machine = (Machine*)ctx;
+    bool acknowledges_controller = offset == 0 && (value & 0x80u) == 0;
+    interrupts_write(&machine->interrupts, offset, value, width);
+
+    // The controller firmware clears I_STAT before waiting for the next request.
+    // Completing the transfer here re-raises the request after the clear.
+    if (acknowledges_controller && sio0_complete_at_ack(&machine->sio0)) {
+        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CONTROLLER);
+    }
 }
 
 static u32 machine_dma_read(void* ctx, u32 offset, u32 width) {
@@ -57,7 +73,7 @@ static void machine_dma_write(void* ctx, u32 offset, u32 value, u32 width) {
     }
 }
 
-Machine* machine_create(Arena* persistent, u8 const* bios, iz bios_len) {
+Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     CHECK(persistent);
 
     Machine* machine = push_struct(persistent, Machine);
@@ -67,18 +83,20 @@ Machine* machine_create(Arena* persistent, u8 const* bios, iz bios_len) {
     u8* bios_ram = push_array(persistent, u8, BUS_BIOS_SIZE);
     u8* scratch = push_array(persistent, u8, BUS_SCRATCH_SIZE);
     u16* vram = push_array(persistent, u16, GPU_VRAM_PIXELS);
+    u8* card_data = push_array(persistent, u8, MEMORY_CARD_SIZE);
 
-    if (bios && bios_len > 0) {
-        iz copy_len = bios_len < (iz)BUS_BIOS_SIZE ? bios_len : (iz)BUS_BIOS_SIZE;
-        mem_copy(bios_ram, bios, copy_len);
+    if (config.bios && config.bios_len > 0) {
+        iz copy_len = config.bios_len < (iz)BUS_BIOS_SIZE ? config.bios_len : (iz)BUS_BIOS_SIZE;
+        mem_copy(bios_ram, config.bios, copy_len);
     }
+    memory_card_format(card_data);
 
     bus_init(&machine->bus, persistent, ram, bios_ram, scratch);
     gpu_init(&machine->gpu, vram);
     CHECK(bus_register(&machine->bus, 0x1F801810, 0x8, machine_gpu_read, machine_gpu_write,
                        &machine->gpu, RegionKind::OnDie));
     CHECK(bus_register(&machine->bus, INTERRUPTS_BASE, INTERRUPTS_SIZE, machine_interrupts_read,
-                       machine_interrupts_write, &machine->interrupts, RegionKind::OnDie));
+                       machine_interrupts_write, machine, RegionKind::OnDie));
     CHECK(bus_register(&machine->bus, DMA_BASE, DMA_SIZE, machine_dma_read, machine_dma_write,
                        machine, RegionKind::OnDie));
     CHECK(bus_register(&machine->bus, 0x1F801000, 0x1000, machine_io_read, machine_io_write,
@@ -93,6 +111,13 @@ Machine* machine_create(Arena* persistent, u8 const* bios, iz bios_len) {
     dma_reset(&machine->dma);
     timers_reset(&machine->timers);
     machine->timer_irq_levels = 0;
+    sio0_reset(&machine->sio0);
+    machine->sio0.pad_input = config.pad_input;
+    machine->sio0.pad_input_ctx = config.pad_input_ctx;
+    machine->sio0.port[0].pad.present = true;
+    machine->sio0.port[0].pad.buttons = PAD_BUTTONS_RELEASED;
+    machine->sio0.port[0].card.data = card_data;
+    machine->sio0.port[0].card.flag = 0x08;
     cpu_reset(&machine->cpu);
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
     return machine;
@@ -105,6 +130,7 @@ void machine_reset(Machine* machine) {
     dma_reset(&machine->dma);
     timers_reset(&machine->timers);
     machine->timer_irq_levels = 0;
+    sio0_reset(&machine->sio0);
     cpu_reset(&machine->cpu);
     gpu_reset(&machine->gpu);
     mem_zero(machine->bus.ram, BUS_RAM_SIZE);
@@ -155,6 +181,9 @@ u32 machine_step(Machine* machine) {
 
     raise_timer_interrupts(machine, hblank_ticks);
     sync_gpu_irq(machine);
+    if (sio0_step(&machine->sio0, MACHINE_CPU_CYCLES_PER_STEP)) {
+        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CONTROLLER);
+    }
     dma_tick(machine);
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
     return retired;

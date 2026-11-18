@@ -1,6 +1,7 @@
 #include "frontend_sdl.h"
 
 #include "gpu.h"
+#include "pad.h"
 
 #include <SDL3/SDL.h>
 
@@ -155,6 +156,59 @@ void frontend_present(Frontend* frontend) {
 }
 
 u64 frontend_now_ns() { return (u64)SDL_GetTicksNS(); }
+
+u16 frontend_pad_buttons(Frontend* frontend) {
+    CHECK(frontend);
+
+    // SDL_PumpEvents runs inside frontend_pump, so this is the state from the
+    // most recent event pump. The core samples it once per controller poll.
+    bool const* keys = SDL_GetKeyboardState(nullptr);
+    u16 buttons = PAD_BUTTONS_RELEASED;
+
+    if (keys[SDL_SCANCODE_UP]) {
+        buttons &= (u16)~PAD_BUTTON_UP;
+    }
+    if (keys[SDL_SCANCODE_DOWN]) {
+        buttons &= (u16)~PAD_BUTTON_DOWN;
+    }
+    if (keys[SDL_SCANCODE_LEFT]) {
+        buttons &= (u16)~PAD_BUTTON_LEFT;
+    }
+    if (keys[SDL_SCANCODE_RIGHT]) {
+        buttons &= (u16)~PAD_BUTTON_RIGHT;
+    }
+    if (keys[SDL_SCANCODE_X]) {
+        buttons &= (u16)~PAD_BUTTON_CROSS;
+    }
+    if (keys[SDL_SCANCODE_Z]) {
+        buttons &= (u16)~PAD_BUTTON_SQUARE;
+    }
+    if (keys[SDL_SCANCODE_C]) {
+        buttons &= (u16)~PAD_BUTTON_CIRCLE;
+    }
+    if (keys[SDL_SCANCODE_V]) {
+        buttons &= (u16)~PAD_BUTTON_TRIANGLE;
+    }
+    if (keys[SDL_SCANCODE_RETURN]) {
+        buttons &= (u16)~PAD_BUTTON_START;
+    }
+    if (keys[SDL_SCANCODE_BACKSPACE]) {
+        buttons &= (u16)~PAD_BUTTON_SELECT;
+    }
+    if (keys[SDL_SCANCODE_Q]) {
+        buttons &= (u16)~PAD_BUTTON_L1;
+    }
+    if (keys[SDL_SCANCODE_E]) {
+        buttons &= (u16)~PAD_BUTTON_R1;
+    }
+    if (keys[SDL_SCANCODE_1]) {
+        buttons &= (u16)~PAD_BUTTON_L2;
+    }
+    if (keys[SDL_SCANCODE_3]) {
+        buttons &= (u16)~PAD_BUTTON_R2;
+    }
+    return buttons;
+}
 
 void frontend_pace(u64 deadline_ns) {
     u64 now = (u64)SDL_GetTicksNS();

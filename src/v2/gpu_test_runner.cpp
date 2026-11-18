@@ -430,7 +430,7 @@ int main(int argc, char** argv) {
     }
 
     Str base = path_dir(options.manifest_path);
-    Machine* machine = machine_create(persistent, nullptr, 0);
+    Machine* machine = machine_create(persistent, MachineConfig{});
 
     iz ran = 0;
     iz passed = 0;
