@@ -15,7 +15,6 @@ struct Frontend {
     SpuAudioSink* sink;
     u32* rgba;
     Gpu const* gpu;
-    u32 scale;
     u32 output_width;
     u32 output_height;
 };
@@ -122,7 +121,6 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, SpuAudioSink*
 
     Frontend* frontend = push_struct(arena, Frontend);
     frontend->gpu = gpu;
-    frontend->scale = scale;
     frontend->rgba = push_array(arena, u32, GPU_VRAM_PIXELS);
 
     GpuDisplayArea area = gpu_display_area(gpu);
@@ -133,20 +131,22 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, SpuAudioSink*
         return nullptr;
     }
 
-    // Shrink the scale so the window fits the usable desktop.
+    // Fit the window to the usable desktop: scale 0 (the default) means the
+    // largest whole multiple that fits, and an explicit scale is reduced when it
+    // would overflow.
+    u32 fit = 1;
     SDL_Rect bounds{};
     if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &bounds)) {
         u32 fit_x = (u32)bounds.w / frontend->output_width;
         u32 fit_y = (u32)bounds.h / frontend->output_height;
-        u32 fit = fit_x < fit_y ? fit_x : fit_y;
+        fit = fit_x < fit_y ? fit_x : fit_y;
         if (fit == 0) {
             fit = 1;
         }
-        if (scale > fit) {
-            scale = fit;
-        }
     }
-    frontend->scale = scale;
+    if (scale == 0 || scale > fit) {
+        scale = fit;
+    }
 
     if (!SDL_CreateWindowAndRenderer("psx2", (int)(frontend->output_width * scale),
                                      (int)(frontend->output_height * scale), SDL_WINDOW_RESIZABLE,
@@ -157,6 +157,23 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, SpuAudioSink*
     }
 
     (void)SDL_SetRenderVSync(frontend->renderer, 1);
+
+    // Present at whole-number multiples of the base image and letterbox the
+    // rest. SDL recomputes the factor on every resize, so the picture is never
+    // resampled by a fractional amount.
+    if (!SDL_SetRenderLogicalPresentation(frontend->renderer, (int)frontend->output_width,
+                                          (int)frontend->output_height,
+                                          SDL_LOGICAL_PRESENTATION_INTEGER_SCALE)) {
+        std::println(stderr, "SDL_SetRenderLogicalPresentation failed: {}", SDL_GetError());
+        SDL_DestroyRenderer(frontend->renderer);
+        SDL_DestroyWindow(frontend->window);
+        SDL_Quit();
+        return nullptr;
+    }
+    // Below one whole multiple there is no integer factor, so the window floor
+    // is the base image itself.
+    SDL_SetWindowMinimumSize(frontend->window, (int)frontend->output_width,
+                             (int)frontend->output_height);
 
     frontend->texture =
         SDL_CreateTexture(frontend->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
@@ -214,8 +231,12 @@ void frontend_present(Frontend* frontend) {
     if (out_width != frontend->output_width || out_height != frontend->output_height) {
         frontend->output_width = out_width;
         frontend->output_height = out_height;
-        (void)SDL_SetWindowSize(frontend->window, (int)(out_width * frontend->scale),
-                                (int)(out_height * frontend->scale));
+        // The base image changed. Keep the integer factor and the letterbox in
+        // step and leave the window exactly where the user put it.
+        (void)SDL_SetRenderLogicalPresentation(frontend->renderer, (int)out_width,
+                                               (int)out_height,
+                                               SDL_LOGICAL_PRESENTATION_INTEGER_SCALE);
+        SDL_SetWindowMinimumSize(frontend->window, (int)out_width, (int)out_height);
     }
 
     // Convert only the active rectangle so horizontally wrapping displays form

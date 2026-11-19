@@ -14,7 +14,7 @@ struct Options {
     Str bios;
     Str exe;
     Str cd;
-    u32 scale = 2;
+    u32 scale = 0; // 0 = largest whole multiple that fits the desktop
     bool headless = false;
     bool no_audio = false;
     bool trace_cd = false;
@@ -43,7 +43,7 @@ static void flush_tty(Tty* tty) {
 static bool parse_scale(char const* text, u32* out) {
     char* end = nullptr;
     long value = std::strtol(text, &end, 10);
-    if (!end || *end != '\0' || value < 1 || value > 8) {
+    if (!end || *end != '\0' || value < 0 || value > 8) {
         return false;
     }
     *out = (u32)value;
@@ -60,7 +60,8 @@ static int parse_args(int argc, char** argv, Options* options) {
                          argv[0]);
             std::println("  --headless   run without a window");
             std::println("  --no-audio   run without opening an audio device");
-            std::println("  --scale N    window scale, 1-8 (default 2)");
+            std::println("  --scale N    window scale: 0 = largest whole multiple that fits, "
+                         "1-8 explicit (default 0)");
             std::println("  --cd PATH    mount a disc image (.cue, .bin, or .iso)");
             std::println("  --trace-cd   log CD-ROM commands, responses, and sectors");
             std::println("  --exe PATH   load a PS-EXE instead of the shell (boots the BIOS first "
@@ -75,7 +76,7 @@ static int parse_args(int argc, char** argv, Options* options) {
             options->trace_cd = true;
         } else if (arg == "--scale") {
             if (i + 1 >= argc || !parse_scale(argv[++i], &options->scale)) {
-                std::println(stderr, "invalid --scale value, expected 1-8");
+                std::println(stderr, "invalid --scale value, expected 0-8");
                 return -1;
             }
         } else if (arg == "--exe") {
