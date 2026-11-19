@@ -214,8 +214,22 @@ struct Options {
     iz test_count = 0;
 };
 
+// Wall-clock cost of a run, split so the boot cost does not hide the
+// emulation rate of the captured audio.
+struct TestTiming {
+    f64 emulated_seconds;
+    f64 boot_seconds;
+    f64 capture_seconds;
+};
+
+using Clock = u64;
+
+f64 seconds_since(Clock start) {
+    return (f64)(os_time_ns() - start) / 1'000'000'000.0;
+}
+
 bool run_test(TestHarness* harness, Capture* capture, AudioTest const* entry, Str manifest_base,
-              char const* dump_dir) {
+              char const* dump_dir, TestTiming* timing) {
     Machine* machine = harness->machine;
 
     std::print("[{}] ", entry->name);
@@ -232,6 +246,7 @@ bool run_test(TestHarness* harness, Capture* capture, AudioTest const* entry, St
     tty_reset(&harness->tty);
     machine_reset(machine);
 
+    Clock boot_start = os_time_ns();
     if (!harness_boot_bios(harness)) {
         std::println("FAIL (BIOS did not reach hook)");
         return false;
@@ -251,9 +266,11 @@ bool run_test(TestHarness* harness, Capture* capture, AudioTest const* entry, St
     // The BIOS boot already produces frames; start the capture at the handoff
     // so only the sideloaded program's audio is measured.
     capture->len = 0;
+    timing->boot_seconds = seconds_since(boot_start);
 
     // Capture a fixed amount of audio instead of waiting for a TTY marker:
     // these demos loop forever and report nothing through the BIOS console.
+    Clock capture_start = os_time_ns();
     iz target = (iz)entry->frames * 2;
     for (u32 i = 0; i < harness->instruction_budget; i++) {
         machine_step(machine);
@@ -262,6 +279,8 @@ bool run_test(TestHarness* harness, Capture* capture, AudioTest const* entry, St
         }
     }
     spu_flush(&machine->spu);
+    timing->capture_seconds = seconds_since(capture_start);
+    timing->emulated_seconds = (f64)entry->frames / 44100.0;
 
     AudioStats stats = capture_stats(capture);
     bool ok = true;
@@ -288,8 +307,13 @@ bool run_test(TestHarness* harness, Capture* capture, AudioTest const* entry, St
     }
 
     if (ok) {
-        std::println("PASS (frames={} rms={:.1f} peak={} clipped={})", stats.frames, stats.rms,
-                     stats.peak, stats.clipped);
+        f64 rate = timing->capture_seconds > 0.0
+                       ? timing->emulated_seconds / timing->capture_seconds
+                       : 0.0;
+        std::println("PASS (frames={} rms={:.1f} peak={} clipped={} emulated={:.3f}s "
+                     "boot={:.2f}s capture={:.2f}s rate={:.2f}x)",
+                     stats.frames, stats.rms, stats.peak, stats.clipped,
+                     timing->emulated_seconds, timing->boot_seconds, timing->capture_seconds, rate);
     }
     if (!ok && harness->tty.len > 0) {
         std::println(stderr, "  tty: {}",
@@ -378,6 +402,8 @@ int main(int argc, char** argv) {
     iz ran = 0;
     iz passed = 0;
     iz failed = 0;
+    f64 emulated_total = 0.0;
+    f64 capture_total = 0.0;
 
     for (iz i = 0; i < manifest.count; i++) {
         AudioTest* entry = &manifest.entries[i];
@@ -392,14 +418,21 @@ int main(int argc, char** argv) {
             continue;
         }
         ran++;
-        if (run_test(&harness, &capture, entry, manifest_base, options.dump_dir)) {
+        TestTiming timing{};
+        if (run_test(&harness, &capture, entry, manifest_base, options.dump_dir, &timing)) {
             passed++;
+            emulated_total += timing.emulated_seconds;
+            capture_total += timing.capture_seconds;
         } else {
             failed++;
         }
     }
 
     std::println("summary: {} ran, {} passed, {} failed", ran, passed, failed);
+    if (capture_total > 0.0) {
+        std::println("throughput: {:.3f} s emulated in {:.3f} s of capture, {:.2f}x real time",
+                     emulated_total, capture_total, emulated_total / capture_total);
+    }
     arena_destroy(persistent);
     return failed == 0 ? 0 : 1;
 }

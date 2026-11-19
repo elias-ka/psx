@@ -395,24 +395,40 @@ static void sp_sltu(Cpu* cpu, Bus*, InstFields f) {
     set_gpr(cpu, f.rd, get_gpr(cpu, f.rs) < get_gpr(cpu, f.rt) ? 1u : 0u);
 }
 
-using CpuOp = void (*)(Cpu*, Bus*, InstFields);
-
-static CpuOp const SPECIAL[64] = {
-    sp_sll,  nullptr, sp_srl,     sp_sra,   sp_sllv, nullptr,  sp_srlv, sp_srav, sp_jr,   sp_jalr,
-    nullptr, nullptr, sp_syscall, sp_break, nullptr, nullptr,  sp_mfhi, sp_mthi, sp_mflo, sp_mtlo,
-    nullptr, nullptr, nullptr,    nullptr,  sp_mult, sp_multu, sp_div,  sp_divu, nullptr, nullptr,
-    nullptr, nullptr, sp_add,     sp_addu,  sp_sub,  sp_subu,  sp_and,  sp_or,   sp_xor,  sp_nor,
-    nullptr, nullptr, sp_slt,     sp_sltu,  nullptr, nullptr,  nullptr, nullptr, nullptr, nullptr,
-    nullptr, nullptr, nullptr,    nullptr,  nullptr, nullptr,  nullptr, nullptr, nullptr, nullptr,
-    nullptr, nullptr, nullptr,    nullptr,
-};
-
+// Decoded directly rather than through a function-pointer table: the arms are
+// static functions and the compiler can inline them at a call site whose target
+// it knows. `openspec/changes/fast-core/design.md` records the reasoning.
 static void op_special(Cpu* cpu, Bus* bus, InstFields f) {
-    CpuOp op = SPECIAL[f.funct];
-    if (op) {
-        op(cpu, bus, f);
-    } else {
-        op_illegal(cpu, bus, f);
+    switch (f.funct) {
+    case 0x00: sp_sll(cpu, bus, f); break;
+    case 0x02: sp_srl(cpu, bus, f); break;
+    case 0x03: sp_sra(cpu, bus, f); break;
+    case 0x04: sp_sllv(cpu, bus, f); break;
+    case 0x06: sp_srlv(cpu, bus, f); break;
+    case 0x07: sp_srav(cpu, bus, f); break;
+    case 0x08: sp_jr(cpu, bus, f); break;
+    case 0x09: sp_jalr(cpu, bus, f); break;
+    case 0x0C: sp_syscall(cpu, bus, f); break;
+    case 0x0D: sp_break(cpu, bus, f); break;
+    case 0x10: sp_mfhi(cpu, bus, f); break;
+    case 0x11: sp_mthi(cpu, bus, f); break;
+    case 0x12: sp_mflo(cpu, bus, f); break;
+    case 0x13: sp_mtlo(cpu, bus, f); break;
+    case 0x18: sp_mult(cpu, bus, f); break;
+    case 0x19: sp_multu(cpu, bus, f); break;
+    case 0x1A: sp_div(cpu, bus, f); break;
+    case 0x1B: sp_divu(cpu, bus, f); break;
+    case 0x20: sp_add(cpu, bus, f); break;
+    case 0x21: sp_addu(cpu, bus, f); break;
+    case 0x22: sp_sub(cpu, bus, f); break;
+    case 0x23: sp_subu(cpu, bus, f); break;
+    case 0x24: sp_and(cpu, bus, f); break;
+    case 0x25: sp_or(cpu, bus, f); break;
+    case 0x26: sp_xor(cpu, bus, f); break;
+    case 0x27: sp_nor(cpu, bus, f); break;
+    case 0x2A: sp_slt(cpu, bus, f); break;
+    case 0x2B: sp_sltu(cpu, bus, f); break;
+    default: op_illegal(cpu, bus, f); break;
     }
 }
 
@@ -731,24 +747,50 @@ static void op_swc2(Cpu* cpu, Bus* bus, InstFields f) {
     store_mem(cpu, bus, addr, 4, gte_read_data(&cpu->gte, f.rt));
 }
 
-static CpuOp const PRIMARY[64] = {
-    op_special, op_regimm, op_j,    op_jal,  op_beq,  op_bne,  op_blez, op_bgtz, op_addi, op_addiu,
-    op_slti,    op_sltiu,  op_andi, op_ori,  op_xori, op_lui,  op_cop0, op_cop1, op_cop2, op_cop3,
-    nullptr,    nullptr,   nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-    nullptr,    nullptr,   op_lb,   op_lh,   op_lwl,  op_lw,   op_lbu,  op_lhu,  op_lwr,  nullptr,
-    op_sb,      op_sh,     op_swl,  op_sw,   nullptr, nullptr, op_swr,  nullptr, op_lwc0, op_lwc1,
-    op_lwc2,    op_lwc3,   nullptr, nullptr, nullptr, nullptr, op_swc0, op_swc1, op_swc2, op_swc3,
-    nullptr,    nullptr,   nullptr, nullptr,
-};
-
 static void execute(Cpu* cpu, Bus* bus, u32 inst) {
     InstFields f = decode_fields(inst);
-    u32 opcode = inst >> 26;
-    CpuOp op = PRIMARY[opcode];
-    if (op) {
-        op(cpu, bus, f);
-    } else {
-        op_illegal(cpu, bus, f);
+    switch (inst >> 26) {
+    case 0x00: op_special(cpu, bus, f); break;
+    case 0x01: op_regimm(cpu, bus, f); break;
+    case 0x02: op_j(cpu, bus, f); break;
+    case 0x03: op_jal(cpu, bus, f); break;
+    case 0x04: op_beq(cpu, bus, f); break;
+    case 0x05: op_bne(cpu, bus, f); break;
+    case 0x06: op_blez(cpu, bus, f); break;
+    case 0x07: op_bgtz(cpu, bus, f); break;
+    case 0x08: op_addi(cpu, bus, f); break;
+    case 0x09: op_addiu(cpu, bus, f); break;
+    case 0x0A: op_slti(cpu, bus, f); break;
+    case 0x0B: op_sltiu(cpu, bus, f); break;
+    case 0x0C: op_andi(cpu, bus, f); break;
+    case 0x0D: op_ori(cpu, bus, f); break;
+    case 0x0E: op_xori(cpu, bus, f); break;
+    case 0x0F: op_lui(cpu, bus, f); break;
+    case 0x10: op_cop0(cpu, bus, f); break;
+    case 0x11: op_cop1(cpu, bus, f); break;
+    case 0x12: op_cop2(cpu, bus, f); break;
+    case 0x13: op_cop3(cpu, bus, f); break;
+    case 0x20: op_lb(cpu, bus, f); break;
+    case 0x21: op_lh(cpu, bus, f); break;
+    case 0x22: op_lwl(cpu, bus, f); break;
+    case 0x23: op_lw(cpu, bus, f); break;
+    case 0x24: op_lbu(cpu, bus, f); break;
+    case 0x25: op_lhu(cpu, bus, f); break;
+    case 0x26: op_lwr(cpu, bus, f); break;
+    case 0x28: op_sb(cpu, bus, f); break;
+    case 0x29: op_sh(cpu, bus, f); break;
+    case 0x2A: op_swl(cpu, bus, f); break;
+    case 0x2B: op_sw(cpu, bus, f); break;
+    case 0x2E: op_swr(cpu, bus, f); break;
+    case 0x30: op_lwc0(cpu, bus, f); break;
+    case 0x31: op_lwc1(cpu, bus, f); break;
+    case 0x32: op_lwc2(cpu, bus, f); break;
+    case 0x33: op_lwc3(cpu, bus, f); break;
+    case 0x38: op_swc0(cpu, bus, f); break;
+    case 0x39: op_swc1(cpu, bus, f); break;
+    case 0x3A: op_swc2(cpu, bus, f); break;
+    case 0x3B: op_swc3(cpu, bus, f); break;
+    default: op_illegal(cpu, bus, f); break;
     }
 }
 

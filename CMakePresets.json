@@ -17,6 +17,8 @@
     {
       "name": "x64-windows",
       "inherits": "defaults",
+      "displayName": "Windows x64 Release",
+      "description": "Release flags live here, not in the cache. A tree configured with empty CMAKE_*_FLAGS_RELEASE stays empty through every reconfigure, so the preset sets them explicitly; a plain reconfigure restores optimization. A build tree whose cached compiler or linker paths point at a removed toolset must have CMakeCache.txt deleted instead.",
       "architecture": {
         "value": "x64",
         "strategy": "external"
@@ -24,7 +26,9 @@
       "cacheVariables": {
         "CMAKE_CXX_COMPILER": "cl.exe",
         "CMAKE_C_COMPILER": "cl.exe",
-        "CMAKE_BUILD_TYPE": "Release"
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_FLAGS_RELEASE": "/O2 /Ob2 /DNDEBUG",
+        "CMAKE_C_FLAGS_RELEASE": "/O2 /Ob2 /DNDEBUG"
       },
       "condition": {
         "type": "equals",
@@ -35,8 +39,12 @@
     {
       "name": "x64-linux",
       "inherits": "defaults",
+      "displayName": "Linux x64 Release",
+      "description": "Release flags live here, not in the cache; see the x64-windows preset for why.",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release"
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O2 -DNDEBUG",
+        "CMAKE_C_FLAGS_RELEASE": "-O2 -DNDEBUG"
       },
       "condition": {
         "type": "equals",

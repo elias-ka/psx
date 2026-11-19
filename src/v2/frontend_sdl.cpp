@@ -25,21 +25,42 @@ struct Frontend {
 static constexpr u32 FRONTEND_AUDIO_RATE = 44100;
 static constexpr u32 FRONTEND_AUDIO_CHANNELS = 2;
 
-// Roughly four field periods of queued audio. Beyond this the host clock has
-// drifted far enough from the audio device clock that latency would grow
-// without bound, so the queue is reset instead.
+// Roughly four field periods of queued audio (~93 ms). Beyond this the host
+// clock has drifted far enough from the audio device clock that latency would
+// grow without bound; the queue is trimmed back to about one field.
 static constexpr int FRONTEND_AUDIO_MAX_QUEUED = 16 * 1024;
+static constexpr int FRONTEND_AUDIO_TARGET_QUEUED = 4 * 1024;
+static constexpr int FRONTEND_AUDIO_FRAME_BYTES =
+    (int)(FRONTEND_AUDIO_CHANNELS * sizeof(s16));
 
 // Prefills enough silence that the first field cannot underrun the device.
-static constexpr u32 FRONTEND_AUDIO_PREFILL_BLOCKS = 3;
+static constexpr u32 FRONTEND_AUDIO_PREFILL_BLOCKS = 4;
+
+// Discards the oldest queued audio instead of resetting the stream. A whole
+// stream reset produces a discontinuity in every queued sample at once; a
+// single short gap at the queue head is far less audible.
+static void frontend_audio_trim(Frontend* frontend, int queued) {
+    int discard = queued - FRONTEND_AUDIO_TARGET_QUEUED;
+    discard -= discard % FRONTEND_AUDIO_FRAME_BYTES;
+    s16 scratch[256 * FRONTEND_AUDIO_CHANNELS];
+    while (discard > 0) {
+        int chunk = discard < (int)sizeof(scratch) ? discard : (int)sizeof(scratch);
+        int got = SDL_GetAudioStreamData(frontend->audio, scratch, chunk);
+        if (got <= 0) {
+            return;
+        }
+        discard -= got;
+    }
+}
 
 static void frontend_audio_push(void* ctx, s16 const* frames, u32 frame_count) {
     Frontend* frontend = (Frontend*)ctx;
     if (!frontend || !frontend->audio) {
         return;
     }
-    if (SDL_GetAudioStreamQueued(frontend->audio) > FRONTEND_AUDIO_MAX_QUEUED) {
-        SDL_ClearAudioStream(frontend->audio);
+    int queued = SDL_GetAudioStreamQueued(frontend->audio);
+    if (queued > FRONTEND_AUDIO_MAX_QUEUED) {
+        frontend_audio_trim(frontend, queued);
     }
     SDL_PutAudioStreamData(frontend->audio, frames,
                            (int)(frame_count * FRONTEND_AUDIO_CHANNELS * (u32)sizeof(s16)));
@@ -201,10 +222,7 @@ void frontend_present(Frontend* frontend) {
     // a contiguous image. PS1 display pixels are either RGB555 or three-byte
     // 24bpp, selected by GP1(08). ps1_docs/gpu/video-memory-vram.md
     for (u32 y = 0; y < area.height; y++) {
-        u32* dst = frontend->rgba + (iz)y * area.width;
-        for (u32 x = 0; x < area.width; x++) {
-            dst[x] = gpu_display_pixel(frontend->gpu, area, x, y);
-        }
+        gpu_display_row(frontend->gpu, area, y, frontend->rgba + (iz)y * area.width);
     }
 
     SDL_Rect lock_rect{0, 0, (int)area.width, (int)area.height};

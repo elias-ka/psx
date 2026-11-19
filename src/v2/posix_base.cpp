@@ -15,6 +15,12 @@ iz os_page_size() {
     return page;
 }
 
+u64 os_time_ns() {
+    timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (u64)now.tv_sec * 1'000'000'000ull + (u64)now.tv_nsec;
+}
+
 void* os_reserve(iz cap) {
     if (cap <= 0) {
         return nullptr;

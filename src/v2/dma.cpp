@@ -2,6 +2,7 @@
 
 #include "machine.h"
 
+#include <bit>
 #include <print>
 
 enum : u32 {
@@ -527,11 +528,13 @@ void dma_run_pending(Machine* machine) {
     CHECK(machine);
     Dma* dma = &machine->dma;
 
-    for (u32 channel = 0; channel < DMA_CHANNEL_COUNT; channel++) {
-        u32 bit = 1u << channel;
-        if ((dma->pending_mask & bit) == 0) {
-            continue;
-        }
+    // Iterate only the requested channels. The common case is an empty mask, so
+    // this is one load and a branch instead of a seven-channel loop.
+    u32 pending = dma->pending_mask;
+    while (pending != 0) {
+        u32 channel = (u32)std::countr_zero(pending);
+        pending &= pending - 1u;
+
         if (!dma_channel_enabled(dma, channel)) {
             continue;
         }
@@ -545,7 +548,7 @@ void dma_run_pending(Machine* machine) {
         } else if (channel == DMA_CHANNEL_SPU) {
             dma_run_spu(machine);
         } else {
-            dma->pending_mask &= ~bit;
+            dma->pending_mask &= ~(1u << channel);
         }
     }
 }

@@ -14,6 +14,18 @@ iz os_page_size() {
     return page;
 }
 
+u64 os_time_ns() {
+    static u64 frequency = []() -> u64 {
+        LARGE_INTEGER value;
+        QueryPerformanceFrequency(&value);
+        return (u64)value.QuadPart;
+    }();
+    LARGE_INTEGER counter;
+    QueryPerformanceCounter(&counter);
+    u64 ticks = (u64)counter.QuadPart;
+    return ticks / frequency * 1'000'000'000ull + ticks % frequency * 1'000'000'000ull / frequency;
+}
+
 void* os_reserve(iz cap) {
     if (cap <= 0) {
         return nullptr;

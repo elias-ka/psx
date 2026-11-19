@@ -120,6 +120,10 @@ bool os_commit_range(void* start, iz len);
 void os_release(void* map, uz cap);
 [[noreturn]] void os_oom();
 
+// Monotonic host time in nanoseconds. Used by diagnostics and benchmarks;
+// never on a hot path.
+u64 os_time_ns();
+
 // Arenas
 //
 // An Arena owns one reserved address range. The Arena header lives at the

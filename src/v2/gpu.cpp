@@ -898,6 +898,30 @@ GpuDisplayArea gpu_display_area(Gpu const* gpu) {
     return area;
 }
 
+// Shared conversion so the single-pixel and row paths cannot diverge.
+static inline u32 display_pixel_24(Gpu const* gpu, GpuDisplayArea const& area, iz row, u32 x) {
+    // 24bpp stores three consecutive bytes per pixel in R/G/B order, with
+    // two pixels per three halfwords. ps1_docs/gpu/video-memory-vram.md
+    u32 byte = x * 3u;
+    u32 half = (area.x + byte / 2u) & (GPU_VRAM_WIDTH - 1);
+    u32 lane = byte & 1u;
+    u16 lo = gpu->vram[row + half];
+    u16 hi = gpu->vram[row + ((half + 1u) & (GPU_VRAM_WIDTH - 1))];
+    u32 rgb = ((u32)lo | ((u32)hi << 16)) >> (lane * 8u);
+    // Source is R in bits 0-7, G in 8-15, B in 16-23; the output is ARGB.
+    return 0xFF000000u | ((rgb & 0xFFu) << 16) | (rgb & 0xFF00u) | ((rgb >> 16) & 0xFFu);
+}
+
+static inline u32 display_pixel_15(Gpu const* gpu, GpuDisplayArea const& area, iz row, u32 x) {
+    // 15bpp: X wraps at the VRAM edge and bit 15 does not contribute to color.
+    u32 sx = (area.x + x) & (GPU_VRAM_WIDTH - 1);
+    u16 color = gpu->vram[row + sx];
+    u32 red = expand5((u32)(color & 0x1F));
+    u32 green = expand5((u32)((color >> 5) & 0x1F));
+    u32 blue = expand5((u32)((color >> 10) & 0x1F));
+    return 0xFF000000u | (red << 16) | (green << 8) | blue;
+}
+
 u32 gpu_display_pixel(Gpu const* gpu, GpuDisplayArea const& area, u32 x, u32 y) {
     CHECK(gpu);
 
@@ -908,27 +932,28 @@ u32 gpu_display_pixel(Gpu const* gpu, GpuDisplayArea const& area, u32 x, u32 y) 
     // Y wraps independently at the VRAM edge for both color depths.
     u32 sy = (area.y + y) & (GPU_VRAM_HEIGHT - 1);
     iz row = (iz)sy * GPU_VRAM_WIDTH;
+    return area.bpp24 ? display_pixel_24(gpu, area, row, x) : display_pixel_15(gpu, area, row, x);
+}
 
-    if (area.bpp24) {
-        // 24bpp stores three consecutive bytes per pixel in R/G/B order, with
-        // two pixels per three halfwords. ps1_docs/gpu/video-memory-vram.md
-        u32 byte = x * 3u;
-        u32 half = (area.x + byte / 2u) & (GPU_VRAM_WIDTH - 1);
-        u32 lane = byte & 1u;
-        u16 lo = gpu->vram[row + half];
-        u16 hi = gpu->vram[row + ((half + 1u) & (GPU_VRAM_WIDTH - 1))];
-        u32 rgb = ((u32)lo | ((u32)hi << 16)) >> (lane * 8u);
-        u32 red = rgb & 0xFF;
-        u32 green = (rgb >> 8) & 0xFF;
-        u32 blue = (rgb >> 16) & 0xFF;
-        return 0xFF000000u | (red << 16) | (green << 8) | blue;
+void gpu_display_row(Gpu const* gpu, GpuDisplayArea const& area, u32 y, u32* dst) {
+    CHECK(gpu);
+
+    if (!area.enabled) {
+        for (u32 x = 0; x < area.width; x++) {
+            dst[x] = 0xFF000000u;
+        }
+        return;
     }
 
-    // 15bpp: X wraps at the VRAM edge and bit 15 does not contribute to color.
-    u32 sx = (area.x + x) & (GPU_VRAM_WIDTH - 1);
-    u16 color = gpu->vram[row + sx];
-    u32 red = expand5((u32)(color & 0x1F));
-    u32 green = expand5((u32)((color >> 5) & 0x1F));
-    u32 blue = expand5((u32)((color >> 10) & 0x1F));
-    return 0xFF000000u | (red << 16) | (green << 8) | blue;
+    u32 sy = (area.y + y) & (GPU_VRAM_HEIGHT - 1);
+    iz row = (iz)sy * GPU_VRAM_WIDTH;
+    if (area.bpp24) {
+        for (u32 x = 0; x < area.width; x++) {
+            dst[x] = display_pixel_24(gpu, area, row, x);
+        }
+    } else {
+        for (u32 x = 0; x < area.width; x++) {
+            dst[x] = display_pixel_15(gpu, area, row, x);
+        }
+    }
 }

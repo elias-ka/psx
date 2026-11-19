@@ -149,3 +149,8 @@ u64 gpu_field_duration_ns(Gpu const* gpu);
 // black while the display is disabled.
 // ps1_docs/gpu/video-memory-vram.md
 u32 gpu_display_pixel(Gpu const* gpu, GpuDisplayArea const& area, u32 x, u32 y);
+
+// Converts one display row to ARGB8888. The window uses this instead of a call
+// per pixel so the colour-depth and enable decisions are hoisted out of the
+// inner loop; `gpu_display_pixel` shares the same conversion.
+void gpu_display_row(Gpu const* gpu, GpuDisplayArea const& area, u32 y, u32* dst);

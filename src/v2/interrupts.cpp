@@ -11,6 +11,7 @@ void interrupts_reset(Interrupts* interrupts) {
     CHECK(interrupts);
     interrupts->status = 0;
     interrupts->mask = 0;
+    interrupts->cpu_line = 0;
 }
 
 u32 interrupts_read(Interrupts* interrupts, u32 offset, u32 width) {
@@ -61,11 +62,14 @@ void interrupts_update_cpu(Interrupts* interrupts, Cpu* cpu) {
     // CAUSE.bit10 is the live hardware interrupt line, not a latch. It follows
     // (I_STAT & I_MASK) and must not disturb the software interrupt bits 8-9.
     // ps1_docs/system/interrupts.md
-    u32 cause = cpu->cop0[COP0_CAUSE];
-    if ((interrupts->status & interrupts->mask) != 0) {
-        cause |= CAUSE_IP2;
-    } else {
-        cause &= ~CAUSE_IP2;
+    //
+    // This runs on every instruction, so an unchanged line is the common case
+    // and returns without touching CAUSE.
+    u32 line = (interrupts->status & interrupts->mask) != 0 ? CAUSE_IP2 : 0u;
+    if (interrupts->cpu_line == line) {
+        return;
     }
-    cpu->cop0[COP0_CAUSE] = cause;
+    interrupts->cpu_line = line;
+    u32 cause = cpu->cop0[COP0_CAUSE];
+    cpu->cop0[COP0_CAUSE] = (cause & ~CAUSE_IP2) | line;
 }

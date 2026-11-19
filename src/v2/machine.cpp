@@ -173,6 +173,8 @@ void machine_reset(Machine* machine) {
     dma_reset(&machine->dma);
     timers_reset(&machine->timers);
     machine->timer_irq_levels = 0;
+    machine->device_cycles = 0;
+    machine->device_hblank_ticks = 0;
     sio0_reset(&machine->sio0);
     cdrom_reset(&machine->cdrom);
     cpu_reset(&machine->cpu);
@@ -235,6 +237,8 @@ u32 machine_step(Machine* machine) {
     CHECK(machine);
 
     u32 cycles = cpu_step(&machine->cpu, &machine->bus);
+
+    // DMA starts are visible on the instruction that requests them.
     dma_run_pending(machine);
 
     u32 hblank_before = machine->gpu.hblank_count;
@@ -244,7 +248,20 @@ u32 machine_step(Machine* machine) {
     }
     u32 hblank_ticks = machine->gpu.hblank_count - hblank_before;
 
-    raise_timer_interrupts(machine, cycles, hblank_ticks);
+    // The three timer state machines are the expensive part of the per-step
+    // fan-out, so they advance on the batch boundary with the cycles and hblank
+    // events they are owed. Every other device stays on instruction time, which
+    // keeps command handshakes and IRQ edges exact.
+    machine->device_cycles += cycles;
+    machine->device_hblank_ticks += hblank_ticks;
+    if (machine->device_cycles >= MACHINE_DEVICE_BATCH_CYCLES) {
+        u32 batch = machine->device_cycles;
+        u32 batch_hblank_ticks = machine->device_hblank_ticks;
+        machine->device_cycles = 0;
+        machine->device_hblank_ticks = 0;
+        raise_timer_interrupts(machine, batch, batch_hblank_ticks);
+    }
+
     sync_gpu_irq(machine);
     if (sio0_step(&machine->sio0, cycles)) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CONTROLLER);

@@ -71,6 +71,11 @@ function(psx2_set_compile_options target)
         $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-exceptions>
         $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-rtti>
     )
+    # Link-time optimization for the emulator and its tests only. Third-party
+    # dependencies are deliberately left out: building SDL with /GL adds minutes
+    # to a clean build for no measurable gain in the emulator's hot paths.
+    set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+    set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO TRUE)
 endfunction()
 
 psx2_set_compile_options(psx2_base)

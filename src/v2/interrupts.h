@@ -22,6 +22,7 @@ enum : u32 {
 struct Interrupts {
     u32 status;
     u32 mask;
+    u32 cpu_line; // CAUSE.IP2 as last written, to skip unchanged updates
 };
 
 void interrupts_reset(Interrupts* interrupts);
