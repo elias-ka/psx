@@ -1,16 +1,19 @@
 #pragma once
 
 #include "base.h"
+#include "spu.h"
 
 // Host window and presenter. SDL is confined to frontend_sdl.cpp; this header
-// includes only base.h so no psx2_base source can depend on the platform layer.
+// includes only core headers so no psx2_base source can depend on the platform
+// layer.
 struct Frontend;
 struct Gpu;
 
 // Creates the window and streaming texture. Prints the SDL error and returns
 // null if initialization fails. `gpu` must stay valid for the frontend's
-// lifetime; the frontend only reads it.
-Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale);
+// lifetime; the frontend only reads it. When `sink` is supplied it is filled in
+// with a 44.1 kHz stereo audio destination once the window exists.
+Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, SpuAudioSink* sink);
 
 void frontend_destroy(Frontend* frontend);
 

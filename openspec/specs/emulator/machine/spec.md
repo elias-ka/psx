@@ -33,7 +33,7 @@ Device state SHALL be owned by the machine and stored in persistent arena memory
 
 ### Requirement: Machine steps advance time by the CPU step's cycles
 
-A machine step SHALL advance the GPU, timers, SIO0, CD-ROM, and DMA by the cycle count reported by the CPU step, and SHALL return that count. Device time SHALL NOT advance by a fixed per-step constant.
+A machine step SHALL advance the GPU, timers, SIO0, CD-ROM, DMA, and SPU by the cycle count reported by the CPU step, and SHALL return that count. Device time SHALL NOT advance by a fixed per-step constant.
 
 #### Scenario: Integer step
 
@@ -54,3 +54,8 @@ A machine step SHALL advance the GPU, timers, SIO0, CD-ROM, and DMA by the cycle
 
 - **WHEN** a DMA transfer is started by an instruction step
 - **THEN** its completion interrupt arrives after the transfer's emulated duration in those same cycles
+
+#### Scenario: Audio follows instruction time
+
+- **WHEN** a machine step reports 768 cycles on a machine with an audio sink
+- **THEN** the SPU delivers one stereo frame to that sink

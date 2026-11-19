@@ -1,0 +1,261 @@
+#pragma once
+
+#include "base.h"
+
+// Sound Processing Unit. ps1_docs/spu/soundprocessingunitspu.md
+//
+// Register map (halfword offsets from SPU_BASE):
+//   000h + 10h*N  VOLL VOLR PITCH SSA ADSR1 ADSR2 ENVX LSAX
+//   180h          MVOLL MVOLR EVOLL EVOLR
+//   188h          KON0 KON1 KOF0 KOF1
+//   190h          PMON0 PMON1 NON0 NON1 EON0 EON1
+//   19Ch          ENDX0 ENDX1
+//   1A2h          ESA (reverb work area, stored only)
+//   1A4h          IRQA (stored only; IRQ9 is out of scope)
+//   1A6h          TSA, transfer address in 8-byte units
+//   1A8h          data FIFO
+//   1AAh          SPUCNT
+//   1ACh          RAM_CTRL (stored only)
+//   1AEh          SPUSTAT
+//   1B0h          AVOLL AVOLR BVOLL BVOLR (stored only; CD/PIO input)
+//   1B8h          MVOLXL MVOLXR
+//   1E00h + 4*N   VOLXL VOLXR (current voice volume)
+//
+// Timing: the CPU clock is 33,868,800 Hz and the sample rate is 44,100 Hz, so
+// one stereo frame is produced per 768 CPU cycles. The SPU advances from the
+// machine step's cycle count like every other device.
+//
+// Deliberate deviations from the hardware documentation:
+//   - Reverb, IRQ9, and the four capture buffers are not implemented.
+//   - The DEV4_DELAY 32-bit write halfword loss is not modelled; writes are
+//     reliable.
+//   - An 8-bit write to an even address stores the byte in both halves. The
+//     documented behaviour (the low halfword of the source register) needs
+//     information the v2 bus interface does not carry.
+//   - Key-on is serviced at the next sample tick instead of the documented
+//     two-sample grid, and the four silent samples after key-on are skipped.
+//   - The noise generator clocks at the documented average rate for a given
+//     shift and step rather than at the exact eighth-of-period positions.
+// `openspec/changes/spu-core/design.md` records the reasoning for each.
+
+enum : u32 {
+    SPU_BASE = 0x1F801C00,
+    SPU_SIZE = 0x400,
+    SPU_IO_OFFSET = SPU_BASE - 0x1F801000,
+    SPU_REG_COUNT = SPU_SIZE / 2,
+    SPU_RAM_SIZE = 512 * 1024,
+    SPU_RAM_MASK = SPU_RAM_SIZE - 1,
+    SPU_SAMPLE_CYCLES = 768,
+    SPU_VOICE_COUNT = 24,
+    SPU_STAGE_FRAMES = 256,
+    SPU_FIFO_HALFWORDS = 32,
+
+    SPU_VOICE_REG_SIZE = 0x10,
+    SPU_OFFSET_MVOLL = 0x180,
+    SPU_OFFSET_MVOLR = 0x182,
+    SPU_OFFSET_EVOLL = 0x184,
+    SPU_OFFSET_EVOLR = 0x186,
+    SPU_OFFSET_KON0 = 0x188,
+    SPU_OFFSET_KON1 = 0x18A,
+    SPU_OFFSET_KOF0 = 0x18C,
+    SPU_OFFSET_KOF1 = 0x18E,
+    SPU_OFFSET_PMON0 = 0x190,
+    SPU_OFFSET_PMON1 = 0x192,
+    SPU_OFFSET_NON0 = 0x194,
+    SPU_OFFSET_NON1 = 0x196,
+    SPU_OFFSET_EON0 = 0x198,
+    SPU_OFFSET_EON1 = 0x19A,
+    SPU_OFFSET_ENDX0 = 0x19C,
+    SPU_OFFSET_ENDX1 = 0x19E,
+    SPU_OFFSET_ESA = 0x1A2,
+    SPU_OFFSET_IRQA = 0x1A4,
+    SPU_OFFSET_TSA = 0x1A6,
+    SPU_OFFSET_FIFO = 0x1A8,
+    SPU_OFFSET_SPUCNT = 0x1AA,
+    SPU_OFFSET_RAM_CTRL = 0x1AC,
+    SPU_OFFSET_SPUSTAT = 0x1AE,
+    SPU_OFFSET_AVOLL = 0x1B0,
+    SPU_OFFSET_AVOLR = 0x1B2,
+    SPU_OFFSET_BVOLL = 0x1B4,
+    SPU_OFFSET_BVOLR = 0x1B6,
+    SPU_OFFSET_MVOLXL = 0x1B8,
+    SPU_OFFSET_MVOLXR = 0x1BA,
+    SPU_OFFSET_VOLXL = 0x200,
+    SPU_OFFSET_VOLXR = 0x202,
+};
+
+// Voice register sub-offsets, in halfwords from the voice base.
+enum : u32 {
+    SPU_VOICE_VOLL = 0,
+    SPU_VOICE_VOLR = 1,
+    SPU_VOICE_PITCH = 2,
+    SPU_VOICE_SSA = 3,
+    SPU_VOICE_ADSR1 = 4,
+    SPU_VOICE_ADSR2 = 5,
+    SPU_VOICE_ENVX = 6,
+    SPU_VOICE_LSAX = 7,
+};
+
+// ps1_docs/spu/soundprocessingunitspu.md, ATTR (SPUCNT).
+enum : u32 {
+    SPU_CNT_I2SA_INPUT = 1u << 0,
+    SPU_CNT_I2SB_INPUT = 1u << 1,
+    SPU_CNT_I2SA_REVERB = 1u << 2,
+    SPU_CNT_I2SB_REVERB = 1u << 3,
+    SPU_CNT_MODE_SHIFT = 4,
+    SPU_CNT_MODE_MASK = 3u << SPU_CNT_MODE_SHIFT,
+    SPU_CNT_IRQ_ENABLE = 1u << 6,
+    SPU_CNT_REVERB_ENABLE = 1u << 7,
+    SPU_CNT_NOISE_STEP_SHIFT = 8,
+    SPU_CNT_NOISE_STEP_MASK = 3u << SPU_CNT_NOISE_STEP_SHIFT,
+    SPU_CNT_NOISE_SHIFT_SHIFT = 10,
+    SPU_CNT_NOISE_SHIFT_MASK = 0xFu << SPU_CNT_NOISE_SHIFT_SHIFT,
+    SPU_CNT_UNMUTE = 1u << 14,
+    SPU_CNT_ENABLE = 1u << 15,
+};
+
+// SPUCNT transfer modes (bits 5-4).
+enum class SpuTransferMode : u8 {
+    Stop = 0,
+    ManualWrite = 1,
+    DmaWrite = 2,
+    DmaRead = 3,
+};
+
+// ps1_docs/spu/soundprocessingunitspu.md, STATX (SPUSTAT).
+enum : u32 {
+    SPU_STAT_MODE_MASK = 0x3F,
+    SPU_STAT_DMA_READ_REQUEST = 1u << 9,
+    SPU_STAT_BUSY = 1u << 10,
+};
+
+// ps1_docs/spu/soundprocessingunitspu.md, voice flags.
+enum : u32 {
+    SPU_ADPCM_LOOP_END = 1u << 0,
+    SPU_ADPCM_LOOP_REPEAT = 1u << 1,
+    SPU_ADPCM_LOOP_START = 1u << 2,
+};
+
+enum class SpuEnvPhase : u8 {
+    Off = 0,
+    Attack,
+    Decay,
+    Sustain,
+    Release,
+};
+
+struct SpuSweep {
+    s32 step;
+    u32 inc;
+    u32 shift;
+    u32 counter;
+    bool active;
+    bool exponential;
+};
+
+struct SpuVoice {
+    // Register images, kept so a read returns what software wrote.
+    u16 vol_left_reg;
+    u16 vol_right_reg;
+    u16 pitch_reg;
+    u16 start_address; // SSA, in 8-byte units
+    u16 adsr1_reg;
+    u16 adsr2_reg;
+
+    // Sweep volumes. 1F801C00h bit 15 selects sweep mode.
+    s16 volume_left;
+    s16 volume_right;
+    SpuSweep sweep_left;
+    SpuSweep sweep_right;
+
+    // Playback.
+    u32 counter; // pitch counter; bits 12+ index the sample, 4..11 interpolate
+    u32 address;
+    u16 repeat_address; // LSAX, in 8-byte units
+    bool loop_override;
+    bool playing;
+    s16 history[4]; // oldest, older, old, new
+    s16 decoded[28];
+    s16 adpcm_old;   // adaptive filter state, in decode order
+    s16 adpcm_older;
+    u8 block[16];
+    u8 block_sample;
+    u8 block_flags;
+    bool block_loaded;
+
+    // Envelope. ps1_docs/spu/soundprocessingunitspu.md, Volume and ADSR.
+    u16 env_level;
+    u32 env_counter;
+    s32 env_step;
+    u32 env_inc;
+    u32 env_shift;
+    bool env_exponential;
+    bool env_decreasing;
+    bool env_never_steps;
+    SpuEnvPhase env_phase;
+
+    bool kon_pending;
+    bool kof_pending;
+    bool endx;
+    s16 out;
+};
+
+using SpuAudioFn = void (*)(void* ctx, s16 const* frames, u32 frame_count);
+
+// Host audio destination. A null push discards frames, so headless runs and
+// tests observe the same emulated state as a windowed run.
+struct SpuAudioSink {
+    SpuAudioFn push = nullptr;
+    void* ctx = nullptr;
+};
+
+struct Spu {
+    u8* ram;
+    u16 regs[SPU_REG_COUNT];
+    SpuVoice voice[SPU_VOICE_COUNT];
+
+    u32 cycle_accum;
+    u16 control;
+    u16 status;
+    bool transfer_busy;
+
+    u32 transfer_address; // TSA register, in 8-byte units
+    u32 transfer_current; // internal byte address, advances during transfers
+    u16 fifo[SPU_FIFO_HALFWORDS];
+    u32 fifo_count;
+
+    // Noise generator: one shared 16-bit LFSR with an average-rate clock.
+    u64 noise_lfsr;
+    s16 noise_sample;
+    u32 noise_counter;
+    u32 noise_divisor;
+
+    // Voice flag masks, kept in step with PMON and NON.
+    u32 pmon_mask;
+    u32 noise_mask;
+
+    SpuAudioSink* sink;
+    s16 stage[SPU_STAGE_FRAMES * 2];
+    u32 stage_frames;
+};
+
+void spu_init(Spu* spu, u8* ram, SpuAudioSink* sink);
+void spu_reset(Spu* spu);
+
+// Offsets are relative to SPU_BASE.
+u32 spu_read(Spu* spu, u32 offset, u32 width);
+void spu_write(Spu* spu, u32 offset, u32 value, u32 width);
+
+// Advances the sample clock. One frame is produced per SPU_SAMPLE_CYCLES.
+void spu_step(Spu* spu, u32 cycles);
+
+// Delivers any staged frames to the sink. Called at a field boundary so a
+// partial staging block is not held back.
+void spu_flush(Spu* spu);
+
+// DMA transfers move whole words through the internal current address.
+u32 spu_transfer_read_word(Spu* spu);
+void spu_transfer_write_word(Spu* spu, u32 value);
+
+// The applied transfer mode, which gates DMA data movement.
+SpuTransferMode spu_transfer_mode(Spu const* spu);

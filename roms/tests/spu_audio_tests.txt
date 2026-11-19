@@ -1,0 +1,11 @@
+# SPU audio capture tests. Paths are relative to this manifest.
+#
+# The SPU harness boots the BIOS, sideloads the PS-EXE, and captures a fixed
+# number of 44.1 kHz stereo frames through the SPU audio sink. These demos loop
+# forever and print nothing, so the capture length replaces a TTY marker.
+#
+# name | PS-EXE path | frames to capture | optional check
+
+PlayADPCMSample | PeterLemon-PSX/SPU/PlayADPCMSample/PlayADPCMSample.exe | 44100
+PlaySong | PeterLemon-PSX/SPU/PlaySong/PlaySong.exe | 220500
+Stereo | JaCzekanski-ps1-tests/spu/stereo/stereo.exe | 176400 | stereo

@@ -18,6 +18,8 @@ enum : u32 {
     DMA_GPU_WORD_BUDGET = 1u << 20,
     DMA_GPU_NODE_BUDGET = 1u << 20,
     DMA_CDROM_WORD_BUDGET = 1u << 20,
+    DMA_SPU_WORD_BUDGET = 1u << 20,
+    DMA_SPU_CYCLES_PER_WORD = 16,
 };
 
 static u32 channel_flag_bit(u32 channel) { return 1u << (24u + channel); }
@@ -108,7 +110,8 @@ bool dma_write(Dma* dma, u32 offset, u32 value, u32 width) {
                 }
             } else {
                 ch->chcr = value;
-                if (channel == DMA_CHANNEL_GPU || channel == DMA_CHANNEL_CDROM) {
+                if (channel == DMA_CHANNEL_GPU || channel == DMA_CHANNEL_CDROM ||
+                    channel == DMA_CHANNEL_SPU) {
                     if ((ch->chcr & DMA_CHCR_START) != 0) {
                         dma->pending_mask |= 1u << channel;
                     } else {
@@ -442,6 +445,84 @@ static void dma_run_cdrom(Machine* machine) {
     dma_finish_channel(machine, DMA_CHANNEL_CDROM, bus_error, words);
 }
 
+static void dma_run_spu(Machine* machine) {
+    Dma* dma = &machine->dma;
+    DmaChannel* ch = &dma->channel[DMA_CHANNEL_SPU];
+    u32 sync = (ch->chcr & DMA_CHCR_SYNC_MASK) >> DMA_CHCR_SYNC_SHIFT;
+    bool to_device = (ch->chcr & DMA_CHCR_DIRECTION) != 0;
+
+    u64 word_count = 0;
+    if (sync == 0) {
+        u32 words = ch->bcr & 0xFFFFu;
+        if (words == 0) {
+            words = 0x10000;
+        }
+        word_count = words;
+    } else {
+        u32 blocks = (ch->bcr >> 16) & 0xFFFFu;
+        u32 block_size = ch->bcr & 0xFFFFu;
+        if (blocks == 0) {
+            blocks = 0x10000;
+        }
+        if (block_size == 0) {
+            block_size = 0x10000;
+        }
+        word_count = (u64)blocks * (u64)block_size;
+    }
+
+    // Data only moves while the SPU's applied transfer mode matches the
+    // direction; the channel still completes so software cannot hang.
+    SpuTransferMode mode = spu_transfer_mode(&machine->spu);
+    bool mode_ok = to_device ? mode == SpuTransferMode::DmaWrite
+                             : mode == SpuTransferMode::DmaRead;
+
+    u32 addr = ch->madr & 0x00FFFFFFu;
+    u32 words = 0;
+    bool bus_error = false;
+    for (u64 i = 0; i < word_count; i++) {
+        if (words >= DMA_SPU_WORD_BUDGET) {
+            bus_error = true;
+            break;
+        }
+        if (!dma_address_in_ram(machine, addr)) {
+            bus_error = true;
+            break;
+        }
+
+        if (to_device) {
+            u32 word = bus_read32(&machine->bus, addr);
+            if (machine->bus.fault) {
+                bus_error = true;
+                break;
+            }
+            if (mode_ok) {
+                spu_transfer_write_word(&machine->spu, word);
+            }
+        } else {
+            u32 word = mode_ok ? spu_transfer_read_word(&machine->spu) : 0u;
+            bus_write32(&machine->bus, addr, word);
+            if (machine->bus.fault) {
+                bus_error = true;
+                break;
+            }
+        }
+
+        addr = (addr + 4u) & 0x00FFFFFFu;
+        words++;
+    }
+    ch->madr = addr;
+
+    dma->pending_mask &= ~(1u << DMA_CHANNEL_SPU);
+    dma->delay_channel = DMA_CHANNEL_SPU;
+    dma->delay_cycles = words * DMA_SPU_CYCLES_PER_WORD;
+    if (dma->delay_cycles < 256u) {
+        dma->delay_cycles = 256u;
+    }
+    dma->delay_words = words;
+    dma->delay_bus_error = bus_error;
+    dma->delay_active = true;
+}
+
 void dma_run_pending(Machine* machine) {
     CHECK(machine);
     Dma* dma = &machine->dma;
@@ -461,6 +542,8 @@ void dma_run_pending(Machine* machine) {
             dma_run_gpu(machine);
         } else if (channel == DMA_CHANNEL_CDROM) {
             dma_run_cdrom(machine);
+        } else if (channel == DMA_CHANNEL_SPU) {
+            dma_run_spu(machine);
         } else {
             dma->pending_mask &= ~bit;
         }
@@ -470,6 +553,20 @@ void dma_run_pending(Machine* machine) {
 void dma_tick(Machine* machine, u32 cycles) {
     CHECK(machine);
     Dma* dma = &machine->dma;
+
+    // An SPU transfer keeps its channel busy for the transfer duration even
+    // though the data has already moved.
+    if (dma->delay_active) {
+        if (dma->delay_cycles <= cycles) {
+            dma->delay_active = false;
+            dma->delay_cycles = 0;
+            dma_finish_channel(machine, dma->delay_channel, dma->delay_bus_error,
+                               dma->delay_words);
+        } else {
+            dma->delay_cycles -= cycles;
+        }
+    }
+
     if (!dma->irq_pending) {
         return;
     }

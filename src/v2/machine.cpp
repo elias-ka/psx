@@ -88,6 +88,14 @@ static void machine_interrupts_write(void* ctx, u32 offset, u32 value, u32 width
     }
 }
 
+static u32 machine_spu_read(void* ctx, u32 offset, u32 width) {
+    return spu_read((Spu*)ctx, offset, width);
+}
+
+static void machine_spu_write(void* ctx, u32 offset, u32 value, u32 width) {
+    spu_write((Spu*)ctx, offset, value, width);
+}
+
 static u32 machine_dma_read(void* ctx, u32 offset, u32 width) {
     Machine* machine = (Machine*)ctx;
     return dma_read(&machine->dma, offset, width);
@@ -111,6 +119,7 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     u8* scratch = push_array(persistent, u8, BUS_SCRATCH_SIZE);
     u16* vram = push_array(persistent, u16, GPU_VRAM_PIXELS);
     u8* card_data = push_array(persistent, u8, MEMORY_CARD_SIZE);
+    u8* spu_ram = push_array(persistent, u8, SPU_RAM_SIZE);
 
     if (config.bios && config.bios_len > 0) {
         iz copy_len = config.bios_len < (iz)BUS_BIOS_SIZE ? config.bios_len : (iz)BUS_BIOS_SIZE;
@@ -126,6 +135,10 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
                        machine_interrupts_write, machine, RegionKind::OnDie));
     CHECK(bus_register(&machine->bus, DMA_BASE, DMA_SIZE, machine_dma_read, machine_dma_write,
                        machine, RegionKind::OnDie));
+    // Registered before the shared 0x1F801000 block so its 16-bit bus rules win
+    // over that block's 32-bit lane dispatch. ps1_docs/spu/…
+    CHECK(bus_register(&machine->bus, SPU_BASE, SPU_SIZE, machine_spu_read, machine_spu_write,
+                       &machine->spu, RegionKind::Sbus16));
     CHECK(bus_register(&machine->bus, 0x1F801000, 0x1000, machine_io_read, machine_io_write,
                        machine, RegionKind::OnDie));
     CHECK(bus_register(&machine->bus, 0x1F802000, 0x2000, machine_dummy_read, machine_dummy_write,
@@ -147,6 +160,7 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     machine->sio0.port[0].card.flag = 0x08;
     cdrom_init(&machine->cdrom, config.disc);
     machine->cdrom.trace = config.trace_cd;
+    spu_init(&machine->spu, spu_ram, config.audio_sink);
     cpu_reset(&machine->cpu);
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
     return machine;
@@ -163,6 +177,7 @@ void machine_reset(Machine* machine) {
     cdrom_reset(&machine->cdrom);
     cpu_reset(&machine->cpu);
     gpu_reset(&machine->gpu);
+    spu_reset(&machine->spu);
     mem_zero(machine->bus.ram, BUS_RAM_SIZE);
     mem_zero(machine->bus.scratch, BUS_SCRATCH_SIZE);
     mem_zero(machine->io_regs, (iz)sizeof(machine->io_regs));
@@ -225,6 +240,7 @@ u32 machine_step(Machine* machine) {
     u32 hblank_before = machine->gpu.hblank_count;
     if (gpu_step(&machine->gpu, cycles)) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_VBLANK);
+        spu_flush(&machine->spu);
     }
     u32 hblank_ticks = machine->gpu.hblank_count - hblank_before;
 
@@ -234,6 +250,7 @@ u32 machine_step(Machine* machine) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CONTROLLER);
     }
     dma_tick(machine, cycles);
+    spu_step(&machine->spu, cycles);
     cdrom_step(&machine->cdrom, cycles);
     sync_cdrom_irq(machine);
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);

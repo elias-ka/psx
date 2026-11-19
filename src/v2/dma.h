@@ -14,6 +14,7 @@ enum : u32 {
     DMA_DPCR_RESET = 0x07654321,
     DMA_CHANNEL_GPU = 2,
     DMA_CHANNEL_CDROM = 3,
+    DMA_CHANNEL_SPU = 4,
     DMA_CHANNEL_OTC = 6,
     DMA_CHCR_START = 1u << 24,
     DMA_CHCR_FORCE = 1u << 28,
@@ -40,6 +41,14 @@ struct Dma {
     u32 irq_delay;
     bool irq_pending;
     bool cdrom_underflow_reported;
+
+    // SPU transfers move their data eagerly but keep the channel busy for the
+    // transfer duration, so software can observe a transfer in progress.
+    u32 delay_channel;
+    u32 delay_cycles;
+    u32 delay_words;
+    bool delay_bus_error;
+    bool delay_active;
 };
 
 void dma_reset(Dma* dma);

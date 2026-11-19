@@ -16,6 +16,7 @@ struct Options {
     Str cd;
     u32 scale = 2;
     bool headless = false;
+    bool no_audio = false;
     bool trace_cd = false;
 };
 
@@ -54,10 +55,11 @@ static int parse_args(int argc, char** argv, Options* options) {
     for (int i = 1; i < argc; i++) {
         std::string_view arg = argv[i];
         if (arg == "--help" || arg == "-h") {
-            std::println("Usage: {} [--headless] [--scale N] [--trace-cd] [--cd PATH] "
-                         "[--exe PATH] [BIOS path]",
+            std::println("Usage: {} [--headless] [--no-audio] [--scale N] [--trace-cd] "
+                         "[--cd PATH] [--exe PATH] [BIOS path]",
                          argv[0]);
             std::println("  --headless   run without a window");
+            std::println("  --no-audio   run without opening an audio device");
             std::println("  --scale N    window scale, 1-8 (default 2)");
             std::println("  --cd PATH    mount a disc image (.cue, .bin, or .iso)");
             std::println("  --trace-cd   log CD-ROM commands, responses, and sectors");
@@ -67,6 +69,8 @@ static int parse_args(int argc, char** argv, Options* options) {
         }
         if (arg == "--headless") {
             options->headless = true;
+        } else if (arg == "--no-audio") {
+            options->no_audio = true;
         } else if (arg == "--trace-cd") {
             options->trace_cd = true;
         } else if (arg == "--scale") {
@@ -150,6 +154,7 @@ static SideloadStep sideload_step(Machine* machine, Sideload* sideload, u32* boo
 
 struct HostInput {
     Frontend* frontend = nullptr;
+    SpuAudioSink sink{};
 };
 
 // Supplied to the machine at construction. Before the window exists the BIOS is
@@ -162,8 +167,8 @@ static u16 host_pad_buttons(void* ctx) {
     return frontend_pad_buttons(input->frontend);
 }
 
-static int run(Machine* machine, bool headless, u32 scale, Arena* persistent, Sideload sideload,
-               HostInput* host_input) {
+static int run(Machine* machine, bool headless, bool no_audio, u32 scale, Arena* persistent,
+               Sideload sideload, HostInput* host_input) {
     Tty tty{};
     u32 boot_budget = HARNESS_DEFAULT_BUDGET;
 
@@ -180,7 +185,8 @@ static int run(Machine* machine, bool headless, u32 scale, Arena* persistent, Si
         }
     }
 
-    Frontend* frontend = frontend_create(persistent, &machine->gpu, scale);
+    Frontend* frontend =
+        frontend_create(persistent, &machine->gpu, scale, no_audio ? nullptr : &host_input->sink);
     if (!frontend) {
         return 1;
     }
@@ -271,6 +277,7 @@ int main(int argc, char** argv) {
     config.pad_input = host_pad_buttons;
     config.pad_input_ctx = &host_input;
     config.disc = disc.present ? &disc : nullptr;
+    config.audio_sink = &host_input.sink;
     config.trace_cd = options.trace_cd;
     Machine* machine = machine_create(persistent, config);
 
@@ -293,7 +300,8 @@ int main(int argc, char** argv) {
         std::println("loaded BIOS: {}", options.bios);
     }
 
-    int result = run(machine, options.headless, options.scale, persistent, sideload, &host_input);
+    int result = run(machine, options.headless, options.no_audio, options.scale, persistent, sideload,
+                     &host_input);
 
     disc_unload(&disc);
     arena_destroy(persistent);

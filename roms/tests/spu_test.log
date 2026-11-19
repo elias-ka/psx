@@ -1,0 +1,6 @@
+# Expected TTY output for spu/test.
+spu/test
+16 bit access
+32 bit access
+Done,
+!written, but read

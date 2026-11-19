@@ -9,6 +9,7 @@
 #include "interrupts.h"
 #include "pad.h"
 #include "sio0.h"
+#include "spu.h"
 #include "timers.h"
 
 struct MachineConfig {
@@ -17,6 +18,7 @@ struct MachineConfig {
     PadInputFn pad_input = nullptr;
     void* pad_input_ctx = nullptr;
     Disc const* disc = nullptr;
+    SpuAudioSink* audio_sink = nullptr;
     bool trace_cd = false;
 };
 
@@ -30,6 +32,7 @@ struct Machine {
     Dma dma;
     Timers timers;
     Sio0 sio0;
+    Spu spu;
     u32 timer_irq_levels;
     u8 io_regs[0x1000];
 };

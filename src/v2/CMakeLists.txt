@@ -41,6 +41,8 @@ add_library(psx2_base STATIC
     "raster.cpp"
     "sio0.h"
     "sio0.cpp"
+    "spu.h"
+    "spu.cpp"
     "timers.h"
     "timers.cpp"
     "test_harness.h"
@@ -115,6 +117,13 @@ target_link_libraries(psx2_test_gpu PRIVATE psx2_base)
 target_include_directories(psx2_test_gpu SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
 psx2_set_compile_options(psx2_test_gpu)
 
+add_executable(psx2_test_spu
+    "spu_test_runner.cpp"
+)
+
+target_link_libraries(psx2_test_spu PRIVATE psx2_base)
+psx2_set_compile_options(psx2_test_spu)
+
 if(BUILD_TESTING)
     add_test(NAME psx2_test_cpu_help COMMAND psx2_test_cpu --help)
     if(EXISTS "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN" AND
@@ -141,4 +150,19 @@ if(BUILD_TESTING)
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/amidog_cpu_tests.txt"
             --budget 16000000)
     endif()
+    if(EXISTS "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN" AND
+       EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/spu_tests.txt")
+        add_test(NAME psx2_spu_registers COMMAND psx2_test_cpu
+            --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
+            --manifest "${CMAKE_SOURCE_DIR}/roms/tests/spu_tests.txt"
+            --budget 40000000)
+    endif()
+    if(EXISTS "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN" AND
+       EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/spu_audio_tests.txt")
+        add_test(NAME psx2_spu_audio COMMAND psx2_test_spu
+            --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
+            --manifest "${CMAKE_SOURCE_DIR}/roms/tests/spu_audio_tests.txt"
+            --budget 260000000)
+    endif()
+    add_test(NAME psx2_test_spu_help COMMAND psx2_test_spu --help)
 endif()

@@ -1,0 +1,6 @@
+# SPU register and memory tests. Paths are relative to this manifest.
+# name | PS-EXE path | expected TTY log | completion marker
+
+spu-registers | JaCzekanski-ps1-tests/spu/test/test.exe | spu_test.log | Done,
+spu-memory-transfer | JaCzekanski-ps1-tests/spu/memory-transfer/memory-transfer.exe | spu_memory_transfer.log | Done.
+spu-ram-sandbox | JaCzekanski-ps1-tests/spu/ram-sandbox/ram-sandbox.exe | spu_ram_sandbox.log | Controller mapping:

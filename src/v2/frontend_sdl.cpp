@@ -11,12 +11,80 @@ struct Frontend {
     SDL_Window* window;
     SDL_Renderer* renderer;
     SDL_Texture* texture;
+    SDL_AudioStream* audio;
+    SpuAudioSink* sink;
     u32* rgba;
     Gpu const* gpu;
     u32 scale;
     u32 output_width;
     u32 output_height;
 };
+
+// SDL converts from the SPU's 44.1 kHz to whatever the device runs at, so the
+// core never needs a resampler.
+static constexpr u32 FRONTEND_AUDIO_RATE = 44100;
+static constexpr u32 FRONTEND_AUDIO_CHANNELS = 2;
+
+// Roughly four field periods of queued audio. Beyond this the host clock has
+// drifted far enough from the audio device clock that latency would grow
+// without bound, so the queue is reset instead.
+static constexpr int FRONTEND_AUDIO_MAX_QUEUED = 16 * 1024;
+
+// Prefills enough silence that the first field cannot underrun the device.
+static constexpr u32 FRONTEND_AUDIO_PREFILL_BLOCKS = 3;
+
+static void frontend_audio_push(void* ctx, s16 const* frames, u32 frame_count) {
+    Frontend* frontend = (Frontend*)ctx;
+    if (!frontend || !frontend->audio) {
+        return;
+    }
+    if (SDL_GetAudioStreamQueued(frontend->audio) > FRONTEND_AUDIO_MAX_QUEUED) {
+        SDL_ClearAudioStream(frontend->audio);
+    }
+    SDL_PutAudioStreamData(frontend->audio, frames,
+                           (int)(frame_count * FRONTEND_AUDIO_CHANNELS * (u32)sizeof(s16)));
+}
+
+static void frontend_audio_open(Frontend* frontend, SpuAudioSink* sink) {
+    SDL_AudioSpec spec{};
+    spec.format = SDL_AUDIO_S16;
+    spec.channels = FRONTEND_AUDIO_CHANNELS;
+    spec.freq = (int)FRONTEND_AUDIO_RATE;
+
+    frontend->audio =
+        SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    if (!frontend->audio) {
+        std::println(stderr, "SDL_OpenAudioDeviceStream failed: {}", SDL_GetError());
+        return;
+    }
+
+    static const s16 silence[SPU_STAGE_FRAMES * FRONTEND_AUDIO_CHANNELS] = {};
+    for (u32 i = 0; i < FRONTEND_AUDIO_PREFILL_BLOCKS; i++) {
+        SDL_PutAudioStreamData(frontend->audio, silence, (int)sizeof(silence));
+    }
+    if (!SDL_ResumeAudioStreamDevice(frontend->audio)) {
+        std::println(stderr, "SDL_ResumeAudioStreamDevice failed: {}", SDL_GetError());
+        SDL_DestroyAudioStream(frontend->audio);
+        frontend->audio = nullptr;
+        return;
+    }
+
+    frontend->sink = sink;
+    sink->push = frontend_audio_push;
+    sink->ctx = frontend;
+}
+
+static void frontend_audio_close(Frontend* frontend) {
+    if (frontend->sink) {
+        frontend->sink->push = nullptr;
+        frontend->sink->ctx = nullptr;
+        frontend->sink = nullptr;
+    }
+    if (frontend->audio) {
+        SDL_DestroyAudioStream(frontend->audio);
+        frontend->audio = nullptr;
+    }
+}
 
 // The source is intended for a 4:3 television, so widen narrow displays and
 // derive the output height from the resulting width.
@@ -27,7 +95,7 @@ static void display_output_size(GpuDisplayArea const& area, u32* width, u32* hei
     *height = out_width * 3 / 4;
 }
 
-Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale) {
+Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, SpuAudioSink* sink) {
     CHECK(arena);
     CHECK(gpu);
 
@@ -39,7 +107,7 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale) {
     GpuDisplayArea area = gpu_display_area(gpu);
     display_output_size(area, &frontend->output_width, &frontend->output_height);
 
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
         std::println(stderr, "SDL_Init failed: {}", SDL_GetError());
         return nullptr;
     }
@@ -81,6 +149,10 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale) {
     }
     SDL_SetTextureScaleMode(frontend->texture, SDL_SCALEMODE_NEAREST);
 
+    if (sink) {
+        frontend_audio_open(frontend, sink);
+    }
+
     return frontend;
 }
 
@@ -88,6 +160,7 @@ void frontend_destroy(Frontend* frontend) {
     if (!frontend) {
         return;
     }
+    frontend_audio_close(frontend);
     SDL_DestroyTexture(frontend->texture);
     SDL_DestroyRenderer(frontend->renderer);
     SDL_DestroyWindow(frontend->window);

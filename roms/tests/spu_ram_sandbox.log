@@ -1,0 +1,10 @@
+# Expected TTY output for spu/ram-sandbox.
+#
+# The ROM is an interactive sandbox: it performs no SPU transfer until a
+# controller button is pressed, and it never prints a completion marker. This
+# entry is therefore a boot smoke check only; DMA4 behaviour is asserted by
+# spu/memory-transfer.
+spu/dma-read
+This is a sandbox for checking SPU RAM reading and writing.
+Controller mapping:
+!ERROR
