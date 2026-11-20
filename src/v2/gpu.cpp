@@ -887,10 +887,17 @@ GpuDisplayArea gpu_display_area(Gpu const* gpu) {
     }
     area.width = width > GPU_VRAM_WIDTH ? GPU_VRAM_WIDTH : width;
 
-    // The vertical range has no rounding: height = Y2 - Y1.
+    // The vertical range has no rounding: height = Y2 - Y1. With vertical
+    // interlace the two fields form one frame with twice as many lines, so the
+    // scanout has to cover the full doubled rectangle.
+    // ps1_docs/gpu/display-control-commands-gp1.md
+    // ps1_docs/gpu/status-register.md
     u32 y1 = gpu->display_v_start & 0x3FF;
     u32 y2 = gpu->display_v_end & 0x3FF;
     u32 height = y2 > y1 ? y2 - y1 : 0;
+    if (height != 0 && (gpu->display_mode & 0x20) != 0) {
+        height <<= 1;
+    }
     if (height == 0) {
         height = (gpu->display_mode & 0x04) != 0 ? 480 : 240;
     }
