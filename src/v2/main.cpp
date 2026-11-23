@@ -18,6 +18,10 @@ struct Options {
     bool headless = false;
     bool no_audio = false;
     bool trace_cd = false;
+    bool bilinear_filter = true;
+    Str trace_gpu;
+    Str tag_dump;
+    u32 trace_field = 0;
 };
 
 static Str prompt_bios_path(char* buffer, iz capacity) {
@@ -56,16 +60,22 @@ static int parse_args(int argc, char** argv, Options* options) {
         std::string_view arg = argv[i];
         if (arg == "--help" || arg == "-h") {
             std::println("Usage: {} [--headless] [--no-audio] [--scale N] [--trace-cd] "
+                         "[--filter nearest|bilinear] "
+                         "[--trace-gpu PATH] [--tag-dump PATH] [--trace-field N] "
                          "[--cd PATH] [--exe PATH] [BIOS path]",
                          argv[0]);
-            std::println("  --headless   run without a window");
-            std::println("  --no-audio   run without opening an audio device");
-            std::println("  --scale N    window scale: 0 = largest whole multiple that fits, "
+            std::println("  --headless     run without a window");
+            std::println("  --no-audio     run without opening an audio device");
+            std::println("  --scale N      window scale: 0 = largest whole multiple that fits, "
                          "1-8 explicit (default 0)");
-            std::println("  --cd PATH    mount a disc image (.cue, .bin, or .iso)");
-            std::println("  --trace-cd   log CD-ROM commands, responses, and sectors");
-            std::println("  --exe PATH   load a PS-EXE instead of the shell (boots the BIOS first "
-                         "when a BIOS path is given)");
+            std::println("  --filter MODE  texture filtering: bilinear (default) or nearest");
+            std::println("  --cd PATH      mount a disc image (.cue, .bin, or .iso)");
+            std::println("  --trace-cd     log CD-ROM commands, responses, and sectors");
+            std::println("  --trace-gpu PATH  log GP0 commands and tag written pixels");
+            std::println("  --tag-dump PATH   dump the pixel tags and VRAM of one field");
+            std::println("  --trace-field N   field to dump (default 0)");
+            std::println("  --exe PATH     load a PS-EXE instead of the shell (boots the BIOS "
+                         "first when a BIOS path is given)");
             return 1;
         }
         if (arg == "--headless") {
@@ -74,6 +84,40 @@ static int parse_args(int argc, char** argv, Options* options) {
             options->no_audio = true;
         } else if (arg == "--trace-cd") {
             options->trace_cd = true;
+        } else if (arg == "--filter") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--filter requires a mode (nearest or bilinear)");
+                return -1;
+            }
+            std::string_view mode = argv[++i];
+            if (mode == "bilinear") {
+                options->bilinear_filter = true;
+            } else if (mode == "nearest") {
+                options->bilinear_filter = false;
+            } else {
+                std::println(stderr, "invalid --filter mode, expected nearest or bilinear");
+                return -1;
+            }
+        } else if (arg == "--trace-gpu") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--trace-gpu requires a path");
+                return -1;
+            }
+            options->trace_gpu = str_from_cstr(argv[++i]);
+        } else if (arg == "--tag-dump") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--tag-dump requires a path");
+                return -1;
+            }
+            options->tag_dump = str_from_cstr(argv[++i]);
+        } else if (arg == "--trace-field") {
+            char* end = nullptr;
+            unsigned long value = i + 1 < argc ? std::strtoul(argv[++i], &end, 10) : 0;
+            if (i >= argc || !end || *end != '\0' || value > 0xFFFF) {
+                std::println(stderr, "invalid --trace-field value, expected a field number");
+                return -1;
+            }
+            options->trace_field = (u32)value;
         } else if (arg == "--scale") {
             if (i + 1 >= argc || !parse_scale(argv[++i], &options->scale)) {
                 std::println(stderr, "invalid --scale value, expected 0-8");
@@ -158,6 +202,47 @@ struct HostInput {
     SpuAudioSink sink{};
 };
 
+// One-shot dump of the pixel writer tags and VRAM for the requested field.
+struct TagDump {
+    Str path;
+    u32 field = 0;
+    bool done = false;
+};
+
+static void maybe_dump_tags(Machine* machine, TagDump* dump) {
+    if (dump->path.len == 0 || dump->done || !machine->gpu.tag_ready) {
+        return;
+    }
+    dump->done = true;
+
+    Arena* scratch = arena_create(8 << 20);
+    Str tags_path = str_concat(scratch, dump->path, str_from_cstr(".tags"));
+    Str vram_path = str_concat(scratch, dump->path, str_from_cstr(".vram"));
+    char* tags_c = str_to_cstr(scratch, tags_path);
+    char* vram_c = str_to_cstr(scratch, vram_path);
+
+    bool ok = true;
+    if (FILE* f = std::fopen(tags_c, "wb")) {
+        std::fwrite(machine->gpu.tag_snapshot, sizeof(u16), GPU_VRAM_PIXELS, f);
+        std::fclose(f);
+    } else {
+        ok = false;
+    }
+    if (FILE* f = std::fopen(vram_c, "wb")) {
+        std::fwrite(machine->gpu.vram, sizeof(u16), GPU_VRAM_PIXELS, f);
+        std::fclose(f);
+    } else {
+        ok = false;
+    }
+
+    GpuDisplayArea area = gpu_display_area(&machine->gpu);
+    std::println("trace: field {} tags {} vram {} display {},{} {}x{}", machine->gpu.field_index,
+                 ok ? "written" : "failed", ok ? "written" : "failed", area.x, area.y, area.width,
+                 area.height);
+    std::fflush(stdout);
+    arena_destroy(scratch);
+}
+
 // Supplied to the machine at construction. Before the window exists the BIOS is
 // already probing the ports, so report an idle controller.
 static u16 host_pad_buttons(void* ctx) {
@@ -169,7 +254,7 @@ static u16 host_pad_buttons(void* ctx) {
 }
 
 static int run(Machine* machine, bool headless, bool no_audio, u32 scale, Arena* persistent,
-               Sideload sideload, HostInput* host_input) {
+               Sideload sideload, HostInput* host_input, TagDump* tag_dump) {
     Tty tty{};
     u32 boot_budget = HARNESS_DEFAULT_BUDGET;
 
@@ -180,6 +265,10 @@ static int run(Machine* machine, bool headless, bool no_audio, u32 scale, Arena*
             machine_step(machine);
             tty_poll_bios(&tty, &machine->cpu);
             flush_tty(&tty);
+            if (machine->gpu.frame_ready) {
+                machine->gpu.frame_ready = false;
+                maybe_dump_tags(machine, tag_dump);
+            }
             if (sideload_step(machine, &sideload, &boot_budget) == SideloadStep::Failed) {
                 return 1;
             }
@@ -212,6 +301,7 @@ static int run(Machine* machine, bool headless, bool no_audio, u32 scale, Arena*
         machine->gpu.frame_ready = false;
         flush_tty(&tty);
 
+        maybe_dump_tags(machine, tag_dump);
         frontend_present(frontend);
         frontend_pace(frame_start + gpu_field_duration_ns(&machine->gpu));
     }
@@ -281,6 +371,25 @@ int main(int argc, char** argv) {
     config.audio_sink = &host_input.sink;
     config.trace_cd = options.trace_cd;
     Machine* machine = machine_create(persistent, config);
+    machine->gpu.filter_bilinear = options.bilinear_filter;
+
+    TagDump tag_dump{};
+    tag_dump.path = options.tag_dump;
+    tag_dump.field = options.trace_field;
+
+    if (options.trace_gpu.len > 0) {
+        char* path = str_to_cstr(persistent, options.trace_gpu);
+        machine->gpu.trace_file = std::fopen(path, "w");
+        if (!machine->gpu.trace_file) {
+            std::println(stderr, "could not open GPU trace: {}", options.trace_gpu);
+            return 1;
+        }
+        // One tag per VRAM pixel, owned by the machine's persistent arena.
+        machine->gpu.pixel_tags = push_array(persistent, u16, GPU_VRAM_PIXELS);
+        machine->gpu.tag_snapshot = push_array(persistent, u16, GPU_VRAM_PIXELS);
+        machine->gpu.trace_field = options.trace_field;
+        std::println("GPU trace: {} (field {})", options.trace_gpu, options.trace_field);
+    }
 
     Sideload sideload{};
     if (options.exe.len > 0) {
@@ -302,7 +411,12 @@ int main(int argc, char** argv) {
     }
 
     int result = run(machine, options.headless, options.no_audio, options.scale, persistent, sideload,
-                     &host_input);
+                     &host_input, &tag_dump);
+
+    if (machine->gpu.trace_file) {
+        std::fclose(machine->gpu.trace_file);
+        machine->gpu.trace_file = nullptr;
+    }
 
     disc_unload(&disc);
     arena_destroy(persistent);

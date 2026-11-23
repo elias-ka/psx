@@ -66,8 +66,22 @@ static void gpu_update_ready(Gpu* gpu);
 
 static void gpu_clear_state(Gpu* gpu) {
     u16* vram = gpu->vram;
+    FILE* trace_file = gpu->trace_file;
+    u16* pixel_tags = gpu->pixel_tags;
+    u16* tag_snapshot = gpu->tag_snapshot;
+    u32 field_index = gpu->field_index;
+    u32 trace_field = gpu->trace_field;
+    bool filter_bilinear = gpu->filter_bilinear;
     mem_zero(gpu, (iz)sizeof(*gpu));
     gpu->vram = vram;
+    // The trace and the picture settings outlive a soft reset: a game resets the
+    // GPU during boot.
+    gpu->trace_file = trace_file;
+    gpu->pixel_tags = pixel_tags;
+    gpu->tag_snapshot = tag_snapshot;
+    gpu->field_index = field_index;
+    gpu->trace_field = trace_field;
+    gpu->filter_bilinear = filter_bilinear;
     gpu->status = 0x14802000;
 
     // GP1(00) display defaults: 256x240 NTSC, display off, Y1=0x10, Y2=0x100.
@@ -225,6 +239,22 @@ static bool gpu_advance_scanline(Gpu* gpu, u32 line_half_cycles) {
         }
     }
     gpu->scanline = next;
+    if (next == 0) {
+        gpu->field_index++;
+        // Start the traced field from a clean slate so every tag written during
+        // it maps to a command logged for that field, and freeze the tags when
+        // that field ends.
+        if (gpu->trace_file && gpu->pixel_tags) {
+            if (gpu->field_index == gpu->trace_field) {
+                gpu->prim_ordinal = 0;
+                mem_zero(gpu->pixel_tags, GPU_VRAM_PIXELS * (iz)sizeof(u16));
+            } else if (gpu->field_index == gpu->trace_field + 1 && gpu->tag_snapshot) {
+                mem_copy(gpu->tag_snapshot, gpu->pixel_tags,
+                         GPU_VRAM_PIXELS * (iz)sizeof(u16));
+                gpu->tag_ready = true;
+            }
+        }
+    }
 
     bool was_vblank = gpu->vblank;
     gpu->vblank = gpu_in_vblank(gpu);
@@ -234,8 +264,11 @@ static bool gpu_advance_scanline(Gpu* gpu, u32 line_half_cycles) {
 }
 
 static void vram_put(Gpu* gpu, u32 x, u32 y, u16 color) {
-    gpu->vram[(iz)(y & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH + (x & (GPU_VRAM_WIDTH - 1))] =
-        color;
+    iz index = (iz)(y & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH + (x & (GPU_VRAM_WIDTH - 1));
+    gpu->vram[index] = color;
+    if (gpu->pixel_tags) {
+        gpu->pixel_tags[index] = (u16)(gpu->prim_ordinal > 0xFFFFu ? 0xFFFFu : gpu->prim_ordinal);
+    }
 }
 
 static void fill_rect(Gpu* gpu, u32 x, u32 y, u32 w, u32 h, u16 color) {
@@ -319,6 +352,27 @@ static void make_raster_state(Gpu const* gpu, RasterState* state) {
     state->area_bottom = gpu->draw_area_bottom;
     state->mask_set = gpu->mask_set ? 1 : 0;
     state->mask_check = gpu->mask_check ? 1 : 0;
+    state->bilinear = gpu->filter_bilinear;
+    state->tags = gpu->pixel_tags;
+    state->tag = (u16)(gpu->prim_ordinal > 0xFFFFu ? 0xFFFFu : gpu->prim_ordinal);
+}
+
+// Logs one GP0 command and assigns it the ordinal that per-pixel tags store.
+// Called before the command is decoded, so the rasterizer tags its pixels with
+// the ordinal of the command they came from.
+// 5.1: trace format is "field ordinal opcode params...".
+static void trace_command(Gpu* gpu, u8 opcode, u32 const* params, iz count) {
+    if (!gpu->trace_file || gpu->field_index != gpu->trace_field) {
+        return;
+    }
+    gpu->prim_ordinal++;
+    std::fprintf(gpu->trace_file, "%u %u %02X %06X", gpu->field_index, gpu->prim_ordinal, opcode,
+                 gpu->gp0_command & 0xFFFFFFu);
+    for (iz i = 0; i < count; i++) {
+        std::fprintf(gpu->trace_file, " %08X", params[i]);
+    }
+    std::fputc('\n', gpu->trace_file);
+    std::fflush(gpu->trace_file);
 }
 
 static void decode_polygon(Gpu* gpu, u8 opcode) {
@@ -506,6 +560,8 @@ static void gp0_finalize(Gpu* gpu) {
     u8 opcode = (u8)(gpu->gp0_command >> 24);
     u32 code = (u32)opcode >> 5;
 
+    trace_command(gpu, opcode, gpu->gp0_params, gpu->gp0_param_count);
+
     switch (code) {
     case 0:
         if (opcode == 0x02) {
@@ -571,6 +627,7 @@ static void gp0_start(Gpu* gpu, u32 word) {
         gpu->line_expect_color = false;
         gpu->line_has_prev = false;
         gpu->line_color = word & 0xFFFFFF;
+        trace_command(gpu, opcode, nullptr, 0);
         return;
     }
 
@@ -598,6 +655,9 @@ static void line_word(Gpu* gpu, u32 word) {
     s32 x = sign_extend_11(word & 0xFFFF);
     s32 y = sign_extend_11(word >> 16);
     if (gpu->line_has_prev) {
+        u32 segment[2] = {((u32)gpu->line_prev_y << 16) | (gpu->line_prev_x & 0xFFFF),
+                          (word & 0xFFFF0000u) | (word & 0xFFFFu)};
+        trace_command(gpu, gpu->line_gouraud ? 0x50 : 0x40, segment, 2);
         draw_line_segment(gpu, (s32)gpu->line_prev_x, (s32)gpu->line_prev_y, x, y,
                           gpu->line_prev_color, gpu->line_color, gpu->line_gouraud);
     }

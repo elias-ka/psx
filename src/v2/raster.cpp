@@ -31,10 +31,21 @@ struct Triangle {
     s32 gr_dy;
     s32 gg_dy;
     s32 gb_dy;
-    s32 gu_dx;
-    s32 gv_dx;
-    s32 gu_dy;
-    s32 gv_dy;
+    // Texture gradients are 16.16 texels per pixel. The wider fraction keeps the
+    // truncation error from reaching a texel boundary across a span; s64 because
+    // a near-degenerate sliver can produce a gradient beyond 32-bit 16.16.
+    s64 gu_dx;
+    s64 gv_dx;
+    s64 gu_dy;
+    s64 gv_dy;
+    // Exact 16.16 texture coordinate at the triangle's top-left corner. The
+    // truncated gradients accumulate their error from that corner, matching the
+    // hardware span walker, which grows the error from the top scanline and the
+    // left edge instead of from the primitive's first vertex.
+    s64 gu_origin;
+    s64 gv_origin;
+    s32 x_min;
+    s32 y_min;
 };
 
 struct TextureInfo {
@@ -71,10 +82,13 @@ struct SpanParams {
     s32 db;
     TextureInfo tex;
     bool raw;
-    s32 u;
-    s32 v;
-    s32 du;
-    s32 dv;
+    s64 u;
+    s64 v;
+    s64 du;
+    s64 dv;
+    u16* tag_dst;
+    u16 tag;
+    bool bilinear;
 };
 
 static inline s32 clamp_s32(s32 value, s32 lo, s32 hi) {
@@ -144,6 +158,52 @@ static u16 sample_texel(TextureInfo const& tex, s32 u, s32 v) {
     return tex.vram[(iz)ty * RASTER_WIDTH + tx];
 }
 
+// Optional four-texel average. `u`/`v` are 16.16, so the integer part selects the
+// texel and the next byte is the blend weight. The sampled texel still owns the
+// transparency decision: a zero there leaves the pixel unwritten. A zero
+// neighbour is replaced by the sampled texel, so a cut-out edge does not darken
+// and no colour bleeds in from outside the sprite.
+static u16 sample_texel_bilinear(TextureInfo const& tex, s64 u, s64 v) {
+    s32 tu = (s32)(u >> 16);
+    s32 tv = (s32)(v >> 16);
+    u32 fu = (u32)((u >> 8) & 0xFF);
+    u32 fv = (u32)((v >> 8) & 0xFF);
+
+    u16 s00 = sample_texel(tex, tu, tv);
+    if (s00 == 0) {
+        return 0;
+    }
+    u16 s10 = sample_texel(tex, tu + 1, tv);
+    u16 s01 = sample_texel(tex, tu, tv + 1);
+    u16 s11 = sample_texel(tex, tu + 1, tv + 1);
+    if (s10 == 0) {
+        s10 = s00;
+    }
+    if (s01 == 0) {
+        s01 = s00;
+    }
+    if (s11 == 0) {
+        s11 = s00;
+    }
+
+    u32 const w00 = (256 - fu) * (256 - fv);
+    u32 const w10 = fu * (256 - fv);
+    u32 const w01 = (256 - fu) * fv;
+    u32 const w11 = fu * fv;
+
+    u32 r = (expand5(s00 & 0x1F) * w00 + expand5(s10 & 0x1F) * w10 + expand5(s01 & 0x1F) * w01 +
+             expand5(s11 & 0x1F) * w11) >>
+            16;
+    u32 g = (expand5((s00 >> 5) & 0x1F) * w00 + expand5((s10 >> 5) & 0x1F) * w10 +
+             expand5((s01 >> 5) & 0x1F) * w01 + expand5((s11 >> 5) & 0x1F) * w11) >>
+            16;
+    u32 b = (expand5((s00 >> 10) & 0x1F) * w00 + expand5((s10 >> 10) & 0x1F) * w10 +
+             expand5((s01 >> 10) & 0x1F) * w01 + expand5((s11 >> 10) & 0x1F) * w11) >>
+            16;
+    return (u16)(((r >> 3) & 0x1F) | (((g >> 3) & 0x1F) << 5) | (((b >> 3) & 0x1F) << 10) |
+                 (s00 & 0x8000));
+}
+
 static bool edge_within_limits(RasterVertexEx const& a, RasterVertexEx const& b) {
     s32 dx = b.x - a.x;
     s32 dy = b.y - a.y;
@@ -169,34 +229,35 @@ static bool quad_edges_ok(RasterVertexEx const* v) {
            edge_within_limits(v[1], v[2]);
 }
 
-// Polygon edges are walked in exact integer arithmetic. The left bound is the
-// floor of the edge position; the right bound is exclusive and drops one more
-// when a slanted edge lands exactly on an integer. Vertical edges stay exact.
-// https://psx.wiki/tests/gpu-rasterization/
-static s32 floor_div_s32(s32 a, s32 b) {
-    DCHECK(b > 0);
-    s32 q = a / b;
-    if ((a % b) < 0) {
-        q--;
-    }
-    return q;
+// Polygon coverage tests each pixel against the three directed edges with the
+// hardware top-left rule. A pixel exactly on an edge belongs to the polygon only
+// when that edge is a top or left edge, so two polygons that share an edge cover
+// each pixel exactly once. Testing the pixel position also absorbs the one-pixel
+// gaps a mesh leaves between primitives whose shared vertices do not coincide,
+// which otherwise show the cleared frame buffer.
+// ps1_docs/gpu/render-polygon-commands.md
+static inline s32 edge_function(RasterVertexEx const& a, RasterVertexEx const& b, s32 x, s32 y) {
+    return (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
 }
 
-static s32 edge_floor(s32 x0, s32 y0, s32 dx, s32 dy, s32 y) {
-    DCHECK(dy > 0);
-    return x0 + floor_div_s32(dx * (y - y0), dy);
+static inline bool edge_is_top_left(RasterVertexEx const& a, RasterVertexEx const& b) {
+    return b.y < a.y || (b.y == a.y && b.x > a.x);
 }
 
-static s32 edge_bound(s32 x0, s32 y0, s32 dx, s32 dy, s32 y) {
-    if (dx == 0 || y == y0) {
-        return x0;
+static inline bool pixel_covered(RasterVertexEx const* v, s32 x, s32 y) {
+    s32 e0 = edge_function(v[0], v[1], x, y);
+    if (e0 < 0 || (e0 == 0 && !edge_is_top_left(v[0], v[1]))) {
+        return false;
     }
-    DCHECK(dy > 0);
-    s32 a = dx * (y - y0);
-    s32 q = floor_div_s32(a, dy);
-    // A right-descending edge truncates just below an exact crossing and drops
-    // that pixel; a left-descending edge keeps it.
-    return x0 + q - (dx > 0 && a == q * dy ? 1 : 0);
+    s32 e1 = edge_function(v[1], v[2], x, y);
+    if (e1 < 0 || (e1 == 0 && !edge_is_top_left(v[1], v[2]))) {
+        return false;
+    }
+    s32 e2 = edge_function(v[2], v[0], x, y);
+    if (e2 < 0 || (e2 == 0 && !edge_is_top_left(v[2], v[0]))) {
+        return false;
+    }
+    return true;
 }
 
 static s32 gradient_x(s32 a0, s32 a1, s32 a2, RasterVertexEx const* v, s32 denom) {
@@ -207,6 +268,27 @@ static s32 gradient_x(s32 a0, s32 a1, s32 a2, RasterVertexEx const* v, s32 denom
 static s32 gradient_y(s32 a0, s32 a1, s32 a2, RasterVertexEx const* v, s32 denom) {
     s64 num = (s64)(a1 - a2) * (v[0].x - v[2].x) - (s64)(a0 - a2) * (v[1].x - v[2].x);
     return (s32)((num * 256) / denom);
+}
+
+// 16.16 texture-coordinate gradient per pixel. Narrowing to 16.16 before the
+// division keeps the per-pixel truncation below 1/65536 texel, so the sampled
+// texel cannot drift across a long span.
+// ps1_docs/gpu/render-polygon-commands.md
+static s64 plane_numerator_x(s32 a0, s32 a1, s32 a2, RasterVertexEx const* v) {
+    return (s64)(a0 - a2) * (v[1].y - v[2].y) - (s64)(a1 - a2) * (v[0].y - v[2].y);
+}
+
+static s64 plane_numerator_y(s32 a0, s32 a1, s32 a2, RasterVertexEx const* v) {
+    return (s64)(a1 - a2) * (v[0].x - v[2].x) - (s64)(a0 - a2) * (v[1].x - v[2].x);
+}
+
+static s64 texture_gradient(s64 num, s32 denom) { return (num * 65536) / denom; }
+
+// Exact 16.16 value of the plane at (x, y), without the gradient truncation.
+static s64 plane_value_exact(s32 base, s64 num_x, s64 num_y, s32 denom, s32 x, s32 y, s32 ax,
+                             s32 ay) {
+    s64 whole = (s64)base * denom + num_x * (s64)(x - ax) + num_y * (s64)(y - ay);
+    return (whole * 65536) / denom;
 }
 
 static bool setup_triangle(RasterState const* state, RasterPrim const* prim, iz i0, iz i1, iz i2,
@@ -234,10 +316,21 @@ static bool setup_triangle(RasterState const* state, RasterPrim const* prim, iz 
     tri->gr_dy = gradient_y(v[0].r, v[1].r, v[2].r, v, tri->denom);
     tri->gg_dy = gradient_y(v[0].g, v[1].g, v[2].g, v, tri->denom);
     tri->gb_dy = gradient_y(v[0].b, v[1].b, v[2].b, v, tri->denom);
-    tri->gu_dx = gradient_x(v[0].u, v[1].u, v[2].u, v, tri->denom);
-    tri->gv_dx = gradient_x(v[0].v, v[1].v, v[2].v, v, tri->denom);
-    tri->gu_dy = gradient_y(v[0].u, v[1].u, v[2].u, v, tri->denom);
-    tri->gv_dy = gradient_y(v[0].v, v[1].v, v[2].v, v, tri->denom);
+
+    tri->x_min = min_s32(v[0].x, min_s32(v[1].x, v[2].x));
+    tri->y_min = min_s32(v[0].y, min_s32(v[1].y, v[2].y));
+    s64 u_nx = plane_numerator_x(v[0].u, v[1].u, v[2].u, v);
+    s64 u_ny = plane_numerator_y(v[0].u, v[1].u, v[2].u, v);
+    s64 v_nx = plane_numerator_x(v[0].v, v[1].v, v[2].v, v);
+    s64 v_ny = plane_numerator_y(v[0].v, v[1].v, v[2].v, v);
+    tri->gu_dx = texture_gradient(u_nx, tri->denom);
+    tri->gu_dy = texture_gradient(u_ny, tri->denom);
+    tri->gv_dx = texture_gradient(v_nx, tri->denom);
+    tri->gv_dy = texture_gradient(v_ny, tri->denom);
+    tri->gu_origin =
+        plane_value_exact(v[0].u, u_nx, u_ny, tri->denom, tri->x_min, tri->y_min, v[0].x, v[0].y);
+    tri->gv_origin =
+        plane_value_exact(v[0].v, v_nx, v_ny, tri->denom, tri->x_min, tri->y_min, v[0].x, v[0].y);
     return true;
 }
 
@@ -247,6 +340,22 @@ static s32 plane_value(s32 base, s32 gx, s32 gy, s32 x, s32 y, s32 ax, s32 ay) {
     s32 dy = 2 * y + 1 - 2 * ay;
     s64 delta = (s64)gx * dx + (s64)gy * dy;
     return base * 256 + (s32)(delta >> 1);
+}
+
+// 16.16 texture coordinate at the span's first pixel. Textured polygons are
+// sampled at the pixel's integer position, not its centre: a reference image for
+// PeterLemon's RenderTexturePolygon15BPP
+// (roms/tests/PeterLemon-PSX/GPU/16BPP/RenderTexturePolygon/15BPP) maps a
+// 48-pixel-tall triangle to 64 texture rows and draws texel row 62 at y = 79,
+// while the centre evaluation lands on row 63 and drops the 16 pixels the
+// reference draws. ps1_docs/ does not state where the hardware samples a polygon
+// texcoord; the reference image pins it. Stepping from the exact value at the
+// triangle's top-left corner reproduces the hardware span walker, which grows
+// the gradient-truncation error from the top scanline and the left edge.
+// ps1_docs/gpu/render-polygon-commands.md
+// ps1_docs/gpu/rendering-attributes.md
+static s64 span_texture_start(s64 origin, s64 gx, s64 gy, s32 x, s32 y, s32 x_min, s32 y_min) {
+    return origin + gx * (s64)(x - x_min) + gy * (s64)(y - y_min);
 }
 
 static u16 blend_semi(u16 back, u16 front, u32 mode) {
@@ -311,6 +420,9 @@ static void write_span_untextured(SpanParams const& p) {
             out |= 0x8000;
         }
         p.dst[i] = out;
+        if (p.tag_dst) {
+            p.tag_dst[i] = p.tag;
+        }
 
         r += p.dr;
         g += p.dg;
@@ -322,84 +434,75 @@ static void write_span_textured(SpanParams const& p) {
     s32 r = p.r;
     s32 g = p.g;
     s32 b = p.b;
-    s32 u = p.u;
-    s32 v = p.v;
+    s64 u = p.u;
+    s64 v = p.v;
     for (s32 i = 0; i < p.count; i++) {
-        u16 texel = sample_texel(p.tex, u >> 8, v >> 8);
+        u16 texel = p.bilinear ? sample_texel_bilinear(p.tex, u, v)
+                               : sample_texel(p.tex, (s32)(u >> 16), (s32)(v >> 16));
+        if (texel != 0) {
+            u32 tr8 = expand5(texel & 0x1F);
+            u32 tg8 = expand5((texel >> 5) & 0x1F);
+            u32 tb8 = expand5((texel >> 10) & 0x1F);
+
+            if (!p.raw) {
+                u32 cr = p.flat ? (u32)r : clamp_u8(r >> 8);
+                u32 cg = p.flat ? (u32)g : clamp_u8(g >> 8);
+                u32 cb = p.flat ? (u32)b : clamp_u8(b >> 8);
+                tr8 = (tr8 * cr) >> 7;
+                tg8 = (tg8 * cg) >> 7;
+                tb8 = (tb8 * cb) >> 7;
+                if (tr8 > 255) {
+                    tr8 = 255;
+                }
+                if (tg8 > 255) {
+                    tg8 = 255;
+                }
+                if (tb8 > 255) {
+                    tb8 = 255;
+                }
+            }
+
+            if (p.dither) {
+                iz d = (iz)((p.y & 3) * 4 + ((p.x + (u32)i) & 3));
+                tr8 = clamp_u8((s32)tr8 + DITHER[d]);
+                tg8 = clamp_u8((s32)tg8 + DITHER[d]);
+                tb8 = clamp_u8((s32)tb8 + DITHER[d]);
+            }
+
+            u16 front = (u16)((tr8 >> 3) | ((tg8 >> 3) << 5) | ((tb8 >> 3) << 10));
+            bool apply_semi = p.semi && (texel & 0x8000) != 0;
+            u16 back = p.dst[i];
+            u16 out = apply_semi ? blend_semi(back, front, p.semi_mode) : front;
+            if (p.mask_check) {
+                out = (back & 0x8000) ? back : out;
+            }
+            if (p.mask_set) {
+                out |= 0x8000;
+            } else {
+                out |= texel & 0x8000;
+            }
+            p.dst[i] = out;
+            if (p.tag_dst) {
+                p.tag_dst[i] = p.tag;
+            }
+        }
+
+        // Every pixel advances the ramp and the texcoord, including pixels whose
+        // texel is zero, so a skipped texel cannot shift the rest of the span.
         u += p.du;
         v += p.dv;
-
-        if (texel == 0) {
-            continue;
-        }
-
-        u32 tr8 = expand5(texel & 0x1F);
-        u32 tg8 = expand5((texel >> 5) & 0x1F);
-        u32 tb8 = expand5((texel >> 10) & 0x1F);
-
-        if (!p.raw) {
-            u32 cr = p.flat ? (u32)r : clamp_u8(r >> 8);
-            u32 cg = p.flat ? (u32)g : clamp_u8(g >> 8);
-            u32 cb = p.flat ? (u32)b : clamp_u8(b >> 8);
-            tr8 = (tr8 * cr) >> 7;
-            tg8 = (tg8 * cg) >> 7;
-            tb8 = (tb8 * cb) >> 7;
-            if (tr8 > 255) {
-                tr8 = 255;
-            }
-            if (tg8 > 255) {
-                tg8 = 255;
-            }
-            if (tb8 > 255) {
-                tb8 = 255;
-            }
-        }
-
-        if (p.dither) {
-            iz d = (iz)((p.y & 3) * 4 + ((p.x + (u32)i) & 3));
-            tr8 = clamp_u8((s32)tr8 + DITHER[d]);
-            tg8 = clamp_u8((s32)tg8 + DITHER[d]);
-            tb8 = clamp_u8((s32)tb8 + DITHER[d]);
-        }
-
-        u16 front = (u16)((tr8 >> 3) | ((tg8 >> 3) << 5) | ((tb8 >> 3) << 10));
-        bool apply_semi = p.semi && (texel & 0x8000) != 0;
-        u16 back = p.dst[i];
-        u16 out = apply_semi ? blend_semi(back, front, p.semi_mode) : front;
-        if (p.mask_check) {
-            out = (back & 0x8000) ? back : out;
-        }
-        if (p.mask_set) {
-            out |= 0x8000;
-        } else {
-            out |= texel & 0x8000;
-        }
-        p.dst[i] = out;
-
         r += p.dr;
         g += p.dg;
         b += p.db;
     }
 }
 
-static void sort_vertices(RasterVertexEx* v) {
-    for (iz i = 0; i < 3; i++) {
-        for (iz j = i + 1; j < 3; j++) {
-            bool swap = v[j].y < v[i].y || (v[j].y == v[i].y && v[j].x < v[i].x);
-            if (swap) {
-                RasterVertexEx tmp = v[i];
-                v[i] = v[j];
-                v[j] = tmp;
-            }
-        }
-    }
-}
-
 // Emits one clipped scanline. `p` carries the primitive-wide flags and texture;
 // this fills in the interpolation start point for the span.
-static void draw_span(SpanParams p, Triangle const& tri, u16* dst, s32 left, s32 y, s32 count,
-                      bool textured, bool gouraud) {
+static void draw_span(SpanParams p, Triangle const& tri, u16* dst, u16* tag_dst, s32 left, s32 y,
+                      s32 count, bool textured, bool gouraud) {
     p.dst = dst;
+    p.tag_dst = tag_dst;
     p.count = count;
     p.x = left;
     p.y = y;
@@ -424,10 +527,8 @@ static void draw_span(SpanParams p, Triangle const& tri, u16* dst, s32 left, s32
     }
 
     if (textured) {
-        p.u = plane_value(tri.verts[0].u, tri.gu_dx, tri.gu_dy, left, y, tri.verts[0].x,
-                          tri.verts[0].y);
-        p.v = plane_value(tri.verts[0].v, tri.gv_dx, tri.gv_dy, left, y, tri.verts[0].x,
-                          tri.verts[0].y);
+        p.u = span_texture_start(tri.gu_origin, tri.gu_dx, tri.gu_dy, left, y, tri.x_min, tri.y_min);
+        p.v = span_texture_start(tri.gv_origin, tri.gv_dx, tri.gv_dy, left, y, tri.x_min, tri.y_min);
         p.du = tri.gu_dx;
         p.dv = tri.gv_dx;
         write_span_textured(p);
@@ -455,23 +556,26 @@ static void draw_triangle(u16* vram, RasterState const* state, RasterPrim const*
         tex = make_texture(vram, tpage, prim->clut, state->tex_window);
     }
 
-    RasterVertexEx sorted[3] = {tri.verts[0], tri.verts[1], tri.verts[2]};
-    sort_vertices(sorted);
-
-    s32 y0 = sorted[0].y;
-    s32 y1 = sorted[1].y;
-    s32 y2 = sorted[2].y;
-    if (y0 == y2) {
-        return;
+    RasterVertexEx v[3] = {tri.verts[0], tri.verts[1], tri.verts[2]};
+    // Orient the edges so the interior is on the positive side of all three.
+    if (edge_function(v[0], v[1], v[2].x, v[2].y) < 0) {
+        RasterVertexEx tmp = v[1];
+        v[1] = v[2];
+        v[2] = tmp;
     }
 
-    s32 long_dx = sorted[2].x - sorted[0].x;
-    s32 short1_dx = sorted[1].x - sorted[0].x;
-    s32 short2_dx = sorted[2].x - sorted[1].x;
+    s32 tri_left = min_s32(v[0].x, min_s32(v[1].x, v[2].x));
+    s32 tri_right = max_s32(v[0].x, max_s32(v[1].x, v[2].x));
+    s32 tri_top = min_s32(v[0].y, min_s32(v[1].y, v[2].y));
+    s32 tri_bottom = max_s32(v[0].y, max_s32(v[1].y, v[2].y));
 
-    s32 y_begin = max_s32(y0, max_s32(state->area_top, 0));
-    s32 y_end = min_s32(y2 - 1, min_s32(state->area_bottom, RASTER_HEIGHT - 1));
-    if (y_begin > y_end) {
+    // The lower-right extent is exclusive: a polygon covers up to, not including,
+    // its maximum coordinate.
+    s32 x_begin = max_s32(tri_left, max_s32(state->area_left, 0));
+    s32 x_end = min_s32(tri_right - 1, min_s32(state->area_right, RASTER_WIDTH - 1));
+    s32 y_begin = max_s32(tri_top, max_s32(state->area_top, 0));
+    s32 y_end = min_s32(tri_bottom - 1, min_s32(state->area_bottom, RASTER_HEIGHT - 1));
+    if (x_begin > x_end || y_begin > y_end) {
         return;
     }
 
@@ -484,31 +588,27 @@ static void draw_triangle(u16* vram, RasterState const* state, RasterPrim const*
     span.semi_mode = semi_mode;
     span.raw = raw;
     span.tex = tex;
+    span.tag = state->tag;
+    span.bilinear = state->bilinear;
 
     for (s32 y = y_begin; y <= y_end; y++) {
-        s32 long_floor = edge_floor(sorted[0].x, y0, long_dx, y2 - y0, y);
-        s32 long_bound = edge_bound(sorted[0].x, y0, long_dx, y2 - y0, y);
-
-        s32 short_floor;
-        s32 short_bound;
-        if (y < y1) {
-            short_floor = edge_floor(sorted[0].x, y0, short1_dx, y1 - y0, y);
-            short_bound = edge_bound(sorted[0].x, y0, short1_dx, y1 - y0, y);
-        } else {
-            short_floor = edge_floor(sorted[1].x, y1, short2_dx, y2 - y1, y);
-            short_bound = edge_bound(sorted[1].x, y1, short2_dx, y2 - y1, y);
+        // A triangle's covered pixels form one run per scanline, so the ends of
+        // the run are the first and last pixels the rule accepts.
+        s32 left = x_begin;
+        while (left <= x_end && !pixel_covered(v, left, y)) {
+            left++;
+        }
+        if (left > x_end) {
+            continue;
+        }
+        s32 right = x_end;
+        while (right > left && !pixel_covered(v, right, y)) {
+            right--;
         }
 
-        s32 left = min_s32(long_floor, short_floor);
-        s32 right = max_s32(long_bound, short_bound);
-
-        left = max_s32(left, max_s32(state->area_left, 0));
-        right = min_s32(right, min_s32(state->area_right + 1, RASTER_WIDTH));
-
-        if (left < right) {
-            u16* dst = vram + (iz)y * RASTER_WIDTH + left;
-            draw_span(span, tri, dst, left, y, right - left, textured, gouraud);
-        }
+        u16* dst = vram + (iz)y * RASTER_WIDTH + left;
+        u16* tag_dst = state->tags ? state->tags + (iz)y * RASTER_WIDTH + left : nullptr;
+        draw_span(span, tri, dst, tag_dst, left, y, right - left + 1, textured, gouraud);
     }
 }
 
@@ -550,6 +650,8 @@ static void draw_rect(u16* vram, RasterState const* state, RasterPrim const* pri
     span.semi_mode = semi_mode;
     span.raw = raw;
     span.tex = tex;
+    span.tag = state->tag;
+    span.bilinear = state->bilinear;
     span.r = prim->verts[0].r;
     span.g = prim->verts[0].g;
     span.b = prim->verts[0].b;
@@ -559,15 +661,16 @@ static void draw_rect(u16* vram, RasterState const* state, RasterPrim const* pri
 
     for (s32 y = top; y < bottom; y++) {
         span.dst = vram + (iz)y * RASTER_WIDTH + left;
+        span.tag_dst = state->tags ? state->tags + (iz)y * RASTER_WIDTH + left : nullptr;
         span.count = right - left;
         span.x = left;
         span.y = y;
         if (textured) {
             s32 u = (s32)prim->verts[0].u + (flip_x ? -(left - x0) : (left - x0));
             s32 v = (s32)prim->verts[0].v + (flip_y ? -(y - y0) : (y - y0));
-            span.u = u << 8;
-            span.v = v << 8;
-            span.du = flip_x ? -256 : 256;
+            span.u = (s64)u << 16;
+            span.v = (s64)v << 16;
+            span.du = flip_x ? -65536 : 65536;
             span.dv = 0;
             write_span_textured(span);
         } else {
@@ -636,6 +739,9 @@ void raster_draw_line(u16* vram, RasterState const* state, s32 x0, s32 y0, s32 x
                     color |= 0x8000;
                 }
                 dst[0] = color;
+                if (state->tags) {
+                    state->tags[(iz)y0 * RASTER_WIDTH + x0] = state->tag;
+                }
             }
         }
 
@@ -690,3 +796,6 @@ void raster_draw(u16* vram, RasterState const* state, RasterPrim const* prim) {
         break;
     }
 }
+
+
+

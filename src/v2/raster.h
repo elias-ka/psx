@@ -16,6 +16,13 @@ struct RasterState {
     s32 area_bottom;
     u8 mask_set;
     u8 mask_check;
+    // Optional per-pixel writer tags for the GPU command trace: one u16 per
+    // written pixel holding `tag`, the ordinal of the command that drew it. Null
+    // unless tracing is enabled, so the rasterizer pays one branch per pixel.
+    u16* tags;
+    u16 tag;
+    // Presentation choice: sample four texels per pixel instead of one.
+    bool bilinear;
 };
 
 enum class PrimKind : u8 {

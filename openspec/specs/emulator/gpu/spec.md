@@ -121,7 +121,7 @@ colors and texture coordinates linearly in screen space.
 
 #### Scenario: Triangle fill rule
 - **WHEN** a polygon covers a pixel center
-- **THEN** that pixel is written, and a pixel whose center lies on the excluded lower-right boundary is not
+- **THEN** that pixel is written, and a pixel beyond the polygon's span for that scanline is skipped, except that an edge landing exactly on an integer column still writes that column
 
 #### Scenario: Quad diagonal
 - **WHEN** a quad is drawn
@@ -728,3 +728,110 @@ read from VRAM.
 #### Scenario: Alternating fields combine
 - **WHEN** consecutive fields draw different rows of one interlaced frame
 - **THEN** the presented frame shows the rows from both fields
+
+### Requirement: Adjacent polygons leave no interior seam
+
+The GPU SHALL write the pixel column at a polygon edge that lands exactly on an
+integer, so two primitives that share that edge leave no gap through which the
+cleared frame buffer shows.
+
+#### Scenario: Shared exact edge
+
+- **WHEN** two polygons meet along an edge whose position lands exactly on an integer column for a scanline
+- **THEN** that column is written by at least one of them and the cleared background does not show through
+
+#### Scenario: Exact right edge of a single polygon
+
+- **WHEN** a polygon's right-descending edge lands exactly on an integer column
+- **THEN** the column is still written, even though the shipped reference capture leaves it unwritten
+
+### Requirement: Polygon texture coordinates are sampled at the pixel position
+
+The GPU SHALL evaluate a textured polygon's interpolated texture coordinates at
+the pixel's integer position, matching the rectangle path, and SHALL truncate the
+result to the texel containing that position before applying the texture window.
+
+#### Scenario: Scaled texture mapping
+
+- **WHEN** a textured polygon maps more texture rows or columns than screen pixels, or fewer
+- **THEN** each pixel samples the texel selected by the hardware reference image for that polygon
+
+#### Scenario: Unscaled texture mapping
+
+- **WHEN** a textured polygon maps exactly one texel per pixel
+- **THEN** consecutive pixels sample consecutive texels with no shift relative to the rectangle path
+
+#### Scenario: Transparent texel at a scaled edge
+
+- **WHEN** a texture boundary falls inside a scaled textured polygon
+- **THEN** the boundary is placed at the same pixel row or column as the hardware reference image
+
+### Requirement: Textured spans advance shading for every pixel
+
+The GPU SHALL advance Gouraud shading and texture stepping once per pixel of a
+span, including pixels whose sampled texel is zero and are therefore left
+unwritten.
+
+#### Scenario: Transparent texel inside a Gouraud span
+
+- **WHEN** a Gouraud textured span covers a zero texel between two drawn texels
+- **THEN** the pixels after the zero texel use the colours they would have had if the texel had been drawn
+
+### Requirement: Texture coordinate stepping follows the interpolation plane
+
+The GPU SHALL select each pixel's texel from the same linear interpolation of the
+vertex texture coordinates, so the selected texel at any pixel of a span is the
+one that pixel's interpolated coordinate names.
+
+#### Scenario: Long span
+
+- **WHEN** a textured span is hundreds of pixels wide
+- **THEN** its last pixels still sample the texels named by their interpolated coordinates rather than a neighbouring texel
+
+#### Scenario: Steep texture gradient
+
+- **WHEN** a polygon compresses many texels into one pixel step
+- **THEN** the texel pattern across the span matches the hardware reference image without progressive drift
+
+### Requirement: Texture filtering is selectable
+
+The GPU SHALL support two texture sampling modes: `nearest`, which reads the texel
+containing the sample point, and `bilinear`, which blends the four texels around it
+by the fractional part of the coordinate. The default SHALL be `nearest` so
+hardware-accurate output remains the baseline.
+
+#### Scenario: Nearest sampling
+
+- **WHEN** the filter mode is `nearest`
+- **THEN** each pixel takes the colour of the single texel containing its texture coordinate
+
+#### Scenario: Bilinear sampling
+
+- **WHEN** the filter mode is `bilinear` and the sample point falls between texels
+- **THEN** the pixel is the weighted average of the four surrounding texels, with the weights taken from the fractional part of the coordinate
+
+#### Scenario: Bilinear across a transparent texel
+
+- **WHEN** the filter mode is `bilinear` and the texel containing the sample point is zero
+- **THEN** the pixel is left unwritten, as in nearest sampling, so transparent texels do not bleed into their neighbours
+
+#### Scenario: Clut and page lookup under filtering
+
+- **WHEN** the filter mode is `bilinear`
+- **THEN** each of the four texels is resolved through the primitive's CLUT and texture page before blending
+
+### Requirement: Filter selection is a presentation choice
+
+The emulator SHALL keep the filter mode out of the emulated GPU state and SHALL
+leave the test harness on `nearest`, so reference comparisons and the golden-image
+suite are unaffected by the setting.
+
+#### Scenario: Harness stays exact
+
+- **WHEN** the GPU golden-image tests run
+- **THEN** they sample with `nearest` regardless of the emulator's configured mode
+
+#### Scenario: Mode survives a GPU reset
+
+- **WHEN** the game resets the GPU
+- **THEN** the configured filter mode is unchanged

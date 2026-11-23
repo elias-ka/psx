@@ -2,6 +2,8 @@
 
 #include "base.h"
 
+#include <cstdio>
+
 inline constexpr u32 GPU_VRAM_WIDTH = 1024;
 inline constexpr u32 GPU_VRAM_HEIGHT = 512;
 inline constexpr iz GPU_VRAM_PIXELS = (iz)GPU_VRAM_WIDTH * GPU_VRAM_HEIGHT;
@@ -117,6 +119,23 @@ struct Gpu {
     u32 read_w;
     u32 read_h;
     u32 read_index;
+
+    // Optional picture-enhancement settings. These are presentation choices, not
+    // emulated GPU state, so a soft reset must not clear them.
+    // `filter_bilinear` samples four texels per pixel instead of one.
+    bool filter_bilinear;
+
+    // Optional command trace. Off by default; `pixel_tags` is one u16 per VRAM
+    // pixel holding the ordinal of the command that last wrote it, so a suspect
+    // pixel maps to exactly one line in `trace_file`. `field_index` counts
+    // completed fields and selects the field whose tags get dumped.
+    FILE* trace_file;
+    u16* pixel_tags;
+    u16* tag_snapshot;
+    bool tag_ready;
+    u32 prim_ordinal;
+    u32 field_index;
+    u32 trace_field;
 };
 
 // Active display rectangle derived from the GP1 display registers.
