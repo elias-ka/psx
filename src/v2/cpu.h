@@ -48,6 +48,27 @@ enum : u32 {
     CAUSE_IP2 = 0x00000400,
 };
 
+// Decoded operand fields. Shared by the single-step path and the block builder
+// so both decode the instruction word the same way.
+struct InstFields {
+    u32 rs;
+    u32 rt;
+    u32 rd;
+    u32 sa;
+    u32 imm;    // raw 16-bit immediate
+    u32 target; // raw 26-bit jump target
+    u32 funct;  // low 6 bits: SPECIAL function or COP0 function
+};
+
+static inline InstFields decode_fields(u32 inst) {
+    return {
+        (inst >> 21) & 31u, (inst >> 16) & 31u, (inst >> 11) & 31u, (inst >> 6) & 31u,
+        inst & 0xFFFFu,     inst & 0x03FFFFFFu, inst & 0x3Fu,
+    };
+}
+
+static inline u32 imm_se(InstFields f) { return (u32)(s32)(s16)f.imm; }
+
 struct PendingLoad {
     u32 reg;
     u32 value;
@@ -81,3 +102,28 @@ struct Cpu {
 
 void cpu_reset(Cpu* cpu);
 u32 cpu_step(Cpu* cpu, Bus* bus);
+
+struct CpuWatch {
+    u32 const* pc;
+    iz count;
+    // Set by the caller after it has observed the current watch PC. The next
+    // run then executes that instruction instead of returning again.
+    bool* ack;
+};
+
+struct CodeCache;
+struct CachedBlock;
+
+enum class CpuRunStop : u8 {
+    Budget,
+    WatchPc,
+    Immediate,
+};
+
+// Runs the CPU until `deadline` (an absolute `cycles_total` value), returning
+// early before an observation PC or after a device-register store.
+CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, CpuWatch watch);
+
+// Executes one pre-decoded block and reports its consumed cycles. Exposed for
+// the differential test; the scheduled path calls it internally.
+u32 cpu_run_block(Cpu* cpu, Bus* bus, CachedBlock const* block);

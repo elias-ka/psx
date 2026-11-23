@@ -44,6 +44,9 @@ bool psx_exe_load(Machine* machine, Str exe_data, PsxExe* out) {
     }
 
     mem_copy(machine->bus.ram + physical, exe_data.data + HEADER_SIZE, (iz)size);
+    // A host-side copy bypasses the guest flush contract; invalidate cached
+    // blocks that may cover the loaded range.
+    machine->bus.code_generation++;
 
     Cpu* cpu = &machine->cpu;
     cpu->gpr[28] = gp;
@@ -126,11 +129,18 @@ bool harness_boot_bios(TestHarness* harness) {
         return true;
     }
 
-    for (u32 i = 0; i < harness->instruction_budget; i++) {
-        machine_step(machine);
+    u64 start = machine->cpu.cycles_total;
+    while (machine->cpu.cycles_total - start < harness->cycle_budget) {
+        u64 remaining = harness->cycle_budget - (machine->cpu.cycles_total - start);
+        machine_run(machine, remaining, false);
         tty_poll_bios(&harness->tty, &machine->cpu);
         if (harness_at_sideload_hook(machine->cpu.pc)) {
             return true;
+        }
+        // The scheduled run stops before an observation PC. After the poller
+        // has seen it, let the next run execute that instruction.
+        if (machine_watch_contains(machine, machine->cpu.pc)) {
+            machine_ack_watch(machine);
         }
     }
     return false;
@@ -197,12 +207,17 @@ TestResult harness_run_test(TestHarness* harness, TestEntry const* entry) {
     bool done = false;
     Str marker = entry->completion_marker;
     harness->completion_cursor = 0;
-    for (u32 i = 0; i < harness->instruction_budget; i++) {
-        machine_step(harness->machine);
+    u64 start = harness->machine->cpu.cycles_total;
+    while (harness->machine->cpu.cycles_total - start < harness->cycle_budget) {
+        u64 remaining = harness->cycle_budget - (harness->machine->cpu.cycles_total - start);
+        machine_run(harness->machine, remaining, false);
         tty_poll_bios(&harness->tty, &harness->machine->cpu);
         if (tty_contains_from(&harness->tty, marker, &harness->completion_cursor)) {
             done = true;
             break;
+        }
+        if (machine_watch_contains(harness->machine, harness->machine->cpu.pc)) {
+            machine_ack_watch(harness->machine);
         }
     }
     if (!done) {

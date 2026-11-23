@@ -154,6 +154,10 @@ void gpu_reset(Gpu* gpu);
 u32 gpu_read(Gpu* gpu, u32 offset, u32 width);
 void gpu_write(Gpu* gpu, u32 offset, u32 value, u32 width);
 bool gpu_step(Gpu* gpu, u32 cpu_cycles);
+
+// CPU cycles until the next scanline boundary. Zero means the boundary is
+// already due; callers should service the GPU before running more CPU.
+u32 gpu_next_event_cycles(Gpu const* gpu);
 GpuResult gpu_scan_peterlemon(Gpu* gpu);
 
 // Derives the visible rectangle from GP1(03), GP1(05)..GP1(08).

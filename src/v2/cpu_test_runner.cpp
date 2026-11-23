@@ -11,7 +11,7 @@ static void print_str(Str s) {
 }
 
 static void usage(char const* program) {
-    std::println("Usage: {} --bios <path> [--manifest <path>] [--budget <steps>] [test...]",
+    std::println("Usage: {} --bios <path> [--manifest <path>] [--budget <cycles>] [test...]",
                  program);
 }
 
@@ -132,7 +132,7 @@ int main(int argc, char** argv) {
     TestHarness harness{};
     harness.arena = persistent;
     harness.machine = machine;
-    harness.instruction_budget = budget;
+    harness.cycle_budget = budget;
 
     iz ran = 0;
     iz passed = 0;

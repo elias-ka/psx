@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base.h"
+#include "block_cache.h"
 #include "bus.h"
 #include "cdrom.h"
 #include "cpu.h"
@@ -24,6 +25,15 @@
 // that requests it and the idle case is a single masked branch.
 inline constexpr u32 MACHINE_DEVICE_BATCH_CYCLES = 32;
 
+// Addresses the scheduled run must stop before executing so the caller can
+// observe them: the PS-EXE sideload hook and the BIOS TTY call sites. The TTY
+// sites are matched by physical offset in the poller, so both the KSEG0 and
+// KSEG1 aliases are listed.
+enum : u32 {
+    MACHINE_WATCH_COUNT = 16,
+    MACHINE_SIDELOAD_HOOK = 0x80030000,
+};
+
 struct MachineConfig {
     u8 const* bios = nullptr;
     iz bios_len = 0;
@@ -34,10 +44,22 @@ struct MachineConfig {
     bool trace_cd = false;
 };
 
+// Optional wall-time counters for `psx2_bench --profile`. Null on every normal
+// run, so the hot path pays only a pointer test per category.
+struct MachineProfile {
+    u64 cpu_ns;
+    u64 gpu_ns;
+    u64 timer_ns;
+    u64 device_ns;
+};
+
+u64 machine_profile_now_ns();
+
 struct Machine {
     Arena* persistent;
     Bus bus;
     Cpu cpu;
+    CodeCache cache;
     Gpu gpu;
     Cdrom cdrom;
     Interrupts interrupts;
@@ -48,9 +70,32 @@ struct Machine {
     u32 timer_irq_levels;
     u32 device_cycles; // cycles the devices have not consumed yet
     u32 device_hblank_ticks; // hblank events owed to the batched devices
+    MachineProfile* profile;
+    u32 watch_pc[MACHINE_WATCH_COUNT];
+    iz watch_count;
+    u64 gpu_last_cycle;
+    u64 slow_last_cycle;
+    u64 dma_last_cycle;
+    u64 spu_last_cycle;
+    u32 hblank_cursor;
+    bool scheduler_started;
+    bool watch_ack;
     u8 io_regs[0x1000];
 };
 
 Machine* machine_create(Arena* persistent, MachineConfig const& config);
 void machine_reset(Machine* machine);
 u32 machine_step(Machine* machine);
+
+// Scheduled fast path: run the CPU until the next device deadline, an
+// observation PC, or `cycle_limit`. `stop_on_frame` returns at the field
+// boundary so the frontend can present. The precise `machine_step` remains the
+// reference path and must not be interleaved with this one on the same machine.
+u64 machine_run(Machine* machine, u64 cycle_limit, bool stop_on_frame);
+
+bool machine_add_watch_pc(Machine* machine, u32 pc);
+bool machine_watch_contains(Machine const* machine, u32 pc);
+
+// Acknowledge the watch PC the last scheduled run stopped at. The next run
+// executes that instruction, preserving the scheduler's device cursors.
+void machine_ack_watch(Machine* machine);

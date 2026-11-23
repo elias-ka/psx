@@ -195,12 +195,12 @@ bool dump_wav(Arena* arena, Str dir, Str name, Capture const* capture) {
     return true;
 }
 
-void usage(char const* program) {    std::println("Usage: {} --bios <path> [--manifest <path>] [--budget <steps>] "
+void usage(char const* program) {    std::println("Usage: {} --bios <path> [--manifest <path>] [--budget <cycles>] "
                  "[--dump-wav <dir>] [test...]",
                  program);
     std::println("  --bios PATH       BIOS image used to boot the test PS-EXEs");
     std::println("  --manifest PATH   audio manifest (default roms/tests/spu_audio_tests.txt)");
-    std::println("  --budget N        instruction budget per test (default {})",
+    std::println("  --budget N        emulated-cycle budget per test (default {})",
                  HARNESS_DEFAULT_BUDGET);
     std::println("  --dump-wav DIR    write each capture as a 44.1 kHz stereo WAV");
 }
@@ -272,10 +272,15 @@ bool run_test(TestHarness* harness, Capture* capture, AudioTest const* entry, St
     // these demos loop forever and report nothing through the BIOS console.
     Clock capture_start = os_time_ns();
     iz target = (iz)entry->frames * 2;
-    for (u32 i = 0; i < harness->instruction_budget; i++) {
-        machine_step(machine);
+    u64 start = machine->cpu.cycles_total;
+    while (machine->cpu.cycles_total - start < harness->cycle_budget) {
+        u64 remaining = harness->cycle_budget - (machine->cpu.cycles_total - start);
+        machine_run(machine, remaining < 4096 ? remaining : 4096, false);
         if (capture->len >= target) {
             break;
+        }
+        if (machine_watch_contains(machine, machine->cpu.pc)) {
+            machine_ack_watch(machine);
         }
     }
     spu_flush(&machine->spu);
@@ -396,7 +401,7 @@ int main(int argc, char** argv) {
     TestHarness harness{};
     harness.arena = persistent;
     harness.machine = machine;
-    harness.instruction_budget = options.budget;
+    harness.cycle_budget = options.budget;
 
 
     iz ran = 0;

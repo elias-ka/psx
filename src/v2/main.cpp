@@ -17,6 +17,9 @@ struct Options {
     u32 scale = 0; // 0 = largest whole multiple that fits the desktop
     bool headless = false;
     bool no_audio = false;
+    bool precise = false;
+    bool no_cache = false;
+    bool paranoid = false;
     bool trace_cd = false;
     bool bilinear_filter = true;
     Str trace_gpu;
@@ -59,13 +62,16 @@ static int parse_args(int argc, char** argv, Options* options) {
     for (int i = 1; i < argc; i++) {
         std::string_view arg = argv[i];
         if (arg == "--help" || arg == "-h") {
-            std::println("Usage: {} [--headless] [--no-audio] [--scale N] [--trace-cd] "
+            std::println("Usage: {} [--headless] [--no-audio] [--precise] [--no-cache] [--scale N] [--trace-cd] "
                          "[--filter nearest|bilinear] "
                          "[--trace-gpu PATH] [--tag-dump PATH] [--trace-field N] "
                          "[--cd PATH] [--exe PATH] [BIOS path]",
                          argv[0]);
             std::println("  --headless     run without a window");
             std::println("  --no-audio     run without opening an audio device");
+            std::println("  --precise      single-step instead of the scheduled block path");
+            std::println("  --no-cache     scheduled path without the block cache");
+            std::println("  --paranoid     verify cached block words on every entry");
             std::println("  --scale N      window scale: 0 = largest whole multiple that fits, "
                          "1-8 explicit (default 0)");
             std::println("  --filter MODE  texture filtering: bilinear (default) or nearest");
@@ -82,6 +88,12 @@ static int parse_args(int argc, char** argv, Options* options) {
             options->headless = true;
         } else if (arg == "--no-audio") {
             options->no_audio = true;
+        } else if (arg == "--precise") {
+            options->precise = true;
+        } else if (arg == "--no-cache") {
+            options->no_cache = true;
+        } else if (arg == "--paranoid") {
+            options->paranoid = true;
         } else if (arg == "--trace-cd") {
             options->trace_cd = true;
         } else if (arg == "--filter") {
@@ -178,9 +190,11 @@ static bool apply_sideload(Machine* machine, Str exe_data) {
     return true;
 }
 
-// Advances the boot-to-sideload handoff by one emulated step. The BIOS boot
-// lands on the shared sideload hook, where the PS-EXE replaces the shell.
-static SideloadStep sideload_step(Machine* machine, Sideload* sideload, u32* boot_budget) {
+// Advances the boot-to-sideload handoff by the cycles the last run consumed.
+// The BIOS boot lands on the shared sideload hook, where the PS-EXE replaces
+// the shell.
+static SideloadStep sideload_step(Machine* machine, Sideload* sideload, u64 cycles,
+                                  u64* boot_budget) {
     if (!sideload->pending) {
         return SideloadStep::Continue;
     }
@@ -189,12 +203,27 @@ static SideloadStep sideload_step(Machine* machine, Sideload* sideload, u32* boo
         return apply_sideload(machine, sideload->exe_data) ? SideloadStep::Continue
                                                            : SideloadStep::Failed;
     }
-    if (*boot_budget == 0) {
+    if (*boot_budget <= cycles) {
+        *boot_budget = 0;
         std::println(stderr, "BIOS did not reach the sideload hook");
         return SideloadStep::Failed;
     }
-    (*boot_budget)--;
+    *boot_budget -= cycles;
     return SideloadStep::Continue;
+}
+
+// The scheduled run stops before an observation PC. After the poller has seen
+// it, acknowledge it so the next run executes that instruction without
+// resetting the device cursors.
+static void ack_watch(Machine* machine, Sideload const* sideload) {
+    if (!machine_watch_contains(machine, machine->cpu.pc)) {
+        return;
+    }
+    bool at_hook = harness_at_sideload_hook(machine->cpu.pc);
+    if (at_hook && sideload->pending) {
+        return;
+    }
+    machine_ack_watch(machine);
 }
 
 struct HostInput {
@@ -253,24 +282,28 @@ static u16 host_pad_buttons(void* ctx) {
     return frontend_pad_buttons(input->frontend);
 }
 
-static int run(Machine* machine, bool headless, bool no_audio, u32 scale, Arena* persistent,
-               Sideload sideload, HostInput* host_input, TagDump* tag_dump) {
+static int run(Machine* machine, bool headless, bool no_audio, bool precise, u32 scale,
+               Arena* persistent, Sideload sideload, HostInput* host_input, TagDump* tag_dump) {
     Tty tty{};
-    u32 boot_budget = HARNESS_DEFAULT_BUDGET;
+    u64 boot_budget = HARNESS_DEFAULT_BUDGET;
 
     if (headless) {
-        // The BIOS TTY hook only fires while the CPU is at the call site, so it
-        // has to be polled after every instruction.
+        // The scheduled run stops at the BIOS TTY call sites, so the poller
+        // sees every write without single-stepping the whole boot.
         for (;;) {
-            machine_step(machine);
+            u64 cycles = precise ? machine_step(machine) : machine_run(machine, 4'000'000, false);
             tty_poll_bios(&tty, &machine->cpu);
             flush_tty(&tty);
             if (machine->gpu.frame_ready) {
                 machine->gpu.frame_ready = false;
                 maybe_dump_tags(machine, tag_dump);
             }
-            if (sideload_step(machine, &sideload, &boot_budget) == SideloadStep::Failed) {
+            if (sideload_step(machine, &sideload, cycles, &boot_budget) ==
+                SideloadStep::Failed) {
                 return 1;
+            }
+            if (!precise) {
+                ack_watch(machine, &sideload);
             }
         }
     }
@@ -288,11 +321,15 @@ static int run(Machine* machine, bool headless, bool no_audio, u32 scale, Arena*
         // presentation, and any remaining sleep fit inside one field period.
         u64 frame_start = frontend_now_ns();
         do {
-            machine_step(machine);
+            u64 cycles = precise ? machine_step(machine) : machine_run(machine, 4'000'000, true);
             tty_poll_bios(&tty, &machine->cpu);
-            if (sideload_step(machine, &sideload, &boot_budget) == SideloadStep::Failed) {
+            if (sideload_step(machine, &sideload, cycles, &boot_budget) ==
+                SideloadStep::Failed) {
                 ok = false;
                 break;
+            }
+            if (!precise) {
+                ack_watch(machine, &sideload);
             }
         } while (!machine->gpu.frame_ready);
         if (!ok) {
@@ -372,6 +409,8 @@ int main(int argc, char** argv) {
     config.trace_cd = options.trace_cd;
     Machine* machine = machine_create(persistent, config);
     machine->gpu.filter_bilinear = options.bilinear_filter;
+    machine->cache.enabled = !options.no_cache;
+    machine->cache.paranoid = options.paranoid;
 
     TagDump tag_dump{};
     tag_dump.path = options.tag_dump;
@@ -410,8 +449,8 @@ int main(int argc, char** argv) {
         std::println("loaded BIOS: {}", options.bios);
     }
 
-    int result = run(machine, options.headless, options.no_audio, options.scale, persistent, sideload,
-                     &host_input, &tag_dump);
+    int result = run(machine, options.headless, options.no_audio, options.precise, options.scale,
+                     persistent, sideload, &host_input, &tag_dump);
 
     if (machine->gpu.trace_file) {
         std::fclose(machine->gpu.trace_file);

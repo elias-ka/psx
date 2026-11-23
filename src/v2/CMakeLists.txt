@@ -15,6 +15,8 @@ endif()
 add_library(psx2_base STATIC
     "base.h"
     "base.cpp"
+    "block_cache.h"
+    "block_cache.cpp"
     "bus.h"
     "bus.cpp"
     "cdrom.h"
@@ -114,6 +116,13 @@ add_executable(psx2_test_peterlemon
 target_link_libraries(psx2_test_peterlemon PRIVATE psx2_base)
 psx2_set_compile_options(psx2_test_peterlemon)
 
+add_executable(psx2_bench
+    "benchmark.cpp"
+)
+
+target_link_libraries(psx2_bench PRIVATE psx2_base)
+psx2_set_compile_options(psx2_bench)
+
 add_executable(psx2_test_gpu
     "gpu_test_runner.cpp"
 )
@@ -153,21 +162,21 @@ if(BUILD_TESTING)
         add_test(NAME psx2_amidog_cpu COMMAND psx2_test_cpu
             --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/amidog_cpu_tests.txt"
-            --budget 16000000)
+            --budget 200000000)
     endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN" AND
        EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/spu_tests.txt")
         add_test(NAME psx2_spu_registers COMMAND psx2_test_cpu
             --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/spu_tests.txt"
-            --budget 40000000)
+            --budget 200000000)
     endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN" AND
        EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/spu_audio_tests.txt")
         add_test(NAME psx2_spu_audio COMMAND psx2_test_spu
             --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/spu_audio_tests.txt"
-            --budget 260000000)
+            --budget 400000000)
     endif()
     add_test(NAME psx2_test_spu_help COMMAND psx2_test_spu --help)
 endif()

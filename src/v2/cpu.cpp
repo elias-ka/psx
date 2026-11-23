@@ -1,25 +1,6 @@
 #include "cpu.h"
 
-// Operand fields decoded once per instruction. Handlers read named fields
-// instead of shifting the instruction word at every use.
-struct InstFields {
-    u32 rs;
-    u32 rt;
-    u32 rd;
-    u32 sa;
-    u32 imm;    // raw 16-bit immediate
-    u32 target; // raw 26-bit jump target
-    u32 funct;  // low 6 bits: SPECIAL function or COP0 function
-};
-
-static inline InstFields decode_fields(u32 inst) {
-    return {
-        (inst >> 21) & 31u, (inst >> 16) & 31u, (inst >> 11) & 31u, (inst >> 6) & 31u,
-        inst & 0xFFFFu,     inst & 0x03FFFFFFu, inst & 0x3Fu,
-    };
-}
-
-static inline u32 imm_se(InstFields f) { return (u32)(s32)(s16)f.imm; }
+#include "block_cache.h"
 
 static inline u32 get_gpr(Cpu* cpu, u32 index) { return cpu->gpr[index]; }
 
@@ -854,5 +835,363 @@ u32 cpu_step(Cpu* cpu, Bus* bus) {
     }
     cpu->previous_load.valid = false;
     set_gpr(cpu, 0, 0);
+    // `in_delay_slot` describes the instruction just executed. The next step
+    // derives it from `delay_next`, so clearing it here keeps the single-step
+    // and block paths in the same state.
+    cpu->in_delay_slot = false;
     return cpu_finish_step(cpu);
+}
+
+static void branch_precomputed(Cpu* cpu, u32 target, bool take) {
+    cpu->delay_next = true;
+    if (take) {
+        cpu->next_pc = target;
+    }
+}
+
+// Executes one pre-decoded op with the same handler bodies as the single-step
+// path. Branch targets and jump links come from the block's precomputed fields.
+static void execute_cached(Cpu* cpu, Bus* bus, CachedOp const* op) {
+    InstFields f = {op->rs, op->rt, op->rd, op->sa, (u32)(op->aux & 0xFFFFu), 0, op->funct};
+
+    switch ((BlockOp)op->id) {
+    case BlockOp::Illegal:
+        op_illegal(cpu, bus, f);
+        break;
+    case BlockOp::Nop:
+        break;
+    case BlockOp::Sll:
+        sp_sll(cpu, bus, f);
+        break;
+    case BlockOp::Srl:
+        sp_srl(cpu, bus, f);
+        break;
+    case BlockOp::Sra:
+        sp_sra(cpu, bus, f);
+        break;
+    case BlockOp::Sllv:
+        sp_sllv(cpu, bus, f);
+        break;
+    case BlockOp::Srlv:
+        sp_srlv(cpu, bus, f);
+        break;
+    case BlockOp::Srav:
+        sp_srav(cpu, bus, f);
+        break;
+    case BlockOp::Jr:
+        branch_precomputed(cpu, get_gpr(cpu, f.rs), true);
+        break;
+    case BlockOp::Jalr: {
+        u32 target = get_gpr(cpu, f.rs);
+        set_gpr(cpu, f.rd, cpu->current_pc + 8);
+        branch_precomputed(cpu, target, true);
+        break;
+    }
+    case BlockOp::Syscall:
+        sp_syscall(cpu, bus, f);
+        break;
+    case BlockOp::Break:
+        sp_break(cpu, bus, f);
+        break;
+    case BlockOp::Mfhi:
+        sp_mfhi(cpu, bus, f);
+        break;
+    case BlockOp::Mthi:
+        sp_mthi(cpu, bus, f);
+        break;
+    case BlockOp::Mflo:
+        sp_mflo(cpu, bus, f);
+        break;
+    case BlockOp::Mtlo:
+        sp_mtlo(cpu, bus, f);
+        break;
+    case BlockOp::Mult:
+        sp_mult(cpu, bus, f);
+        break;
+    case BlockOp::Multu:
+        sp_multu(cpu, bus, f);
+        break;
+    case BlockOp::Div:
+        sp_div(cpu, bus, f);
+        break;
+    case BlockOp::Divu:
+        sp_divu(cpu, bus, f);
+        break;
+    case BlockOp::Add:
+        sp_add(cpu, bus, f);
+        break;
+    case BlockOp::Addu:
+        sp_addu(cpu, bus, f);
+        break;
+    case BlockOp::Sub:
+        sp_sub(cpu, bus, f);
+        break;
+    case BlockOp::Subu:
+        sp_subu(cpu, bus, f);
+        break;
+    case BlockOp::And:
+        sp_and(cpu, bus, f);
+        break;
+    case BlockOp::Or:
+        sp_or(cpu, bus, f);
+        break;
+    case BlockOp::Xor:
+        sp_xor(cpu, bus, f);
+        break;
+    case BlockOp::Nor:
+        sp_nor(cpu, bus, f);
+        break;
+    case BlockOp::Slt:
+        sp_slt(cpu, bus, f);
+        break;
+    case BlockOp::Sltu:
+        sp_sltu(cpu, bus, f);
+        break;
+    case BlockOp::Regimm: {
+        u32 rs_value = get_gpr(cpu, f.rs);
+        bool bgez = (f.rt & 1u) != 0;
+        bool take = ((s32)rs_value < 0) ^ bgez;
+        if ((f.rt & 0x1Eu) == 0x10u) {
+            set_gpr(cpu, 31, cpu->current_pc + 8);
+        }
+        branch_precomputed(cpu, op->aux, take);
+        break;
+    }
+    case BlockOp::J:
+        branch_precomputed(cpu, op->aux, true);
+        break;
+    case BlockOp::Jal:
+        set_gpr(cpu, 31, cpu->current_pc + 8);
+        branch_precomputed(cpu, op->aux, true);
+        break;
+    case BlockOp::Beq:
+        branch_precomputed(cpu, op->aux, get_gpr(cpu, f.rs) == get_gpr(cpu, f.rt));
+        break;
+    case BlockOp::Bne:
+        branch_precomputed(cpu, op->aux, get_gpr(cpu, f.rs) != get_gpr(cpu, f.rt));
+        break;
+    case BlockOp::Blez:
+        branch_precomputed(cpu, op->aux, (s32)get_gpr(cpu, f.rs) <= 0);
+        break;
+    case BlockOp::Bgtz:
+        branch_precomputed(cpu, op->aux, (s32)get_gpr(cpu, f.rs) > 0);
+        break;
+    case BlockOp::Addi:
+        op_addi(cpu, bus, f);
+        break;
+    case BlockOp::Addiu:
+        op_addiu(cpu, bus, f);
+        break;
+    case BlockOp::Slti:
+        op_slti(cpu, bus, f);
+        break;
+    case BlockOp::Sltiu:
+        op_sltiu(cpu, bus, f);
+        break;
+    case BlockOp::Andi:
+        op_andi(cpu, bus, f);
+        break;
+    case BlockOp::Ori:
+        op_ori(cpu, bus, f);
+        break;
+    case BlockOp::Xori:
+        op_xori(cpu, bus, f);
+        break;
+    case BlockOp::Lui:
+        op_lui(cpu, bus, f);
+        break;
+    case BlockOp::Cop0:
+        op_cop0(cpu, bus, f);
+        break;
+    case BlockOp::Cop1:
+        op_cop1(cpu, bus, f);
+        break;
+    case BlockOp::Cop2:
+        op_cop2(cpu, bus, f);
+        break;
+    case BlockOp::Cop3:
+        op_cop3(cpu, bus, f);
+        break;
+    case BlockOp::Bc2:
+        branch_precomputed(cpu, op->aux, (f.rt & 1u) == 0);
+        break;
+    case BlockOp::Lb:
+        op_lb(cpu, bus, f);
+        break;
+    case BlockOp::Lh:
+        op_lh(cpu, bus, f);
+        break;
+    case BlockOp::Lwl:
+        op_lwl(cpu, bus, f);
+        break;
+    case BlockOp::Lw:
+        op_lw(cpu, bus, f);
+        break;
+    case BlockOp::Lbu:
+        op_lbu(cpu, bus, f);
+        break;
+    case BlockOp::Lhu:
+        op_lhu(cpu, bus, f);
+        break;
+    case BlockOp::Lwr:
+        op_lwr(cpu, bus, f);
+        break;
+    case BlockOp::Sb:
+        op_sb(cpu, bus, f);
+        break;
+    case BlockOp::Sh:
+        op_sh(cpu, bus, f);
+        break;
+    case BlockOp::Swl:
+        op_swl(cpu, bus, f);
+        break;
+    case BlockOp::Sw:
+        op_sw(cpu, bus, f);
+        break;
+    case BlockOp::Swr:
+        op_swr(cpu, bus, f);
+        break;
+    case BlockOp::Lwc0:
+        op_lwc0(cpu, bus, f);
+        break;
+    case BlockOp::Lwc1:
+        op_lwc1(cpu, bus, f);
+        break;
+    case BlockOp::Lwc2:
+        op_lwc2(cpu, bus, f);
+        break;
+    case BlockOp::Lwc3:
+        op_lwc3(cpu, bus, f);
+        break;
+    case BlockOp::Swc0:
+        op_swc0(cpu, bus, f);
+        break;
+    case BlockOp::Swc1:
+        op_swc1(cpu, bus, f);
+        break;
+    case BlockOp::Swc2:
+        op_swc2(cpu, bus, f);
+        break;
+    case BlockOp::Swc3:
+        op_swc3(cpu, bus, f);
+        break;
+    }
+}
+
+u32 cpu_run_block(Cpu* cpu, Bus* bus, CachedBlock const* block) {
+    u64 start = cpu->cycles_total;
+
+    for (u8 i = 0; i < block->count; i++) {
+        CachedOp const* op = &block->ops[i];
+        cpu->current_pc = block->pc + 4u * i;
+        cpu->exception_taken = false;
+        cpu->in_delay_slot = cpu->delay_next;
+        cpu->delay_next = false;
+        cpu->cycles = op->fetch_cycles;
+
+        PendingLoad previous = cpu->pending_load;
+        cpu->pending_load.valid = false;
+        cpu->previous_load = previous;
+
+        cpu->pc = cpu->next_pc;
+        cpu->next_pc = cpu->pc + 4;
+        cpu->written_mask = 0;
+
+        execute_cached(cpu, bus, op);
+
+        if (!cpu->exception_taken && previous.valid &&
+            (cpu->written_mask & (1u << previous.reg)) == 0) {
+            set_gpr(cpu, previous.reg, previous.value);
+        }
+        cpu->previous_load.valid = false;
+
+        if (cpu->pending_load.valid) {
+            if (op->load_mode == BLOCK_LOAD_IMMEDIATE) {
+                set_gpr(cpu, cpu->pending_load.reg, cpu->pending_load.value);
+                cpu->pending_load.valid = false;
+            } else if (op->load_mode == BLOCK_LOAD_CANCEL) {
+                cpu->pending_load.valid = false;
+            }
+        }
+
+        set_gpr(cpu, 0, 0);
+        cpu->cycles_total += cpu->cycles ? cpu->cycles : 1;
+
+        if (cpu->exception_taken || bus->immediate) {
+            break;
+        }
+    }
+
+    // The delay-slot bit describes the instruction just executed, not the next
+    // fetch. A block always includes its branch's slot, so the next fetch is a
+    // normal instruction and must not be forced onto the single-step path.
+    cpu->in_delay_slot = false;
+    return (u32)(cpu->cycles_total - start);
+}
+
+CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, CpuWatch watch) {
+    CHECK(cpu);
+    CHECK(bus);
+    CHECK(cache);
+
+    while (cpu->cycles_total < deadline) {
+        bool observed = false;
+        for (iz i = 0; i < watch.count; i++) {
+            if (watch.pc[i] == cpu->pc) {
+                observed = true;
+                break;
+            }
+        }
+        if (observed) {
+            if (watch.ack != nullptr && *watch.ack) {
+                *watch.ack = false;
+            } else {
+                return CpuRunStop::WatchPc;
+            }
+        }
+
+        // A delay-slot entry, a non-linear successor, or a non-RAM fetch uses
+        // the exact single-step path.
+        if (!cache->enabled) {
+            cpu_step(cpu, bus);
+            if (bus->immediate) {
+                return CpuRunStop::Immediate;
+            }
+            continue;
+        }
+
+        if (cpu->in_delay_slot || cpu->next_pc != cpu->pc + 4 ||
+            !bus_fetch_is_ram(bus, cpu->pc)) {
+            cpu_step(cpu, bus);
+            if (bus->immediate) {
+                return CpuRunStop::Immediate;
+            }
+            continue;
+        }
+
+        CachedBlock* block =
+            code_cache_lookup(cache, bus, cpu->pc, watch.pc, watch.count);
+        if (!block) {
+            cpu_step(cpu, bus);
+            if (bus->immediate) {
+                return CpuRunStop::Immediate;
+            }
+            continue;
+        }
+
+        // The interrupt check happens before the block's first instruction.
+        // EPC must identify that instruction, not the last one from the
+        // previous block.
+        cpu->current_pc = cpu->pc;
+        check_interrupt(cpu);
+        if (cpu->exception_taken) {
+            continue;
+        }
+
+        cpu_run_block(cpu, bus, block);
+        if (bus->immediate) {
+            return CpuRunStop::Immediate;
+        }
+    }
+    return CpuRunStop::Budget;
 }

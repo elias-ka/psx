@@ -16,7 +16,7 @@
 #include <print>
 #include <string_view>
 
-inline constexpr u32 GPU_HARNESS_DEFAULT_BUDGET = 2'000'000;
+inline constexpr u32 GPU_HARNESS_DEFAULT_BUDGET = 8'000'000;
 inline constexpr iz GPU_MANIFEST_ENTRIES = 64;
 
 struct GpuTestEntry {
@@ -62,7 +62,7 @@ static void print_str(Str s) {
 }
 
 static void usage(char const* program) {
-    std::println("Usage: {} [--manifest <path>] [--budget <steps>] [--region x,y,w,h] "
+    std::println("Usage: {} [--manifest <path>] [--budget <cycles>] [--region x,y,w,h] "
                  "[--dump <dir>] [test...]",
                  program);
 }
@@ -339,8 +339,13 @@ static bool run_entry(Options const& options, Str base, GpuTestEntry const& entr
         return false;
     }
 
-    for (u32 step = 0; step < options.budget; step++) {
-        machine_step(machine);
+    u64 start = machine->cpu.cycles_total;
+    while (machine->cpu.cycles_total - start < options.budget) {
+        u64 remaining = options.budget - (machine->cpu.cycles_total - start);
+        machine_run(machine, remaining, false);
+        if (machine_watch_contains(machine, machine->cpu.pc)) {
+            machine_ack_watch(machine);
+        }
     }
 
     int ref_width = 0;

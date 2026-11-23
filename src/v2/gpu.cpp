@@ -874,6 +874,16 @@ bool gpu_step(Gpu* gpu, u32 cpu_cycles) {
     return vblank_started;
 }
 
+u32 gpu_next_event_cycles(Gpu const* gpu) {
+    CHECK(gpu);
+    u32 line_half_cycles = gpu_line_half_cycles(gpu);
+    if (gpu->line_accumulator >= (u64)line_half_cycles) {
+        return 0;
+    }
+    u64 remaining = (u64)line_half_cycles - gpu->line_accumulator;
+    return (u32)((remaining + 1u) / 2u);
+}
+
 u64 gpu_field_duration_ns(Gpu const* gpu) {
     CHECK(gpu);
     return (u64)gpu->last_field_half_cycles * 1'000'000'000ull / (2ull * GPU_CPU_CLOCK_HZ);

@@ -5,7 +5,9 @@
 
 struct Machine;
 
-inline constexpr u32 HARNESS_DEFAULT_BUDGET = 8'000'000;
+// Emulated-cycle budget. Tests stop at the completion marker or this budget,
+// whichever comes first.
+inline constexpr u32 HARNESS_DEFAULT_BUDGET = 200'000'000;
 inline constexpr iz HARNESS_MANIFEST_ENTRIES = 64;
 
 // Used when a manifest entry does not declare its own completion marker.
@@ -49,7 +51,7 @@ struct TestHarness {
     Arena* arena;
     Machine* machine;
     Tty tty;
-    u32 instruction_budget;
+    u32 cycle_budget;
 
     // Completion scan position, advanced by tty_contains_from so polling does
     // not rescan captured output.

@@ -66,8 +66,13 @@ static bool run_entry(Str base, PeterEntry const& entry, Machine* machine, u32 b
         return false;
     }
 
-    for (u32 i = 0; i < budget; i++) {
-        machine_step(machine);
+    u64 start = machine->cpu.cycles_total;
+    while (machine->cpu.cycles_total - start < budget) {
+        u64 remaining = budget - (machine->cpu.cycles_total - start);
+        machine_run(machine, remaining, false);
+        if (machine_watch_contains(machine, machine->cpu.pc)) {
+            machine_ack_watch(machine);
+        }
     }
 
     GpuResult result = gpu_scan_peterlemon(&machine->gpu);
@@ -96,7 +101,7 @@ int main(int argc, char** argv) {
         } else if (arg == "--budget" && i + 1 < argc) {
             budget = (u32)std::strtoul(argv[++i], nullptr, 10);
         } else if (arg == "--help" || arg == "-h") {
-            std::println("Usage: {} [--manifest <path>] [--budget <steps>] [test...]", argv[0]);
+            std::println("Usage: {} [--manifest <path>] [--budget <cycles>] [test...]", argv[0]);
             return 0;
         } else if (arg.starts_with("--")) {
             std::println(stderr, "unknown option: {}", arg);

@@ -561,6 +561,12 @@ void spu_step(Spu* spu, u32 cycles) {
     }
 }
 
+u32 spu_next_sample_cycles(Spu const* spu) {
+    CHECK(spu);
+    u32 remainder = spu->cycle_accum % SPU_SAMPLE_CYCLES;
+    return SPU_SAMPLE_CYCLES - remainder;
+}
+
 // --- Register interface -----------------------------------------------------
 
 static u32 spu_read_halfword(Spu* spu, u32 offset) {

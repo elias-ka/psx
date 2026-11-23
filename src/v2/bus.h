@@ -63,6 +63,13 @@ struct Bus {
     bool bios_mirror_enabled;
     u32 cache_control;
     bool fault;
+
+    // Cached instruction blocks are invalidated when this changes: a guest
+    // cache flush, a page-map/mirror change, or a machine reset. Device
+    // register writes set `immediate` so the block runner leaves the block and
+    // the machine can service the device effect before the next block.
+    u32 code_generation;
+    bool immediate;
 };
 
 void bus_init(Bus* bus, Arena* arena, u8* ram, u8* bios, u8* scratch);
@@ -94,3 +101,7 @@ void bus_write32(Bus* bus, u32 addr, u32 value);
 // Instruction fetch. Differs from a word read only on the slow path, where the
 // scratchpad and other non-executable regions raise a bus fault.
 u32 bus_fetch32(Bus* bus, u32 addr);
+
+// True when the fetch address is a word-aligned main-RAM page (including the
+// RAM mirror). Cached instruction blocks are built only from these pages.
+bool bus_fetch_is_ram(Bus const* bus, u32 addr);

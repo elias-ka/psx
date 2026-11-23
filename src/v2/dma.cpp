@@ -553,6 +553,18 @@ void dma_run_pending(Machine* machine) {
     }
 }
 
+u32 dma_next_event_cycles(Dma const* dma) {
+    CHECK(dma);
+    u32 next = 0xFFFFFFFFu;
+    if (dma->delay_active && dma->delay_cycles < next) {
+        next = dma->delay_cycles;
+    }
+    if (dma->irq_pending && dma->irq_delay < next) {
+        next = dma->irq_delay;
+    }
+    return next;
+}
+
 void dma_tick(Machine* machine, u32 cycles) {
     CHECK(machine);
     Dma* dma = &machine->dma;

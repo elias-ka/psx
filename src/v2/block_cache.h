@@ -1,0 +1,136 @@
+#pragma once
+
+#include "base.h"
+
+struct Bus;
+
+// Straight-line instruction blocks decoded from main RAM. The block runner
+// keeps the per-instruction architectural semantics of `cpu_step`; only the
+// fetch and decode are cached. ps1_docs/cpu/cpuspecifications.md
+enum : u32 {
+    BLOCK_CACHE_BLOCKS = 4096,
+    BLOCK_MAX_OPS = 16,
+    BLOCK_NO_SLOT = 0xFF,
+};
+
+enum class BlockOp : u8 {
+    Illegal,
+    Nop,
+    Sll,
+    Srl,
+    Sra,
+    Sllv,
+    Srlv,
+    Srav,
+    Jr,
+    Jalr,
+    Syscall,
+    Break,
+    Mfhi,
+    Mthi,
+    Mflo,
+    Mtlo,
+    Mult,
+    Multu,
+    Div,
+    Divu,
+    Add,
+    Addu,
+    Sub,
+    Subu,
+    And,
+    Or,
+    Xor,
+    Nor,
+    Slt,
+    Sltu,
+    Regimm,
+    J,
+    Jal,
+    Beq,
+    Bne,
+    Blez,
+    Bgtz,
+    Addi,
+    Addiu,
+    Slti,
+    Sltiu,
+    Andi,
+    Ori,
+    Xori,
+    Lui,
+    Cop0,
+    Cop1,
+    Cop2,
+    Cop3,
+    Bc2,
+    Lb,
+    Lh,
+    Lwl,
+    Lw,
+    Lbu,
+    Lhu,
+    Lwr,
+    Sb,
+    Sh,
+    Swl,
+    Sw,
+    Swr,
+    Lwc0,
+    Lwc1,
+    Lwc2,
+    Lwc3,
+    Swc0,
+    Swc1,
+    Swc2,
+    Swc3,
+};
+
+enum : u8 {
+    BLOCK_OP_DELAY_SLOT = 1u << 0,
+    BLOCK_OP_STORE = 1u << 1,
+    BLOCK_OP_LOADS = 1u << 2,
+    BLOCK_OP_CAN_FAULT = 1u << 3,
+};
+
+// How a load's result reaches its destination, decided from the successor.
+enum : u8 {
+    BLOCK_LOAD_DELAYED = 0,
+    BLOCK_LOAD_IMMEDIATE = 1,
+    BLOCK_LOAD_CANCEL = 2,
+};
+
+struct CachedOp {
+    u32 aux;         // sign-extended imm, absolute target, or GTE command
+    u8 id;           // BlockOp
+    u8 rs;
+    u8 rt;
+    u8 rd;
+    u8 sa;
+    u8 funct;
+    u8 writes_reg;   // 0..31, or 32 for none
+    u8 flags;
+    u8 fetch_cycles;
+    u8 load_mode;
+};
+
+struct CachedBlock {
+    u32 pc;
+    u32 generation;
+    u8 count;
+    u8 slot_index;
+    u8 pad[2];
+    CachedOp ops[BLOCK_MAX_OPS];
+    u32 words[BLOCK_MAX_OPS]; // paranoid verification
+};
+
+struct CodeCache {
+    CachedBlock* blocks;
+    u32 block_count;
+    bool paranoid;
+    bool enabled; // false runs the single-step path inside the scheduler
+};
+
+void code_cache_init(CodeCache* cache, Arena* arena);
+CachedBlock* code_cache_lookup(CodeCache* cache, Bus* bus, u32 pc,
+                               u32 const* watch_pc, iz watch_count);

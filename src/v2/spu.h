@@ -249,6 +249,9 @@ void spu_write(Spu* spu, u32 offset, u32 value, u32 width);
 // Advances the sample clock. One frame is produced per SPU_SAMPLE_CYCLES.
 void spu_step(Spu* spu, u32 cycles);
 
+// CPU cycles until the next sample boundary.
+u32 spu_next_sample_cycles(Spu const* spu);
+
 // Delivers any staged frames to the sink. Called at a field boundary so a
 // partial staging block is not held back.
 void spu_flush(Spu* spu);

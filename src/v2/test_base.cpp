@@ -140,6 +140,37 @@ static void test_bus_cycles() {
     arena_destroy(arena);
 }
 
+static void test_bus_generation() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+
+    u32 generation = bus->code_generation;
+    bus->immediate = false;
+    bus_write32(bus, 0xFFFE0130, 0);
+    check(bus->code_generation == generation + 1, "cache flush bumps code generation");
+    check(bus->immediate, "cache flush sets immediate");
+
+    generation = bus->code_generation;
+    bus->immediate = false;
+    bus_write32(bus, 0x1F801810, 0);
+    check(bus->code_generation == generation, "device write keeps code generation");
+    check(bus->immediate, "device write sets immediate");
+
+    generation = bus->code_generation;
+    bus->immediate = false;
+    bus_write32(bus, 0x1F800000, 0x12345678);
+    check(bus->code_generation == generation, "scratchpad keeps code generation");
+    check(!bus->immediate, "scratchpad does not set immediate");
+    check(bus_read32(bus, 0x1F800000) == 0x12345678, "scratchpad write");
+
+    generation = bus->code_generation;
+    bus_set_ram_mirror(bus, true);
+    check(bus->code_generation == generation + 1, "mapping change bumps code generation");
+
+    arena_destroy(arena);
+}
+
 static u32 run_one_instruction(Machine* machine, u32 pc, u32 instruction) {
     bus_write32(&machine->bus, pc, instruction);
     Cpu* cpu = &machine->cpu;
@@ -197,6 +228,460 @@ static void test_machine_cycles() {
     u64 expected =
         ((u64)GPU_NTSC_FIELD_LINES * (u64)GPU_NTSC_LINE_HALF_CYCLES + 1u) / 2u;
     check(total == expected, "machine cycles match the ntsc field");
+
+    arena_destroy(arena);
+}
+
+static void setup_nop_loop(Machine* machine, u32 pc) {
+    for (u32 i = 0; i < 64; i++) {
+        bus_write32(&machine->bus, pc + i * 4, 0);
+    }
+    Cpu* cpu = &machine->cpu;
+    cpu->pc = pc;
+    cpu->next_pc = pc + 4;
+    cpu->current_pc = pc;
+    cpu->in_delay_slot = false;
+    cpu->delay_next = false;
+    cpu->pending_load.valid = false;
+    cpu->previous_load.valid = false;
+    cpu->exception_taken = false;
+    machine->bus.immediate = false;
+}
+
+static void test_machine_watch() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+
+    check(machine_watch_contains(machine, MACHINE_SIDELOAD_HOOK), "sideload watch present");
+    check(machine_watch_contains(machine, 0xBFC000A0), "tty watch present");
+    check(!machine_watch_contains(machine, 0x00100000), "unwatched address");
+
+    iz count = machine->watch_count;
+    check(machine_add_watch_pc(machine, 0x00100000), "add watch pc");
+    check(machine_watch_contains(machine, 0x00100000), "added watch present");
+    check(machine_add_watch_pc(machine, 0x00100000), "duplicate watch accepted");
+    check(machine->watch_count == count + 1, "duplicate watch not stored twice");
+
+    arena_destroy(arena);
+}
+
+static void test_machine_deadlines() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+
+    check(gpu_next_event_cycles(&machine->gpu) == (GPU_NTSC_LINE_HALF_CYCLES + 1u) / 2u,
+          "gpu next event from a clean line");
+    machine->gpu.line_accumulator = GPU_NTSC_LINE_HALF_CYCLES - 1;
+    check(gpu_next_event_cycles(&machine->gpu) == 1, "gpu next event at line end");
+
+    machine->spu.cycle_accum = 0;
+    check(spu_next_sample_cycles(&machine->spu) == SPU_SAMPLE_CYCLES, "spu next sample");
+    machine->spu.cycle_accum = 100;
+    check(spu_next_sample_cycles(&machine->spu) == SPU_SAMPLE_CYCLES - 100,
+          "spu next sample partial");
+
+    check(dma_next_event_cycles(&machine->dma) == 0xFFFFFFFFu, "idle dma deadline");
+    machine->dma.delay_active = true;
+    machine->dma.delay_cycles = 5;
+    check(dma_next_event_cycles(&machine->dma) == 5, "dma delay deadline");
+    machine->dma.irq_pending = true;
+    machine->dma.irq_delay = 3;
+    check(dma_next_event_cycles(&machine->dma) == 3, "dma irq deadline wins");
+
+    arena_destroy(arena);
+}
+
+static void test_machine_run_field() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    setup_nop_loop(machine, 0x00100000);
+    machine->gpu.frame_ready = false;
+
+    u64 cycles = machine_run(machine, 4'000'000, true);
+    u64 expected =
+        ((u64)GPU_NTSC_FIELD_LINES * (u64)GPU_NTSC_LINE_HALF_CYCLES + 1u) / 2u;
+    check(machine->gpu.frame_ready, "scheduled field completes");
+    check(cycles >= expected - BLOCK_MAX_OPS && cycles <= expected + BLOCK_MAX_OPS,
+          "scheduled field cycles within one block");
+
+    arena_destroy(arena);
+}
+
+static void test_machine_run_budget() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    setup_nop_loop(machine, 0x00100000);
+
+    u64 cycles = machine_run(machine, 1000, false);
+    check(cycles >= 1000 && cycles <= 1000 + BLOCK_MAX_OPS, "scheduled cycle budget");
+
+    arena_destroy(arena);
+}
+
+static void test_machine_run_spu() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    setup_nop_loop(machine, 0x00100000);
+
+    u64 cycles = machine_run(machine, SPU_SAMPLE_CYCLES, false);
+    check(cycles >= SPU_SAMPLE_CYCLES &&
+              cycles <= SPU_SAMPLE_CYCLES + (u32)BLOCK_MAX_OPS,
+          "scheduled spu budget");
+    check(machine->spu.cycle_accum == (u32)(cycles - SPU_SAMPLE_CYCLES),
+          "scheduled spu sample boundary");
+
+    arena_destroy(arena);
+}
+
+static void test_machine_run_dma() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    setup_nop_loop(machine, 0x00100000);
+    machine->dma.delay_active = true;
+    machine->dma.delay_cycles = 100;
+
+    u64 cycles = machine_run(machine, 200, false);
+    check(cycles >= 200 && cycles <= 200 + BLOCK_MAX_OPS, "scheduled dma budget");
+    check(!machine->dma.delay_active, "scheduled dma deadline serviced");
+
+    arena_destroy(arena);
+}
+
+static void test_machine_run_watch() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    setup_nop_loop(machine, 0x00100000);
+    check(machine_add_watch_pc(machine, 0x00100004), "watch the second instruction");
+
+    u64 cycles = machine_run(machine, 100, false);
+    check(machine->cpu.pc == 0x00100004, "scheduled run stops at watch pc");
+    check(cycles == 1, "scheduled run stops before the watched instruction");
+
+    arena_destroy(arena);
+}
+
+static void test_machine_run_immediate() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    setup_nop_loop(machine, 0x00100000);
+
+    machine->dma.control |= 1u << (DMA_CHANNEL_GPU * 4u + 3u);
+    machine->dma.channel[DMA_CHANNEL_GPU].madr = 0;
+    machine->dma.channel[DMA_CHANNEL_GPU].bcr = 1;
+    bus_write32(&machine->bus, 0x1F801088, DMA_CHCR_START | DMA_CHCR_FORCE);
+    check(machine->bus.immediate, "dma start sets immediate");
+
+    machine_run(machine, 10, false);
+    check((machine->dma.channel[DMA_CHANNEL_GPU].chcr &
+           (DMA_CHCR_START | DMA_CHCR_FORCE)) == 0,
+          "scheduled run services a dma start");
+    check((machine->dma.pending_mask & (1u << DMA_CHANNEL_GPU)) == 0,
+          "scheduled run clears dma pending");
+
+    arena_destroy(arena);
+}
+
+static void reset_cpu_for_program(Machine* machine, u32 pc) {
+    Cpu* cpu = &machine->cpu;
+    cpu->pc = pc;
+    cpu->next_pc = pc + 4;
+    cpu->current_pc = pc;
+    cpu->in_delay_slot = false;
+    cpu->delay_next = false;
+    cpu->pending_load = {};
+    cpu->previous_load = {};
+    cpu->exception_taken = false;
+    cpu->cycles = 0;
+    cpu->cycles_total = 0;
+    cpu->muldiv_ready = 0;
+    cpu->written_mask = 0;
+    cpu->hi = 0;
+    cpu->lo = 0;
+    mem_zero(cpu->gpr, (iz)sizeof(cpu->gpr));
+    mem_zero(cpu->cop0, (iz)sizeof(cpu->cop0));
+    gte_reset(&cpu->gte);
+}
+
+static void check_cpu_same(Cpu const* a, Cpu const* b, char const* message) {
+    check(memcmp(a->gpr, b->gpr, sizeof(a->gpr)) == 0, message);
+    check(a->hi == b->hi && a->lo == b->lo, message);
+    check(a->pc == b->pc && a->next_pc == b->next_pc && a->current_pc == b->current_pc,
+          message);
+    check(a->cycles_total == b->cycles_total, message);
+    check(a->pending_load.valid == b->pending_load.valid &&
+              a->pending_load.reg == b->pending_load.reg &&
+              a->pending_load.value == b->pending_load.value,
+          message);
+    check(a->previous_load.valid == b->previous_load.valid, message);
+    check(a->in_delay_slot == b->in_delay_slot && a->delay_next == b->delay_next, message);
+    check(a->exception_taken == b->exception_taken, message);
+    check(memcmp(a->cop0, b->cop0, sizeof(a->cop0)) == 0, message);
+}
+
+static void write_jump(Machine* machine, u32 at, u32 target) {
+    bus_write32(&machine->bus, at, 0x08000000u | ((target >> 2) & 0x03FFFFFFu));
+}
+
+static void test_block_build() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+    u32 pc = 0x00100000;
+
+    bus_write32(bus, pc + 0, 0x24080003); // addiu t0, zero, 3
+    bus_write32(bus, pc + 4, 0x24090004); // addiu t1, zero, 4
+    bus_write32(bus, pc + 8, 0x01095021); // addu t2, t0, t1
+    write_jump(machine, pc + 12, pc);
+    bus_write32(bus, pc + 16, 0); // nop
+
+    CachedBlock* block = code_cache_lookup(cache, bus, pc, nullptr, 0);
+    check(block != nullptr, "block built");
+    check(block->pc == pc, "block tag");
+    check(block->generation == bus->code_generation, "block generation");
+    check(block->count == 5, "block count includes branch and delay slot");
+    check(block->ops[0].id == (u8)BlockOp::Addiu, "block addiu id");
+    check(block->ops[0].rt == 8 && block->ops[0].aux == 3, "block addiu operands");
+    check(block->ops[2].id == (u8)BlockOp::Addu, "block addu id");
+    check(block->ops[2].rd == 10, "block addu destination");
+    check(block->ops[3].id == (u8)BlockOp::J, "block jump id");
+    check(block->ops[3].aux == pc, "block jump target");
+    check((block->ops[4].flags & BLOCK_OP_DELAY_SLOT) != 0, "block delay slot flag");
+
+    check(code_cache_lookup(cache, bus, 0xBFC00000u, nullptr, 0) == nullptr,
+          "bios fetch is not cached");
+
+    u32 watch = pc + 4;
+    block = code_cache_lookup(cache, bus, pc, &watch, 1);
+    check(block != nullptr && block->count == 1, "watch pc stops the block");
+
+    u32 long_pc = 0x00100400;
+    for (u32 i = 0; i < 15; i++) {
+        bus_write32(bus, long_pc + i * 4, 0);
+    }
+    bus_write32(bus, long_pc + 60, 0x10000001); // branch with no room for its slot
+    bus_write32(bus, long_pc + 64, 0);
+    block = code_cache_lookup(cache, bus, long_pc, nullptr, 0);
+    check(block != nullptr && block->count == 15, "branch at the op limit is not included");
+
+    u32 sr_pc = 0x00100480;
+    bus_write32(bus, sr_pc + 0, 0x40886000); // mtc0 t0, SR
+    bus_write32(bus, sr_pc + 4, 0x24080001); // addiu
+    block = code_cache_lookup(cache, bus, sr_pc, nullptr, 0);
+    check(block != nullptr && block->count == 1, "cop0 sr write ends the block");
+
+    arena_destroy(arena);
+}
+
+static void test_block_differential() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+
+    u32 pc = 0x00100000;
+    bus_write32(bus, pc + 0, 0x24080003); // addiu t0, zero, 3
+    bus_write32(bus, pc + 4, 0x24090004); // addiu t1, zero, 4
+    bus_write32(bus, pc + 8, 0x01095021); // addu t2, t0, t1
+    bus_write32(bus, pc + 12, 0x000A5880); // sll t3, t2, 2
+    write_jump(machine, pc + 16, pc);
+    bus_write32(bus, pc + 20, 0); // nop
+
+    CachedBlock* block = code_cache_lookup(cache, bus, pc, nullptr, 0);
+    check(block != nullptr && block->count == 6, "differential block built");
+
+    reset_cpu_for_program(machine, pc);
+    u32 cycles = cpu_run_block(&machine->cpu, bus, block);
+    Cpu block_cpu = machine->cpu;
+
+    reset_cpu_for_program(machine, pc);
+    while (machine->cpu.cycles_total < cycles) {
+        cpu_step(&machine->cpu, bus);
+    }
+    check_cpu_same(&block_cpu, &machine->cpu, "alu block matches single-step");
+
+    u32 load_pc = 0x00100100;
+    bus_write32(bus, 0x00100080, 0xDEADBEEFu);
+    bus_write32(bus, load_pc + 0, 0x3C090010); // lui t1, 0x0010
+    bus_write32(bus, load_pc + 4, 0x8D280080); // lw t0, 0x80(t1)
+    bus_write32(bus, load_pc + 8, 0x01085021); // addu t2, t0, t0 (reads t0)
+    write_jump(machine, load_pc + 12, load_pc);
+    bus_write32(bus, load_pc + 16, 0); // nop
+
+    block = code_cache_lookup(cache, bus, load_pc, nullptr, 0);
+    check(block != nullptr && block->count == 5, "load-delay block built");
+
+    reset_cpu_for_program(machine, load_pc);
+    cycles = cpu_run_block(&machine->cpu, bus, block);
+    Cpu load_block_cpu = machine->cpu;
+    check(machine->cpu.gpr[8] == 0xDEADBEEFu, "load-delay value commits");
+    check(machine->cpu.gpr[10] == 0, "load-delay successor sees the old value");
+
+    reset_cpu_for_program(machine, load_pc);
+    while (machine->cpu.cycles_total < cycles) {
+        cpu_step(&machine->cpu, bus);
+    }
+    check_cpu_same(&load_block_cpu, &machine->cpu, "load-delay block matches single-step");
+
+    arena_destroy(arena);
+}
+
+static void test_load_delay_modes() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+
+    u32 base = 0x00100200;
+    bus_write32(bus, 0x00100080, 0x12345678);
+    bus_write32(bus, base + 0, 0x3C090010); // lui t1, 0x0010
+    bus_write32(bus, base + 4, 0x8D280080); // lw t0, 0x80(t1)
+    bus_write32(bus, base + 8, 0x240A0001); // addiu t2, zero, 1
+    write_jump(machine, base + 12, base);
+    bus_write32(bus, base + 16, 0); // nop
+
+    CachedBlock* block = code_cache_lookup(cache, bus, base, nullptr, 0);
+    check(block != nullptr && block->ops[1].load_mode == BLOCK_LOAD_IMMEDIATE,
+          "load commits immediately when the successor ignores it");
+
+    reset_cpu_for_program(machine, base);
+    u32 cycles = cpu_run_block(&machine->cpu, bus, block);
+    Cpu block_cpu = machine->cpu;
+    reset_cpu_for_program(machine, base);
+    while (machine->cpu.cycles_total < cycles) {
+        cpu_step(&machine->cpu, bus);
+    }
+    check_cpu_same(&block_cpu, &machine->cpu, "immediate load matches single-step");
+
+    base += 0x40;
+    bus_write32(bus, base + 0, 0x3C090010); // lui t1
+    bus_write32(bus, base + 4, 0x8D280080); // lw t0
+    bus_write32(bus, base + 8, 0x24080007); // addiu t0, zero, 7
+    write_jump(machine, base + 12, base);
+    bus_write32(bus, base + 16, 0);
+
+    block = code_cache_lookup(cache, bus, base, nullptr, 0);
+    check(block != nullptr && block->ops[1].load_mode == BLOCK_LOAD_CANCEL,
+          "load is cancelled by a write to its destination");
+    reset_cpu_for_program(machine, base);
+    cycles = cpu_run_block(&machine->cpu, bus, block);
+    block_cpu = machine->cpu;
+    check(machine->cpu.gpr[8] == 7, "cancelled load leaves the later write");
+    reset_cpu_for_program(machine, base);
+    while (machine->cpu.cycles_total < cycles) {
+        cpu_step(&machine->cpu, bus);
+    }
+    check_cpu_same(&block_cpu, &machine->cpu, "cancelled load matches single-step");
+
+    base += 0x40;
+    bus_write32(bus, base + 0, 0x3C090010); // lui t1
+    bus_write32(bus, base + 4, 0x8D280080); // lw t0
+    bus_write32(bus, base + 8, 0x01085021); // addu t2, t0, t0
+    write_jump(machine, base + 12, base);
+    bus_write32(bus, base + 16, 0);
+
+    block = code_cache_lookup(cache, bus, base, nullptr, 0);
+    check(block != nullptr && block->ops[1].load_mode == BLOCK_LOAD_DELAYED,
+          "load stays delayed when the successor reads it");
+
+    base += 0x40;
+    bus_write32(bus, base + 0, 0x3C090010); // lui t1
+    bus_write32(bus, base + 4, 0x8D280080); // lw t0
+    bus_write32(bus, base + 8, 0x89280003); // lwl t0, 3(t1)
+    write_jump(machine, base + 12, base);
+    bus_write32(bus, base + 16, 0);
+
+    block = code_cache_lookup(cache, bus, base, nullptr, 0);
+    check(block != nullptr && block->ops[1].load_mode == BLOCK_LOAD_DELAYED,
+          "load stays delayed before an lwl merge base");
+    check(block->ops[2].load_mode == BLOCK_LOAD_IMMEDIATE,
+          "lwl commits immediately when the jump ignores it");
+
+    reset_cpu_for_program(machine, base);
+    cycles = cpu_run_block(&machine->cpu, bus, block);
+    block_cpu = machine->cpu;
+    reset_cpu_for_program(machine, base);
+    while (machine->cpu.cycles_total < cycles) {
+        cpu_step(&machine->cpu, bus);
+    }
+    check_cpu_same(&block_cpu, &machine->cpu, "lwl merge-base block matches single-step");
+
+    arena_destroy(arena);
+}
+
+static void test_block_entry_interrupt_epc() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+    u32 pc = 0x00100300;
+
+    bus_write32(bus, pc + 0, 0x24080001); // addiu t0, zero, 1
+    bus_write32(bus, pc + 4, 0x24090002); // addiu t1, zero, 2
+    bus_write32(bus, pc + 8, 0x10000001); // beq zero, zero, +1
+    bus_write32(bus, pc + 12, 0);         // delay slot
+    bus_write32(bus, pc + 16, 0x240A0003); // addiu t2, zero, 3
+    write_jump(machine, pc + 20, pc);
+    bus_write32(bus, pc + 24, 0);
+
+    reset_cpu_for_program(machine, pc);
+    CachedBlock* block = code_cache_lookup(cache, bus, pc, nullptr, 0);
+    check(block != nullptr && block->count == 4, "interrupt epc first block");
+    cpu_run_block(&machine->cpu, bus, block);
+    check(machine->cpu.pc == pc + 16, "interrupt epc reached the second block");
+
+    // The block-entry interrupt must report the *next* instruction as EPC,
+    // not the last instruction of the previous block.
+    machine->cpu.current_pc = pc + 12;
+    machine->cpu.cop0[COP0_SR] = SR_IEC | CAUSE_IP2;
+    machine->cpu.cop0[COP0_CAUSE] = CAUSE_IP2;
+    CpuWatch watch{nullptr, 0, nullptr};
+    cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total + 10, watch);
+
+    check(machine->cpu.cop0[COP0_EPC] == pc + 16, "block-entry interrupt EPC");
+
+    arena_destroy(arena);
+}
+
+static void test_block_flush() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    u32 pc = 0x00100000;
+
+    bus_write32(bus, pc + 0, 0x24080001); // addiu t0, zero, 1
+    write_jump(machine, pc + 4, pc);
+    bus_write32(bus, pc + 8, 0); // nop
+
+    CachedBlock* block = code_cache_lookup(&machine->cache, bus, pc, nullptr, 0);
+    check(block != nullptr && block->count == 3, "flush test block built");
+
+    reset_cpu_for_program(machine, pc);
+    cpu_run_block(&machine->cpu, bus, block);
+    check(machine->cpu.gpr[8] == 1, "flush test initial value");
+
+    bus_write32(bus, pc + 0, 0x24080002); // new instruction, no flush
+    bus->immediate = false;
+    block = code_cache_lookup(&machine->cache, bus, pc, nullptr, 0);
+    reset_cpu_for_program(machine, pc);
+    cpu_run_block(&machine->cpu, bus, block);
+    check(machine->cpu.gpr[8] == 1, "cached block runs without a flush");
+
+    bus_write32(bus, 0xFFFE0130u, 0); // FlushCache
+    bus->immediate = false;
+    block = code_cache_lookup(&machine->cache, bus, pc, nullptr, 0);
+    reset_cpu_for_program(machine, pc);
+    cpu_run_block(&machine->cpu, bus, block);
+    check(machine->cpu.gpr[8] == 2, "flush rebuilds the block");
+
+    bus_write32(bus, pc + 0, 0x24080003);
+    bus->immediate = false;
+    machine->cache.paranoid = true;
+    block = code_cache_lookup(&machine->cache, bus, pc, nullptr, 0);
+    reset_cpu_for_program(machine, pc);
+    cpu_run_block(&machine->cpu, bus, block);
+    check(machine->cpu.gpr[8] == 3, "paranoid verifier sees the changed word");
+    machine->cache.paranoid = false;
 
     arena_destroy(arena);
 }
@@ -1586,8 +2071,22 @@ int main() {
     test_str();
     test_arena();
     test_bus_cycles();
+    test_bus_generation();
     test_cpu_cycles();
     test_machine_cycles();
+    test_machine_watch();
+    test_machine_deadlines();
+    test_machine_run_field();
+    test_machine_run_budget();
+    test_machine_run_spu();
+    test_machine_run_dma();
+    test_machine_run_watch();
+    test_machine_run_immediate();
+    test_block_build();
+    test_block_differential();
+    test_load_delay_modes();
+    test_block_entry_interrupt_epc();
+    test_block_flush();
     test_muldiv_cycles();
     test_gte_cycles();
     test_load_completes_on_interrupt();

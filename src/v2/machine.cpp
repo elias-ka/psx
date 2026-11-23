@@ -128,6 +128,7 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     memory_card_format(card_data);
 
     bus_init(&machine->bus, persistent, ram, bios_ram, scratch);
+    code_cache_init(&machine->cache, persistent);
     gpu_init(&machine->gpu, vram);
     CHECK(bus_register(&machine->bus, 0x1F801810, 0x8, machine_gpu_read, machine_gpu_write,
                        &machine->gpu, RegionKind::OnDie));
@@ -162,8 +163,50 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     machine->cdrom.trace = config.trace_cd;
     spu_init(&machine->spu, spu_ram, config.audio_sink);
     cpu_reset(&machine->cpu);
+    machine_add_watch_pc(machine, MACHINE_SIDELOAD_HOOK);
+    // The TTY poller matches physical offsets A0h/B0h, so every fetch alias of
+    // those offsets is observed, not just the KSEG1 BIOS address.
+    machine_add_watch_pc(machine, 0x000000A0u);
+    machine_add_watch_pc(machine, 0x800000A0u);
+    machine_add_watch_pc(machine, 0xA00000A0u);
+    machine_add_watch_pc(machine, 0xBFC000A0u);
+    machine_add_watch_pc(machine, 0x9FC000A0u);
+    machine_add_watch_pc(machine, 0x000000B0u);
+    machine_add_watch_pc(machine, 0x800000B0u);
+    machine_add_watch_pc(machine, 0xA00000B0u);
+    machine_add_watch_pc(machine, 0xBFC000B0u);
+    machine_add_watch_pc(machine, 0x9FC000B0u);
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
     return machine;
+}
+
+bool machine_add_watch_pc(Machine* machine, u32 pc) {
+    CHECK(machine);
+    for (iz i = 0; i < machine->watch_count; i++) {
+        if (machine->watch_pc[i] == pc) {
+            return true;
+        }
+    }
+    if (machine->watch_count >= (iz)countof(machine->watch_pc)) {
+        return false;
+    }
+    machine->watch_pc[machine->watch_count++] = pc;
+    return true;
+}
+
+bool machine_watch_contains(Machine const* machine, u32 pc) {
+    CHECK(machine);
+    for (iz i = 0; i < machine->watch_count; i++) {
+        if (machine->watch_pc[i] == pc) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void machine_ack_watch(Machine* machine) {
+    CHECK(machine);
+    machine->watch_ack = true;
 }
 
 void machine_reset(Machine* machine) {
@@ -180,6 +223,14 @@ void machine_reset(Machine* machine) {
     cpu_reset(&machine->cpu);
     gpu_reset(&machine->gpu);
     spu_reset(&machine->spu);
+    machine->gpu_last_cycle = 0;
+    machine->slow_last_cycle = 0;
+    machine->dma_last_cycle = 0;
+    machine->spu_last_cycle = 0;
+    machine->hblank_cursor = 0;
+    machine->scheduler_started = false;
+    machine->watch_ack = false;
+    machine->bus.immediate = false;
     mem_zero(machine->bus.ram, BUS_RAM_SIZE);
     mem_zero(machine->bus.scratch, BUS_SCRATCH_SIZE);
     mem_zero(machine->io_regs, (iz)sizeof(machine->io_regs));
@@ -233,13 +284,20 @@ static void sync_cdrom_irq(Machine* machine) {
     }
 }
 
+u64 machine_profile_now_ns() { return os_time_ns(); }
+
 u32 machine_step(Machine* machine) {
     CHECK(machine);
 
+    MachineProfile* profile = machine->profile;
+    u64 t0 = profile ? machine_profile_now_ns() : 0;
+
     u32 cycles = cpu_step(&machine->cpu, &machine->bus);
+    u64 t1 = profile ? machine_profile_now_ns() : 0;
 
     // DMA starts are visible on the instruction that requests them.
     dma_run_pending(machine);
+    u64 t2 = profile ? machine_profile_now_ns() : 0;
 
     u32 hblank_before = machine->gpu.hblank_count;
     if (gpu_step(&machine->gpu, cycles)) {
@@ -247,6 +305,7 @@ u32 machine_step(Machine* machine) {
         spu_flush(&machine->spu);
     }
     u32 hblank_ticks = machine->gpu.hblank_count - hblank_before;
+    u64 t3 = profile ? machine_profile_now_ns() : 0;
 
     // The three timer state machines are the expensive part of the per-step
     // fan-out, so they advance on the batch boundary with the cycles and hblank
@@ -261,6 +320,7 @@ u32 machine_step(Machine* machine) {
         machine->device_hblank_ticks = 0;
         raise_timer_interrupts(machine, batch, batch_hblank_ticks);
     }
+    u64 t4 = profile ? machine_profile_now_ns() : 0;
 
     sync_gpu_irq(machine);
     if (sio0_step(&machine->sio0, cycles)) {
@@ -271,5 +331,195 @@ u32 machine_step(Machine* machine) {
     cdrom_step(&machine->cdrom, cycles);
     sync_cdrom_irq(machine);
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
+    machine->bus.immediate = false;
+    machine->scheduler_started = false;
+    machine->watch_ack = false;
+    u64 t5 = profile ? machine_profile_now_ns() : 0;
+
+    if (profile) {
+        profile->cpu_ns += t1 - t0;
+        profile->device_ns += (t2 - t1) + (t5 - t4);
+        profile->gpu_ns += t3 - t2;
+        profile->timer_ns += t4 - t3;
+    }
     return cycles;
+}
+
+struct MachineDeadlines {
+    u64 gpu;
+    u64 slow;
+    u64 dma;
+    u64 spu;
+};
+
+inline constexpr u64 MACHINE_NO_DEADLINE = ~(u64)0;
+
+// Deadlines are absolute and anchored to the last service, so a block that
+// overshoots one is serviced with the true elapsed delta and cannot drift.
+static MachineDeadlines machine_deadlines(Machine* machine) {
+    u64 now = machine->cpu.cycles_total;
+    u64 gpu = machine->gpu_last_cycle + gpu_next_event_cycles(&machine->gpu);
+    u64 slow = machine->slow_last_cycle + MACHINE_DEVICE_BATCH_CYCLES;
+    u64 spu = machine->spu_last_cycle + spu_next_sample_cycles(&machine->spu);
+
+    u32 dma_delta = dma_next_event_cycles(&machine->dma);
+    u64 dma = dma_delta == 0xFFFFFFFFu ? MACHINE_NO_DEADLINE
+                                       : machine->dma_last_cycle + dma_delta;
+
+    if (gpu < now) {
+        gpu = now;
+    }
+    if (slow < now) {
+        slow = now;
+    }
+    if (spu < now) {
+        spu = now;
+    }
+    if (dma < now) {
+        dma = now;
+    }
+    return {gpu, slow, dma, spu};
+}
+
+static void machine_service_gpu(Machine* machine) {
+    u64 now = machine->cpu.cycles_total;
+    u32 delta = (u32)(now - machine->gpu_last_cycle);
+    if (gpu_step(&machine->gpu, delta)) {
+        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_VBLANK);
+        spu_flush(&machine->spu);
+    }
+    machine->gpu_last_cycle = now;
+}
+
+static void machine_service_slow(Machine* machine) {
+    u64 now = machine->cpu.cycles_total;
+    u32 delta = (u32)(now - machine->slow_last_cycle);
+    u32 hblank_ticks = machine->gpu.hblank_count - machine->hblank_cursor;
+
+    raise_timer_interrupts(machine, delta, hblank_ticks);
+    if (sio0_step(&machine->sio0, delta)) {
+        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CONTROLLER);
+    }
+    cdrom_step(&machine->cdrom, delta);
+    sync_cdrom_irq(machine);
+
+    machine->slow_last_cycle = now;
+    machine->hblank_cursor = machine->gpu.hblank_count;
+}
+
+static void machine_service_dma(Machine* machine) {
+    u64 now = machine->cpu.cycles_total;
+    dma_tick(machine, (u32)(now - machine->dma_last_cycle));
+    machine->dma_last_cycle = now;
+}
+
+static void machine_service_spu(Machine* machine) {
+    u64 now = machine->cpu.cycles_total;
+    spu_step(&machine->spu, (u32)(now - machine->spu_last_cycle));
+    machine->spu_last_cycle = now;
+}
+
+static void machine_service_immediate(Machine* machine) {
+    // Consume the time owed to an earlier transfer before a new start, then
+    // anchor the new transfer's delay at this cycle.
+    machine_service_dma(machine);
+    dma_run_pending(machine);
+    machine->dma_last_cycle = machine->cpu.cycles_total;
+
+    sync_gpu_irq(machine);
+    sync_cdrom_irq(machine);
+    machine->bus.immediate = false;
+    interrupts_update_cpu(&machine->interrupts, &machine->cpu);
+}
+
+static void machine_service_due(Machine* machine, MachineDeadlines deadlines) {
+    u64 now = machine->cpu.cycles_total;
+    if (deadlines.gpu <= now) {
+        machine_service_gpu(machine);
+    }
+    if (deadlines.slow <= now) {
+        machine_service_slow(machine);
+    }
+    if (deadlines.dma <= now) {
+        machine_service_dma(machine);
+    }
+    if (deadlines.spu <= now) {
+        machine_service_spu(machine);
+    }
+    sync_gpu_irq(machine);
+    sync_cdrom_irq(machine);
+    interrupts_update_cpu(&machine->interrupts, &machine->cpu);
+}
+
+u64 machine_run(Machine* machine, u64 cycle_limit, bool stop_on_frame) {
+    CHECK(machine);
+
+    // Switching from precise stepping means the device cursors are stale.
+    // Start a fresh scheduled session at the current cycle.
+    if (!machine->scheduler_started) {
+        // Flush the precise path's residual timer batch before resyncing, or
+        // those sub-32 owed cycles would be skipped.
+        if (machine->device_cycles > 0) {
+            raise_timer_interrupts(machine, machine->device_cycles,
+                                   machine->device_hblank_ticks);
+            machine->device_cycles = 0;
+            machine->device_hblank_ticks = 0;
+        }
+        u64 now = machine->cpu.cycles_total;
+        machine->gpu_last_cycle = now;
+        machine->slow_last_cycle = now;
+        machine->dma_last_cycle = now;
+        machine->spu_last_cycle = now;
+        machine->hblank_cursor = machine->gpu.hblank_count;
+        machine->scheduler_started = true;
+    }
+
+    u64 start = machine->cpu.cycles_total;
+    u64 end = start + cycle_limit;
+    CpuWatch watch{machine->watch_pc, machine->watch_count, &machine->watch_ack};
+
+    for (;;) {
+        u64 now = machine->cpu.cycles_total;
+        if (now >= end) {
+            break;
+        }
+
+        MachineDeadlines deadlines = machine_deadlines(machine);
+        u64 target = deadlines.gpu;
+        if (deadlines.slow < target) {
+            target = deadlines.slow;
+        }
+        if (deadlines.dma < target) {
+            target = deadlines.dma;
+        }
+        if (deadlines.spu < target) {
+            target = deadlines.spu;
+        }
+        if (end < target) {
+            target = end;
+        }
+
+        CpuRunStop stop =
+            cpu_run_until(&machine->cpu, &machine->bus, &machine->cache, target, watch);
+        if (stop == CpuRunStop::WatchPc) {
+            // A watch stop is an observation boundary, not a device boundary.
+            // Service any deadline the CPU has already passed so frequent
+            // observation PCs (the BIOS TTY sites) cannot starve the GPU.
+            machine_service_due(machine, machine_deadlines(machine));
+            break;
+        }
+        if (stop == CpuRunStop::Immediate) {
+            machine_service_immediate(machine);
+            if (stop_on_frame && machine->gpu.frame_ready) {
+                break;
+            }
+            continue;
+        }
+
+        machine_service_due(machine, deadlines);
+        if (stop_on_frame && machine->gpu.frame_ready) {
+            break;
+        }
+    }
+    return machine->cpu.cycles_total - start;
 }

@@ -77,6 +77,7 @@ static void bus_rebuild_costs(Bus* bus) {
 }
 
 static void bus_rebuild_pages(Bus* bus) {
+    bus->code_generation++;
     mem_zero(bus->read_page, (iz)sizeof(u8*) * BUS_PAGE_COUNT);
     mem_zero(bus->write_page, (iz)sizeof(u8*) * BUS_PAGE_COUNT);
 
@@ -302,7 +303,11 @@ static void dispatch_write(Region* region, u32 paddr, u32 value, u32 width) {
 template <u32 Width>
 static void bus_write_slow(Bus* bus, u32 addr, u32 value) {
     if (addr == 0xFFFE0130u) {
+        // FlushCache writes the cache-control register; treat the write as the
+        // guest's code-coherency point. ps1_docs/kernelbios/file-execute-and-flush-cache.md
         bus->cache_control = value;
+        bus->code_generation++;
+        bus->immediate = true;
         return;
     }
     if (addr >= 0xC0000000) {
@@ -320,6 +325,10 @@ static void bus_write_slow(Bus* bus, u32 addr, u32 value) {
 
     Region* region = find_region(bus, paddr);
     if (region) {
+        // Device registers are outside RAM and the scratchpad, so a write can
+        // change a device state the next instruction may poll. Let the block
+        // runner stop after this store.
+        bus->immediate = true;
         dispatch_write(region, paddr, value, Width);
         return;
     }
@@ -350,6 +359,25 @@ u32 bus_fetch32(Bus* bus, u32 addr) {
         return load_value<4>(page + (addr & BUS_PAGE_MASK));
     }
     return bus_fetch_slow(bus, addr);
+}
+
+bool bus_fetch_is_ram(Bus const* bus, u32 addr) {
+    CHECK(bus);
+    if ((addr & 3u) != 0) {
+        return false;
+    }
+    u8* page = bus->read_page[addr >> BUS_PAGE_SHIFT];
+    uz begin = (uz)bus->ram;
+    uz end = (uz)(bus->ram + BUS_RAM_SIZE);
+    uz value = (uz)page;
+    if (page == nullptr || value < begin || value >= end) {
+        return false;
+    }
+
+    // The kernel patches exception handlers and other low-RAM code without
+    // always flushing the code cache, unlike loaded executables. Do not cache
+    // the first 64 KiB of RAM through any alias. ps1_docs/cpu/cpuspecifications.md
+    return value - begin >= 0x10000u;
 }
 
 void bus_write8(Bus* bus, u32 addr, u32 value) { bus_write<1>(bus, addr, value & 0xFF); }
