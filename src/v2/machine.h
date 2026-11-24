@@ -8,6 +8,7 @@
 #include "dma.h"
 #include "gpu.h"
 #include "interrupts.h"
+#include "mdec.h"
 #include "pad.h"
 #include "sio0.h"
 #include "spu.h"
@@ -75,6 +76,7 @@ struct Machine {
     Timers timers;
     Sio0 sio0;
     Spu spu;
+    Mdec mdec;
     SpuClock spu_clock;
     u32 timer_irq_levels;
     u32 device_cycles; // cycles the devices have not consumed yet

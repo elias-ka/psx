@@ -514,6 +514,26 @@ int main(int argc, char** argv) {
                 return 1;
             }
         }
+    } else if (disc.present) {
+        // No host EXE: take the executable named by the disc's SYSTEM.CNF at the
+        // same hook. The BIOS still runs, so the SCE logo and kernel are real.
+        Str boot_data;
+        Str boot_name;
+        Str boot_error;
+        if (!disc_boot_exe(&disc, persistent, &boot_data, &boot_name, &boot_error)) {
+            std::println(stderr, "disc boot: {}",
+                         std::string_view((char const*)boot_error.data, (size_t)boot_error.len));
+            return 1;
+        }
+        sideload.exe_data = boot_data;
+        std::println("disc boot: {}",
+                     std::string_view((char const*)boot_name.data, (size_t)boot_name.len));
+        sideload.pending = bios_data.len > 0;
+        if (sideload.pending) {
+            std::println("disc boots after BIOS");
+        } else if (!apply_sideload(machine, sideload.exe_data)) {
+            return 1;
+        }
     } else {
         std::println("loaded BIOS: {}", options.bios);
     }

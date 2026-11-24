@@ -925,6 +925,295 @@ static void test_disc_cue() {
     std::remove(iso_path);
 }
 
+static iz cstr_len(char const* text) {
+    iz len = 0;
+    while (text[len] != '\0') {
+        len++;
+    }
+    return len;
+}
+
+static void iso_put_le32(u8* p, u32 value) {
+    p[0] = (u8)value;
+    p[1] = (u8)(value >> 8);
+    p[2] = (u8)(value >> 16);
+    p[3] = (u8)(value >> 24);
+}
+
+static iz iso_record(u8* dst, u8 const* name, u8 name_len, u32 lba, u32 size, u8 flags) {
+    iz len = 33 + (iz)name_len;
+    len += len & 1;
+    mem_zero(dst, len);
+    dst[0] = (u8)len;
+    iso_put_le32(dst + 2, lba);
+    iso_put_le32(dst + 6, lba);
+    iso_put_le32(dst + 10, size);
+    iso_put_le32(dst + 14, size);
+    dst[25] = flags;
+    dst[28] = 1;
+    dst[29] = 0;
+    dst[32] = name_len;
+    mem_copy(dst + 33, name, (iz)name_len);
+    return len;
+}
+
+// Minimal ISO9660 image with a primary volume descriptor, one root directory,
+// SYSTEM.CNF, and a stub PS-X EXE.
+static bool write_disc_boot_image(char const* path, char const* config, bool include_config) {
+    constexpr u32 ROOT_LBA = 20;
+    constexpr u32 CNF_LBA = 21;
+    constexpr u32 EXE_LBA = 22;
+    constexpr u32 SECTOR_COUNT = 23;
+    constexpr u32 EXE_SIZE = 64;
+    iz config_len = cstr_len(config);
+    if (config_len >= DISC_USER_DATA_SIZE) {
+        return false;
+    }
+
+    std::FILE* file = std::fopen(path, "wb");
+    if (!file) {
+        return false;
+    }
+    bool ok = true;
+    u8 sector[DISC_USER_DATA_SIZE];
+    for (u32 lba = 0; lba < SECTOR_COUNT && ok; lba++) {
+        mem_zero(sector, (iz)sizeof(sector));
+        if (lba == 16) {
+            sector[0] = 1;
+            mem_copy(sector + 1, "CD001", 5);
+            sector[6] = 1;
+            static u8 const root_name[1] = {0};
+            iso_record(sector + 156, root_name, 1, ROOT_LBA, DISC_USER_DATA_SIZE, 0x02);
+        } else if (lba == 17) {
+            sector[0] = 255;
+            mem_copy(sector + 1, "CD001", 5);
+            sector[6] = 1;
+        } else if (lba == ROOT_LBA) {
+            static u8 const dot[1] = {0};
+            static u8 const dotdot[1] = {1};
+            iz pos = 0;
+            pos += iso_record(sector + pos, dot, 1, ROOT_LBA, DISC_USER_DATA_SIZE, 0x02);
+            pos += iso_record(sector + pos, dotdot, 1, ROOT_LBA, DISC_USER_DATA_SIZE, 0x02);
+            if (include_config) {
+                pos += iso_record(sector + pos, (u8 const*)"SYSTEM.CNF;1", 12, CNF_LBA,
+                                  (u32)config_len, 0);
+            }
+            iso_record(sector + pos, (u8 const*)"SLUS_000.67;1", 13, EXE_LBA, EXE_SIZE, 0);
+        } else if (lba == CNF_LBA && include_config) {
+            mem_copy(sector, config, config_len);
+        } else if (lba == EXE_LBA) {
+            mem_copy(sector, "PS-X EXE", 8);
+        }
+        ok = std::fwrite(sector, 1, sizeof(sector), file) == sizeof(sector);
+    }
+    std::fclose(file);
+    return ok;
+}
+
+static void test_disc_boot_exe() {
+    char const* path = "psx2_disc_boot.iso";
+    Disc disc{};
+    Str error;
+
+    check(write_disc_boot_image(path, "BOOT = cdrom:\\slus_000.67;1\nTCB = 4\n", true),
+          "write disc boot image");
+    check(disc_load(&disc, str_from_cstr(path), DiscRegion::America, &error),
+          "disc boot image loads");
+    Arena* arena = arena_create(1 << 20);
+    Str data;
+    Str name;
+    check(disc_boot_exe(&disc, arena, &data, &name, &error), "disc boot executable found");
+    check(data.len == 64 && memcmp(data.data, "PS-X EXE", 8) == 0, "disc boot bytes");
+    check(str_equal_fold(name, str_from_cstr("slus_000.67")), "disc boot name normalized");
+    arena_destroy(arena);
+    disc_unload(&disc);
+
+    check(write_disc_boot_image(path, "BOOT = cdrom:\\NOPE.EXE;1\n", true),
+          "write missing exe image");
+    check(disc_load(&disc, str_from_cstr(path), DiscRegion::America, &error),
+          "missing exe image loads");
+    arena = arena_create(1 << 20);
+    check(!disc_boot_exe(&disc, arena, &data, &name, &error), "missing disc boot exe rejected");
+    check(error.len > 0, "missing exe diagnostic");
+    arena_destroy(arena);
+    disc_unload(&disc);
+
+    check(write_disc_boot_image(path, "TCB = 4\n", true), "write no boot line image");
+    check(disc_load(&disc, str_from_cstr(path), DiscRegion::America, &error),
+          "no boot line image loads");
+    arena = arena_create(1 << 20);
+    check(!disc_boot_exe(&disc, arena, &data, &name, &error), "no boot line rejected");
+    arena_destroy(arena);
+    disc_unload(&disc);
+
+    check(write_disc_boot_image(path, "", false), "write no config image");
+    check(disc_load(&disc, str_from_cstr(path), DiscRegion::America, &error),
+          "no config image loads");
+    arena = arena_create(1 << 20);
+    check(!disc_boot_exe(&disc, arena, &data, &name, &error), "missing SYSTEM.CNF rejected");
+    arena_destroy(arena);
+    disc_unload(&disc);
+
+    std::remove(path);
+}
+
+static u16 const MDEC_STANDARD_SCALE[64] = {
+    0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82,
+    0x7D8A, 0x6A6D, 0x471C, 0x18F8, 0xE707, 0xB8E3, 0x9592, 0x8275,
+    0x7641, 0x30FB, 0xCF04, 0x89BE, 0x89BE, 0xCF04, 0x30FB, 0x7641,
+    0x6A6D, 0xE707, 0x8275, 0xB8E3, 0x471C, 0x7D8A, 0x18F8, 0x9592,
+    0x5A82, 0xA57D, 0xA57D, 0x5A82, 0x5A82, 0xA57D, 0xA57D, 0x5A82,
+    0x471C, 0x8275, 0x18F8, 0x6A6D, 0x9592, 0xE707, 0x7D8A, 0xB8E3,
+    0x30FB, 0x89BE, 0x7641, 0xCF04, 0xCF04, 0x7641, 0x89BE, 0x30FB,
+    0x18F8, 0xB8E3, 0x6A6D, 0x8275, 0x7D8A, 0x9592, 0x471C, 0xE707,
+};
+
+static void mdec_load_tables(Machine* machine) {
+    u32 quant[32];
+    for (u32 i = 0; i < 32; i++) {
+        quant[i] = 0x10101010u;
+    }
+    bus_write32(&machine->bus, MDEC_BASE, (2u << 29) | 1u);
+    for (u32 i = 0; i < 32; i++) {
+        bus_write32(&machine->bus, MDEC_BASE, quant[i]);
+    }
+
+    u32 scale[32];
+    for (u32 i = 0; i < 32; i++) {
+        scale[i] = (u32)MDEC_STANDARD_SCALE[i * 2] |
+                   ((u32)MDEC_STANDARD_SCALE[i * 2 + 1] << 16);
+    }
+    bus_write32(&machine->bus, MDEC_BASE, 3u << 29);
+    for (u32 i = 0; i < 32; i++) {
+        bus_write32(&machine->bus, MDEC_BASE, scale[i]);
+    }
+}
+
+static void test_mdec_registers() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+
+    check(bus_read32(&machine->bus, MDEC_BASE + 4) == 0x80040000u, "mdec reset status");
+
+    bus_write32(&machine->bus, MDEC_BASE, (1u << 29) | (2u << 27) | 6u);
+    u32 status = bus_read32(&machine->bus, MDEC_BASE + 4);
+    check(((status >> 25) & 3u) == 2u, "mdec depth reflected");
+    check((status & 0xFFFFu) == 5u, "mdec remaining words");
+    check((status & (1u << 29)) != 0, "mdec busy");
+
+    for (u32 i = 0; i < 6; i++) {
+        bus_write32(&machine->bus, MDEC_BASE, 0);
+    }
+    status = bus_read32(&machine->bus, MDEC_BASE + 4);
+    check((status & (1u << 29)) == 0, "mdec not busy after parameters");
+
+    arena_destroy(arena);
+}
+
+static void test_mdec_flat_macroblock() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    mdec_load_tables(machine);
+
+    u32 stream[6] = {
+        0xFE000000u, 0xFE000000u, 0xFE0001FFu,
+        0xFE0001FFu, 0xFE0001FFu, 0xFE0001FFu,
+    };
+    bus_write32(&machine->bus, MDEC_BASE, (1u << 29) | (2u << 27) | 6u);
+    for (u32 i = 0; i < 6; i++) {
+        bus_write32(&machine->bus, MDEC_BASE, stream[i]);
+    }
+
+    u32 status = bus_read32(&machine->bus, MDEC_BASE + 4);
+    check((status & (1u << 31)) == 0, "mdec output available");
+
+    u32 words[192];
+    for (u32 i = 0; i < 192; i++) {
+        words[i] = bus_read32(&machine->bus, MDEC_BASE);
+    }
+    u32 nonwhite = 0;
+    for (u32 i = 0; i < 192; i++) {
+        if (words[i] != 0xFFFFFFFFu) {
+            nonwhite++;
+        }
+    }
+    check(nonwhite == 0, "mdec flat 24bpp white");
+    check((bus_read32(&machine->bus, MDEC_BASE + 4) & (1u << 31)) != 0,
+          "mdec output empty after read");
+
+    // 15bpp, unsigned, bit 15 set: each 16-bit pixel is FFFFh.
+    bus_write32(&machine->bus, MDEC_BASE,
+                (1u << 29) | (3u << 27) | (1u << 25) | 6u);
+    for (u32 i = 0; i < 6; i++) {
+        bus_write32(&machine->bus, MDEC_BASE, stream[i]);
+    }
+    bool white15 = true;
+    u32 first15 = bus_read32(&machine->bus, MDEC_BASE);
+    if (first15 != 0xFFFFFFFFu) {
+        white15 = false;
+    }
+    for (u32 i = 1; i < 128; i++) {
+        if (bus_read32(&machine->bus, MDEC_BASE) != 0xFFFFFFFFu) {
+            white15 = false;
+        }
+    }
+    check(white15, "mdec flat 15bpp white");
+
+    arena_destroy(arena);
+}
+
+static void test_mdec_dma() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    mdec_load_tables(machine);
+
+    u32 const stream_addr = 0x00100000;
+    u32 const output_addr = 0x00101000;
+    u32 stream[6] = {
+        0xFE000000u, 0xFE000000u, 0xFE0001FFu,
+        0xFE0001FFu, 0xFE0001FFu, 0xFE0001FFu,
+    };
+    for (u32 i = 0; i < 6; i++) {
+        bus_write32(&machine->bus, stream_addr + i * 4, stream[i]);
+        bus_write32(&machine->bus, output_addr + i * 4, 0);
+    }
+
+    // Enable every channel in DPCR.
+    bus_write32(&machine->bus, DMA_BASE + DMA_DPCR_OFFSET, 0x7FFFFFFFu);
+
+    bus_write32(&machine->bus, MDEC_BASE, (1u << 29) | (2u << 27) | 6u);
+
+    bus_write32(&machine->bus, DMA_BASE + DMA_CHANNEL_MDEC_IN * DMA_CHANNEL_STRIDE, stream_addr);
+    bus_write32(&machine->bus, DMA_BASE + DMA_CHANNEL_MDEC_IN * DMA_CHANNEL_STRIDE + 4,
+                (1u << 16) | 6u);
+    bus_write32(&machine->bus, DMA_BASE + DMA_CHANNEL_MDEC_IN * DMA_CHANNEL_STRIDE + 8,
+                (1u << 24) | (1u << 9) | 1u);
+    dma_run_pending(machine);
+
+    check((bus_read32(&machine->bus, MDEC_BASE + 4) & (1u << 31)) == 0,
+          "mdec dma in produced output");
+
+    bus_write32(&machine->bus, DMA_BASE + DMA_CHANNEL_MDEC_OUT * DMA_CHANNEL_STRIDE,
+                output_addr);
+    bus_write32(&machine->bus, DMA_BASE + DMA_CHANNEL_MDEC_OUT * DMA_CHANNEL_STRIDE + 4,
+                (1u << 16) | 192u);
+    bus_write32(&machine->bus, DMA_BASE + DMA_CHANNEL_MDEC_OUT * DMA_CHANNEL_STRIDE + 8,
+                (1u << 24) | (1u << 9));
+    dma_run_pending(machine);
+
+    bool white = true;
+    for (u32 i = 0; i < 192; i++) {
+        if (bus_read32(&machine->bus, output_addr + i * 4) != 0xFFFFFFFFu) {
+            white = false;
+        }
+    }
+    check(white, "mdec dma out wrote the frame");
+    check((bus_read32(&machine->bus, DMA_BASE + DMA_DPCR_OFFSET) & (1u << 3)) != 0,
+          "mdec in channel enabled");
+
+    arena_destroy(arena);
+}
+
 static void test_disc_sector() {
     u8 raw[DISC_SECTOR_SIZE];
     for (u32 i = 0; i < DISC_SECTOR_SIZE; i++) {
@@ -2136,6 +2425,10 @@ int main() {
     test_load_completes_on_interrupt();
     test_disc_msf();
     test_disc_cue();
+    test_disc_boot_exe();
+    test_mdec_registers();
+    test_mdec_flat_macroblock();
+    test_mdec_dma();
     test_disc_sector();
     test_disc_position_region();
     test_cdrom_registers();

@@ -16,6 +16,8 @@ enum : u32 {
     DMA_CHANNEL_CDROM = 3,
     DMA_CHANNEL_SPU = 4,
     DMA_CHANNEL_OTC = 6,
+    DMA_CHANNEL_MDEC_IN = 0,
+    DMA_CHANNEL_MDEC_OUT = 1,
     DMA_CHCR_START = 1u << 24,
     DMA_CHCR_FORCE = 1u << 28,
     DMA_DICR_BUS_ERROR = 1u << 15,

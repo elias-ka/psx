@@ -96,6 +96,23 @@ static void machine_spu_write(void* ctx, u32 offset, u32 value, u32 width) {
     spu_write((Spu*)ctx, offset, value, width);
 }
 
+static u32 machine_mdec_read(void* ctx, u32 offset, u32 width) {
+    Mdec* mdec = (Mdec*)ctx;
+    u32 value = mdec_read(mdec, offset & ~3u);
+    u32 shift = (offset & 3u) * 8u;
+    if (width >= 4) {
+        return value;
+    }
+    u32 mask = (1u << (width * 8u)) - 1u;
+    return (value >> shift) & mask;
+}
+
+static void machine_mdec_write(void* ctx, u32 offset, u32 value, u32 width) {
+    if (width == 4) {
+        mdec_write((Mdec*)ctx, offset, value);
+    }
+}
+
 static u32 machine_dma_read(void* ctx, u32 offset, u32 width) {
     Machine* machine = (Machine*)ctx;
     return dma_read(&machine->dma, offset, width);
@@ -120,6 +137,8 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     u16* vram = push_array(persistent, u16, GPU_VRAM_PIXELS);
     u8* card_data = push_array(persistent, u8, MEMORY_CARD_SIZE);
     u8* spu_ram = push_array(persistent, u8, SPU_RAM_SIZE);
+    u32* mdec_input = push_array(persistent, u32, MDEC_INPUT_WORDS);
+    u8* mdec_output = push_array(persistent, u8, MDEC_OUTPUT_BYTES);
 
     if (config.bios && config.bios_len > 0) {
         iz copy_len = config.bios_len < (iz)BUS_BIOS_SIZE ? config.bios_len : (iz)BUS_BIOS_SIZE;
@@ -140,6 +159,8 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     // over that block's 32-bit lane dispatch. ps1_docs/spu/…
     CHECK(bus_register(&machine->bus, SPU_BASE, SPU_SIZE, machine_spu_read, machine_spu_write,
                        &machine->spu, RegionKind::Sbus16));
+    CHECK(bus_register(&machine->bus, MDEC_BASE, MDEC_SIZE, machine_mdec_read, machine_mdec_write,
+                       &machine->mdec, RegionKind::OnDie));
     CHECK(bus_register(&machine->bus, 0x1F801000, 0x1000, machine_io_read, machine_io_write,
                        machine, RegionKind::OnDie));
     CHECK(bus_register(&machine->bus, 0x1F802000, 0x2000, machine_dummy_read, machine_dummy_write,
@@ -163,6 +184,7 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     machine->cdrom.trace = config.trace_cd;
     spu_init(&machine->spu, spu_ram, config.audio_sink);
     machine->spu_clock = SpuClock::Cycle;
+    mdec_init(&machine->mdec, mdec_input, mdec_output);
     cpu_reset(&machine->cpu);
     machine_add_watch_pc(machine, MACHINE_SIDELOAD_HOOK);
     // The TTY poller matches physical offsets A0h/B0h, so every fetch alias of
@@ -224,6 +246,7 @@ void machine_reset(Machine* machine) {
     cpu_reset(&machine->cpu);
     gpu_reset(&machine->gpu);
     spu_reset(&machine->spu);
+    mdec_reset(&machine->mdec);
     machine->gpu_last_cycle = 0;
     machine->slow_last_cycle = 0;
     machine->dma_last_cycle = 0;

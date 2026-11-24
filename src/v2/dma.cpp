@@ -112,7 +112,8 @@ bool dma_write(Dma* dma, u32 offset, u32 value, u32 width) {
             } else {
                 ch->chcr = value;
                 if (channel == DMA_CHANNEL_GPU || channel == DMA_CHANNEL_CDROM ||
-                    channel == DMA_CHANNEL_SPU) {
+                    channel == DMA_CHANNEL_SPU || channel == DMA_CHANNEL_MDEC_IN ||
+                    channel == DMA_CHANNEL_MDEC_OUT) {
                     if ((ch->chcr & DMA_CHCR_START) != 0) {
                         dma->pending_mask |= 1u << channel;
                     } else {
@@ -524,6 +525,66 @@ static void dma_run_spu(Machine* machine) {
     dma->delay_active = true;
 }
 
+static u64 dma_block_words(DmaChannel const* ch) {
+    u32 sync = (ch->chcr & DMA_CHCR_SYNC_MASK) >> DMA_CHCR_SYNC_SHIFT;
+    u32 blocks = (ch->bcr >> 16) & 0xFFFFu;
+    u32 block_size = ch->bcr & 0xFFFFu;
+    if (sync == 0) {
+        block_size = ch->bcr & 0xFFFFu;
+        if (block_size == 0) {
+            block_size = 0x10000;
+        }
+        blocks = 1;
+    } else {
+        if (blocks == 0) {
+            blocks = 0x10000;
+        }
+        if (block_size == 0) {
+            block_size = 0x10000;
+        }
+    }
+    return (u64)blocks * block_size;
+}
+
+static void dma_run_mdec(Machine* machine, bool to_device) {
+    u32 channel = to_device ? DMA_CHANNEL_MDEC_IN : DMA_CHANNEL_MDEC_OUT;
+    DmaChannel* ch = &machine->dma.channel[channel];
+    u32 sync = (ch->chcr & DMA_CHCR_SYNC_MASK) >> DMA_CHCR_SYNC_SHIFT;
+    u64 word_count = dma_block_words(ch);
+
+    u32 addr = ch->madr & 0x00FFFFFFu;
+    u32 words = 0;
+    bool bus_error = false;
+    for (u64 i = 0; i < word_count; i++) {
+        if (!dma_address_in_ram(machine, addr)) {
+            bus_error = true;
+            break;
+        }
+        if (to_device) {
+            u32 word = bus_read32(&machine->bus, addr);
+            if (machine->bus.fault) {
+                bus_error = true;
+                break;
+            }
+            mdec_write(&machine->mdec, 0, word);
+        } else {
+            u32 word = mdec_read(&machine->mdec, 0);
+            bus_write32(&machine->bus, addr, word);
+            if (machine->bus.fault) {
+                bus_error = true;
+                break;
+            }
+        }
+        addr = (addr + 4u) & 0x00FFFFFFu;
+        words++;
+    }
+
+    if (sync == 1) {
+        ch->madr = addr;
+    }
+    dma_finish_channel(machine, channel, bus_error, words);
+}
+
 void dma_run_pending(Machine* machine) {
     CHECK(machine);
     Dma* dma = &machine->dma;
@@ -547,6 +608,10 @@ void dma_run_pending(Machine* machine) {
             dma_run_cdrom(machine);
         } else if (channel == DMA_CHANNEL_SPU) {
             dma_run_spu(machine);
+        } else if (channel == DMA_CHANNEL_MDEC_IN) {
+            dma_run_mdec(machine, true);
+        } else if (channel == DMA_CHANNEL_MDEC_OUT) {
+            dma_run_mdec(machine, false);
         } else {
             dma->pending_mask &= ~(1u << channel);
         }
