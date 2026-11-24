@@ -203,6 +203,7 @@ void usage(char const* program) {    std::println("Usage: {} --bios <path> [--ma
     std::println("  --budget N        emulated-cycle budget per test (default {})",
                  HARNESS_DEFAULT_BUDGET);
     std::println("  --dump-wav DIR    write each capture as a 44.1 kHz stereo WAV");
+    std::println("  --host-clock      drive the SPU from a synthetic 44.1 kHz consumer");
 }
 
 struct Options {
@@ -210,6 +211,7 @@ struct Options {
     char const* manifest = "roms/tests/spu_audio_tests.txt";
     char const* dump_dir = nullptr;
     u32 budget = HARNESS_DEFAULT_BUDGET;
+    bool host_clock = false;
     Str test_names[32];
     iz test_count = 0;
 };
@@ -229,7 +231,7 @@ f64 seconds_since(Clock start) {
 }
 
 bool run_test(TestHarness* harness, Capture* capture, AudioTest const* entry, Str manifest_base,
-              char const* dump_dir, TestTiming* timing) {
+              char const* dump_dir, TestTiming* timing, bool host_clock) {
     Machine* machine = harness->machine;
 
     std::print("[{}] ", entry->name);
@@ -245,6 +247,7 @@ bool run_test(TestHarness* harness, Capture* capture, AudioTest const* entry, St
     capture->overflow = false;
     tty_reset(&harness->tty);
     machine_reset(machine);
+    machine_set_spu_clock(machine, SpuClock::Cycle);
 
     Clock boot_start = os_time_ns();
     if (!harness_boot_bios(harness)) {
@@ -270,12 +273,26 @@ bool run_test(TestHarness* harness, Capture* capture, AudioTest const* entry, St
 
     // Capture a fixed amount of audio instead of waiting for a TTY marker:
     // these demos loop forever and report nothing through the BIOS console.
+    if (host_clock) {
+        machine_set_spu_clock(machine, SpuClock::Host);
+    }
+
     Clock capture_start = os_time_ns();
     iz target = (iz)entry->frames * 2;
     u64 start = machine->cpu.cycles_total;
+    u32 delivered = 0;
     while (machine->cpu.cycles_total - start < harness->cycle_budget) {
         u64 remaining = harness->cycle_budget - (machine->cpu.cycles_total - start);
         machine_run(machine, remaining < 4096 ? remaining : 4096, false);
+        if (host_clock) {
+            // The synthetic device consumes one frame per 768 emulated cycles,
+            // so production follows time rather than the field cadence.
+            u32 consumed = (u32)((machine->cpu.cycles_total - start) / SPU_SAMPLE_CYCLES);
+            if (consumed > delivered) {
+                machine_audio_sync(machine, consumed - delivered);
+                delivered = consumed;
+            }
+        }
         if (capture->len >= target) {
             break;
         }
@@ -316,9 +333,10 @@ bool run_test(TestHarness* harness, Capture* capture, AudioTest const* entry, St
                        ? timing->emulated_seconds / timing->capture_seconds
                        : 0.0;
         std::println("PASS (frames={} rms={:.1f} peak={} clipped={} emulated={:.3f}s "
-                     "boot={:.2f}s capture={:.2f}s rate={:.2f}x)",
+                     "boot={:.2f}s capture={:.2f}s rate={:.2f}x clock={})",
                      stats.frames, stats.rms, stats.peak, stats.clipped,
-                     timing->emulated_seconds, timing->boot_seconds, timing->capture_seconds, rate);
+                     timing->emulated_seconds, timing->boot_seconds, timing->capture_seconds, rate,
+                     host_clock ? "host" : "cycle");
     }
     if (!ok && harness->tty.len > 0) {
         std::println(stderr, "  tty: {}",
@@ -342,6 +360,8 @@ int main(int argc, char** argv) {
             options.budget = (u32)std::strtoul(argv[++i], nullptr, 10);
         } else if (arg == "--dump-wav" && i + 1 < argc) {
             options.dump_dir = argv[++i];
+        } else if (arg == "--host-clock") {
+            options.host_clock = true;
         } else if (arg == "--help" || arg == "-h") {
             usage(argv[0]);
             return 0;
@@ -424,7 +444,8 @@ int main(int argc, char** argv) {
         }
         ran++;
         TestTiming timing{};
-        if (run_test(&harness, &capture, entry, manifest_base, options.dump_dir, &timing)) {
+        if (run_test(&harness, &capture, entry, manifest_base, options.dump_dir, &timing,
+                     options.host_clock)) {
             passed++;
             emulated_total += timing.emulated_seconds;
             capture_total += timing.capture_seconds;

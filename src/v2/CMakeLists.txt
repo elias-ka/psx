@@ -177,6 +177,11 @@ if(BUILD_TESTING)
             --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/spu_audio_tests.txt"
             --budget 400000000)
+        add_test(NAME psx2_spu_host_clock COMMAND psx2_test_spu
+            --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
+            --manifest "${CMAKE_SOURCE_DIR}/roms/tests/spu_audio_tests.txt"
+            --budget 400000000
+            --host-clock)
     endif()
     add_test(NAME psx2_test_spu_help COMMAND psx2_test_spu --help)
 endif()

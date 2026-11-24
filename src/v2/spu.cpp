@@ -561,6 +561,12 @@ void spu_step(Spu* spu, u32 cycles) {
     }
 }
 
+void spu_advance_frames(Spu* spu, u32 frames) {
+    CHECK(spu);
+    spu_step(spu, frames * SPU_SAMPLE_CYCLES);
+    spu_flush(spu);
+}
+
 u32 spu_next_sample_cycles(Spu const* spu) {
     CHECK(spu);
     u32 remainder = spu->cycle_accum % SPU_SAMPLE_CYCLES;

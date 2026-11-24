@@ -17,6 +17,20 @@ struct Frontend {
     Gpu const* gpu;
     u32 output_width;
     u32 output_height;
+
+    // Queue health for `--audio-stats`. Zero-filled until the device opens.
+    u32 audio_min_queued;
+    u32 audio_max_queued;
+    u64 audio_frames;
+    u32 audio_empty_pushes;
+    u32 audio_trims;
+    u32 audio_trimmed_frames;
+    u64 audio_requests;
+    u64 audio_requested_frames;
+    char const* audio_driver;
+    int audio_device_rate;
+    bool audio_primed;
+    bool audio_stats;
 };
 
 // SDL converts from the SPU's 44.1 kHz to whatever the device runs at, so the
@@ -24,31 +38,52 @@ struct Frontend {
 static constexpr u32 FRONTEND_AUDIO_RATE = 44100;
 static constexpr u32 FRONTEND_AUDIO_CHANNELS = 2;
 
-// Roughly four field periods of queued audio (~93 ms). Beyond this the host
-// clock has drifted far enough from the audio device clock that latency would
-// grow without bound; the queue is trimmed back to about one field.
-static constexpr int FRONTEND_AUDIO_MAX_QUEUED = 16 * 1024;
-static constexpr int FRONTEND_AUDIO_TARGET_QUEUED = 4 * 1024;
-static constexpr int FRONTEND_AUDIO_FRAME_BYTES =
-    (int)(FRONTEND_AUDIO_CHANNELS * sizeof(s16));
+// Three NTSC fields (~50 ms) of cushion. The producer is the emulation thread,
+// so the target has to cover one slow field; a two-field target underruns when
+// a field takes longer than 33 ms. The maximum bounds latency and trim work.
+static constexpr u32 FRONTEND_AUDIO_TARGET_FRAMES = 2205;
+static constexpr u32 FRONTEND_AUDIO_MAX_FRAMES = 4410;
+static constexpr u32 FRONTEND_AUDIO_FRAME_BYTES =
+    FRONTEND_AUDIO_CHANNELS * (u32)sizeof(s16);
 
-// Prefills enough silence that the first field cannot underrun the device.
-static constexpr u32 FRONTEND_AUDIO_PREFILL_BLOCKS = 4;
+static u32 frontend_audio_queued(Frontend* frontend) {
+    if (!frontend || !frontend->audio) {
+        return 0;
+    }
+    int bytes = SDL_GetAudioStreamQueued(frontend->audio);
+    return bytes > 0 ? (u32)bytes / FRONTEND_AUDIO_FRAME_BYTES : 0;
+}
+
+static u32 frontend_audio_queued_query(void* ctx) {
+    return frontend_audio_queued((Frontend*)ctx);
+}
 
 // Discards the oldest queued audio instead of resetting the stream. A whole
 // stream reset produces a discontinuity in every queued sample at once; a
 // single short gap at the queue head is far less audible.
-static void frontend_audio_trim(Frontend* frontend, int queued) {
-    int discard = queued - FRONTEND_AUDIO_TARGET_QUEUED;
-    discard -= discard % FRONTEND_AUDIO_FRAME_BYTES;
+static void frontend_audio_trim(Frontend* frontend, u32 queued_frames) {
+    if (queued_frames <= FRONTEND_AUDIO_TARGET_FRAMES) {
+        return;
+    }
+    u32 discard = queued_frames - FRONTEND_AUDIO_TARGET_FRAMES;
     s16 scratch[256 * FRONTEND_AUDIO_CHANNELS];
     while (discard > 0) {
-        int chunk = discard < (int)sizeof(scratch) ? discard : (int)sizeof(scratch);
-        int got = SDL_GetAudioStreamData(frontend->audio, scratch, chunk);
+        u32 chunk_frames = discard < 256 ? discard : 256;
+        int got = SDL_GetAudioStreamData(frontend->audio, scratch,
+                                         (int)(chunk_frames * FRONTEND_AUDIO_FRAME_BYTES));
         if (got <= 0) {
             return;
         }
-        discard -= got;
+        u32 got_frames = (u32)got / FRONTEND_AUDIO_FRAME_BYTES;
+        if (got_frames == 0) {
+            return;
+        }
+        if (got_frames > discard) {
+            got_frames = discard;
+        }
+        discard -= got_frames;
+        frontend->audio_trimmed_frames += got_frames;
+        frontend->audio_trims++;
     }
 }
 
@@ -57,12 +92,57 @@ static void frontend_audio_push(void* ctx, s16 const* frames, u32 frame_count) {
     if (!frontend || !frontend->audio) {
         return;
     }
-    int queued = SDL_GetAudioStreamQueued(frontend->audio);
-    if (queued > FRONTEND_AUDIO_MAX_QUEUED) {
+
+    u32 queued = frontend_audio_queued(frontend);
+    if (queued > 0) {
+        frontend->audio_primed = true;
+    }
+    if (frontend->audio_primed) {
+        if (queued < frontend->audio_min_queued) {
+            frontend->audio_min_queued = queued;
+        }
+        if (queued == 0) {
+            frontend->audio_empty_pushes++;
+        }
+    }
+    if (queued > FRONTEND_AUDIO_MAX_FRAMES) {
         frontend_audio_trim(frontend, queued);
     }
+
     SDL_PutAudioStreamData(frontend->audio, frames,
-                           (int)(frame_count * FRONTEND_AUDIO_CHANNELS * (u32)sizeof(s16)));
+                           (int)(frame_count * FRONTEND_AUDIO_FRAME_BYTES));
+    frontend->audio_frames += frame_count;
+
+    queued = frontend_audio_queued(frontend);
+    if (queued > frontend->audio_max_queued) {
+        frontend->audio_max_queued = queued;
+    }
+}
+
+// Frames to generate before the next field: enough to return the queue to the
+// target, or zero when it is already there. Also enforces the latency ceiling.
+u32 frontend_audio_wanted(Frontend* frontend) {
+    if (!frontend || !frontend->audio) {
+        return 0;
+    }
+    u32 queued = frontend_audio_queued(frontend);
+    if (queued > FRONTEND_AUDIO_MAX_FRAMES) {
+        frontend_audio_trim(frontend, queued);
+        queued = frontend_audio_queued(frontend);
+    }
+    frontend->audio_requests++;
+    if (queued >= FRONTEND_AUDIO_TARGET_FRAMES) {
+        return 0;
+    }
+    u32 want = FRONTEND_AUDIO_TARGET_FRAMES - queued;
+    frontend->audio_requested_frames += want;
+    return want;
+}
+
+void frontend_audio_stats_enable(Frontend* frontend, bool enabled) {
+    if (frontend) {
+        frontend->audio_stats = enabled;
+    }
 }
 
 static void frontend_audio_open(Frontend* frontend, SpuAudioSink* sink) {
@@ -78,9 +158,24 @@ static void frontend_audio_open(Frontend* frontend, SpuAudioSink* sink) {
         return;
     }
 
+    frontend->audio_min_queued = ~0u;
+    frontend->audio_max_queued = 0;
+    frontend->audio_frames = 0;
+    frontend->audio_empty_pushes = 0;
+    frontend->audio_trims = 0;
+    frontend->audio_trimmed_frames = 0;
+    frontend->audio_requests = 0;
+    frontend->audio_requested_frames = 0;
+    frontend->audio_primed = false;
+
     static const s16 silence[SPU_STAGE_FRAMES * FRONTEND_AUDIO_CHANNELS] = {};
-    for (u32 i = 0; i < FRONTEND_AUDIO_PREFILL_BLOCKS; i++) {
-        SDL_PutAudioStreamData(frontend->audio, silence, (int)sizeof(silence));
+    static constexpr u32 CHUNK_FRAMES = SPU_STAGE_FRAMES;
+    u32 remaining = FRONTEND_AUDIO_TARGET_FRAMES;
+    while (remaining > 0) {
+        u32 chunk = remaining < CHUNK_FRAMES ? remaining : CHUNK_FRAMES;
+        SDL_PutAudioStreamData(frontend->audio, silence,
+                               (int)(chunk * FRONTEND_AUDIO_FRAME_BYTES));
+        remaining -= chunk;
     }
     if (!SDL_ResumeAudioStreamDevice(frontend->audio)) {
         std::println(stderr, "SDL_ResumeAudioStreamDevice failed: {}", SDL_GetError());
@@ -89,16 +184,34 @@ static void frontend_audio_open(Frontend* frontend, SpuAudioSink* sink) {
         return;
     }
 
+    frontend->audio_driver = SDL_GetCurrentAudioDriver();
+    SDL_AudioSpec device_spec{};
+    frontend->audio_device_rate =
+        SDL_GetAudioStreamFormat(frontend->audio, nullptr, &device_spec) ? (int)device_spec.freq : 0;
+
     frontend->sink = sink;
     sink->push = frontend_audio_push;
+    sink->queued = frontend_audio_queued_query;
     sink->ctx = frontend;
 }
 
 static void frontend_audio_close(Frontend* frontend) {
     if (frontend->sink) {
         frontend->sink->push = nullptr;
+        frontend->sink->queued = nullptr;
         frontend->sink->ctx = nullptr;
         frontend->sink = nullptr;
+    }
+    if (frontend->audio_stats && frontend->audio_frames > 0) {
+        u32 minimum = frontend->audio_min_queued == ~0u ? 0 : frontend->audio_min_queued;
+        std::println("audio: frames={} depth={}..{} target={} empty_pushes={} trims={} "
+                     "trimmed_frames={} requests={} requested_frames={} driver={} device_rate={}",
+                     frontend->audio_frames, minimum, frontend->audio_max_queued,
+                     FRONTEND_AUDIO_TARGET_FRAMES, frontend->audio_empty_pushes,
+                     frontend->audio_trims, frontend->audio_trimmed_frames,
+                     frontend->audio_requests, frontend->audio_requested_frames,
+                     frontend->audio_driver ? frontend->audio_driver : "none",
+                     frontend->audio_device_rate);
     }
     if (frontend->audio) {
         SDL_DestroyAudioStream(frontend->audio);

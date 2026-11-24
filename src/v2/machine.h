@@ -55,6 +55,14 @@ struct MachineProfile {
 
 u64 machine_profile_now_ns();
 
+// Sample-clock source. `Cycle` derives frames from CPU cycles and is the
+// default for headless runs and tests. `Host` produces frames only when the
+// frontend requests them, so audio follows the device instead of the field.
+enum class SpuClock : u8 {
+    Cycle = 0,
+    Host,
+};
+
 struct Machine {
     Arena* persistent;
     Bus bus;
@@ -67,6 +75,7 @@ struct Machine {
     Timers timers;
     Sio0 sio0;
     Spu spu;
+    SpuClock spu_clock;
     u32 timer_irq_levels;
     u32 device_cycles; // cycles the devices have not consumed yet
     u32 device_hblank_ticks; // hblank events owed to the batched devices
@@ -86,6 +95,15 @@ struct Machine {
 Machine* machine_create(Arena* persistent, MachineConfig const& config);
 void machine_reset(Machine* machine);
 u32 machine_step(Machine* machine);
+
+// Selects the SPU sample clock. Call before the first field. The setter clears
+// the cycle remainder and re-anchors the SPU cursor so a mode change cannot
+// release a burst of owed samples.
+void machine_set_spu_clock(Machine* machine, SpuClock clock);
+
+// Host-clock step: produces exactly `frames` frames and flushes them. Only
+// valid while the host clock is selected.
+void machine_audio_sync(Machine* machine, u32 frames);
 
 // Scheduled fast path: run the CPU until the next device deadline, an
 // observation PC, or `cycle_limit`. `stop_on_frame` returns at the field

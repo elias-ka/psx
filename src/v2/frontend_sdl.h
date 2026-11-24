@@ -35,3 +35,10 @@ u16 frontend_pad_buttons(Frontend* frontend);
 // Sleeps until the given host deadline. Returns immediately when the deadline
 // has already passed, so a slow presentation does not accumulate sleep debt.
 void frontend_pace(u64 deadline_ns);
+
+// Frames the SPU should generate before the next field to keep the device queue
+// at its target. Returns 0 when no device is open.
+u32 frontend_audio_wanted(Frontend* frontend);
+
+// Enables the queue-health summary printed when the frontend closes.
+void frontend_audio_stats_enable(Frontend* frontend, bool enabled);

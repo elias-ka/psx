@@ -202,10 +202,15 @@ struct SpuVoice {
 
 using SpuAudioFn = void (*)(void* ctx, s16 const* frames, u32 frame_count);
 
+// Frames still queued ahead of the host device, in 44.1 kHz input units. Null
+// when no playback device is open, which keeps the machine on the cycle clock.
+using SpuQueuedFn = u32 (*)(void* ctx);
+
 // Host audio destination. A null push discards frames, so headless runs and
 // tests observe the same emulated state as a windowed run.
 struct SpuAudioSink {
     SpuAudioFn push = nullptr;
+    SpuQueuedFn queued = nullptr;
     void* ctx = nullptr;
 };
 
@@ -248,6 +253,10 @@ void spu_write(Spu* spu, u32 offset, u32 value, u32 width);
 
 // Advances the sample clock. One frame is produced per SPU_SAMPLE_CYCLES.
 void spu_step(Spu* spu, u32 cycles);
+
+// Produces exactly `frames` frames on the host clock and flushes them. This is
+// the host-clock equivalent of advancing by `frames * SPU_SAMPLE_CYCLES`.
+void spu_advance_frames(Spu* spu, u32 frames);
 
 // CPU cycles until the next sample boundary.
 u32 spu_next_sample_cycles(Spu const* spu);

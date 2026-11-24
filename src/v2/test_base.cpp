@@ -333,6 +333,49 @@ static void test_machine_run_spu() {
     arena_destroy(arena);
 }
 
+struct AudioFrameCounter {
+    u32 frames;
+};
+
+static void count_audio_frames(void* ctx, s16 const*, u32 frame_count) {
+    ((AudioFrameCounter*)ctx)->frames += frame_count;
+}
+
+static void test_machine_host_clock() {
+    Arena* arena = arena_create(64 << 20);
+    AudioFrameCounter counter{};
+    SpuAudioSink sink{};
+    sink.push = count_audio_frames;
+    sink.ctx = &counter;
+
+    MachineConfig config{};
+    config.audio_sink = &sink;
+    Machine* machine = machine_create(arena, config);
+    setup_nop_loop(machine, 0x00100000);
+
+    u64 cycles = machine_run(machine, SPU_SAMPLE_CYCLES, false);
+    spu_flush(&machine->spu);
+    check(cycles >= SPU_SAMPLE_CYCLES, "cycle clock ran a sample");
+    check(counter.frames == (u32)(cycles / SPU_SAMPLE_CYCLES),
+          "cycle clock produced one frame per 768 cycles");
+    check(machine->spu.cycle_accum == (u32)(cycles % SPU_SAMPLE_CYCLES),
+          "cycle clock leaves the documented remainder");
+
+    machine_set_spu_clock(machine, SpuClock::Host);
+    counter.frames = 0;
+    machine_run(machine, 4000, false);
+    check(counter.frames == 0, "host clock produces nothing during a run");
+
+    u64 before_sync = machine->cpu.cycles_total;
+    machine_audio_sync(machine, 2205);
+    check(counter.frames == 2205, "host clock produces the requested frames");
+    check(machine->cpu.cycles_total == before_sync, "audio sync does not advance the cpu");
+    check(machine->spu.stage_frames == 0, "audio sync flushes the stage");
+    check(machine->spu.cycle_accum == 0, "host clock leaves no cycle remainder");
+
+    arena_destroy(arena);
+}
+
 static void test_machine_run_dma() {
     Arena* arena = arena_create(64 << 20);
     Machine* machine = machine_create(arena, MachineConfig{});
@@ -2079,6 +2122,7 @@ int main() {
     test_machine_run_field();
     test_machine_run_budget();
     test_machine_run_spu();
+    test_machine_host_clock();
     test_machine_run_dma();
     test_machine_run_watch();
     test_machine_run_immediate();

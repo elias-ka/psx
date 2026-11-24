@@ -33,7 +33,12 @@ Device state SHALL be owned by the machine and stored in persistent arena memory
 
 ### Requirement: Machine steps advance time by the CPU step's cycles
 
-A machine step SHALL account for the cycle count reported by the CPU step and SHALL return that count. The GPU, timers, SIO0, CD-ROM, DMA, and SPU SHALL each advance by the total cycles they have not yet consumed, either on that step or at a device-update boundary at most 32 cycles later. Device time SHALL NOT advance by a fixed per-step constant, and no cycles SHALL be dropped when steps are batched.
+A machine step SHALL account for the cycle count reported by the CPU step and
+return that count. The GPU, timers, SIO0, CD-ROM, and DMA SHALL advance by the
+cycles they have not yet consumed, on that step or at a device boundary at most
+32 cycles later. The SPU SHALL advance by those cycles under the cycle clock,
+and only on host request under the host clock. Device time SHALL NOT advance by
+a fixed per-step constant, and batching SHALL NOT drop cycles.
 
 #### Scenario: Integer step
 
@@ -62,5 +67,10 @@ A machine step SHALL account for the cycle count reported by the CPU step and SH
 
 #### Scenario: Audio follows instruction time
 
-- **WHEN** 768 cycles have elapsed on a machine with an audio sink
+- **WHEN** 768 cycles have elapsed on a machine using the cycle clock with an audio sink
 - **THEN** the SPU has delivered one stereo frame to that sink
+
+#### Scenario: Host clock replaces instruction time for the SPU
+
+- **WHEN** a field runs on a machine using the host clock and the host requests 735 frames afterward
+- **THEN** the SPU advances by exactly 735 frames while the other devices advance by the field's cycles

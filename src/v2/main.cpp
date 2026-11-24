@@ -17,6 +17,7 @@ struct Options {
     u32 scale = 0; // 0 = largest whole multiple that fits the desktop
     bool headless = false;
     bool no_audio = false;
+    bool audio_stats = false;
     bool precise = false;
     bool no_cache = false;
     bool paranoid = false;
@@ -62,13 +63,14 @@ static int parse_args(int argc, char** argv, Options* options) {
     for (int i = 1; i < argc; i++) {
         std::string_view arg = argv[i];
         if (arg == "--help" || arg == "-h") {
-            std::println("Usage: {} [--headless] [--no-audio] [--precise] [--no-cache] [--scale N] [--trace-cd] "
+            std::println("Usage: {} [--headless] [--no-audio] [--audio-stats] [--precise] [--no-cache] [--scale N] [--trace-cd] "
                          "[--filter nearest|bilinear] "
                          "[--trace-gpu PATH] [--tag-dump PATH] [--trace-field N] "
                          "[--cd PATH] [--exe PATH] [BIOS path]",
                          argv[0]);
             std::println("  --headless     run without a window");
             std::println("  --no-audio     run without opening an audio device");
+            std::println("  --audio-stats  print host audio queue health when the window closes");
             std::println("  --precise      single-step instead of the scheduled block path");
             std::println("  --no-cache     scheduled path without the block cache");
             std::println("  --paranoid     verify cached block words on every entry");
@@ -88,6 +90,8 @@ static int parse_args(int argc, char** argv, Options* options) {
             options->headless = true;
         } else if (arg == "--no-audio") {
             options->no_audio = true;
+        } else if (arg == "--audio-stats") {
+            options->audio_stats = true;
         } else if (arg == "--precise") {
             options->precise = true;
         } else if (arg == "--no-cache") {
@@ -282,8 +286,9 @@ static u16 host_pad_buttons(void* ctx) {
     return frontend_pad_buttons(input->frontend);
 }
 
-static int run(Machine* machine, bool headless, bool no_audio, bool precise, u32 scale,
-               Arena* persistent, Sideload sideload, HostInput* host_input, TagDump* tag_dump) {
+static int run(Machine* machine, bool headless, bool no_audio, bool audio_stats, bool precise,
+               u32 scale, Arena* persistent, Sideload sideload, HostInput* host_input,
+               TagDump* tag_dump) {
     Tty tty{};
     u64 boot_budget = HARNESS_DEFAULT_BUDGET;
 
@@ -314,9 +319,21 @@ static int run(Machine* machine, bool headless, bool no_audio, bool precise, u32
         return 1;
     }
     host_input->frontend = frontend;
+    frontend_audio_stats_enable(frontend, audio_stats);
+    u64 emulation_start = frontend_now_ns();
+
+    // With a playback device the SPU follows the device's queue instead of the
+    // field loop. Headless and --no-audio runs keep the deterministic clock.
+    machine_set_spu_clock(machine, host_input->sink.queued ? SpuClock::Host : SpuClock::Cycle);
 
     bool ok = true;
     while (frontend_pump(frontend)) {
+        if (machine->spu_clock == SpuClock::Host) {
+            u32 wanted = frontend_audio_wanted(frontend);
+            if (wanted > 0) {
+                machine_audio_sync(machine, wanted);
+            }
+        }
         // Anchor the field deadline before emulation so the emulated field,
         // presentation, and any remaining sleep fit inside one field period.
         u64 frame_start = frontend_now_ns();
@@ -343,7 +360,15 @@ static int run(Machine* machine, bool headless, bool no_audio, bool precise, u32
         frontend_pace(frame_start + gpu_field_duration_ns(&machine->gpu));
     }
 
+    u64 emulation_end = frontend_now_ns();
     frontend_destroy(frontend);
+    if (audio_stats) {
+        f64 wall = (f64)(emulation_end - emulation_start) / 1'000'000'000.0;
+        f64 emulated = (f64)machine->cpu.cycles_total / (f64)GPU_CPU_CLOCK_HZ;
+        std::println("emulation: wall={:.2f}s emulated={:.2f}s cpu_rate={:.2f}x clock={}", wall,
+                     emulated, wall > 0.0 ? emulated / wall : 0.0,
+                     machine->spu_clock == SpuClock::Host ? "host" : "cycle");
+    }
     host_input->frontend = nullptr;
     return ok ? 0 : 1;
 }
@@ -449,8 +474,9 @@ int main(int argc, char** argv) {
         std::println("loaded BIOS: {}", options.bios);
     }
 
-    int result = run(machine, options.headless, options.no_audio, options.precise, options.scale,
-                     persistent, sideload, &host_input, &tag_dump);
+    int result =
+        run(machine, options.headless, options.no_audio, options.audio_stats, options.precise,
+            options.scale, persistent, sideload, &host_input, &tag_dump);
 
     if (machine->gpu.trace_file) {
         std::fclose(machine->gpu.trace_file);

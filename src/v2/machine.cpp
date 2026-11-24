@@ -162,6 +162,7 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     cdrom_init(&machine->cdrom, config.disc);
     machine->cdrom.trace = config.trace_cd;
     spu_init(&machine->spu, spu_ram, config.audio_sink);
+    machine->spu_clock = SpuClock::Cycle;
     cpu_reset(&machine->cpu);
     machine_add_watch_pc(machine, MACHINE_SIDELOAD_HOOK);
     // The TTY poller matches physical offsets A0h/B0h, so every fetch alias of
@@ -235,6 +236,19 @@ void machine_reset(Machine* machine) {
     mem_zero(machine->bus.scratch, BUS_SCRATCH_SIZE);
     mem_zero(machine->io_regs, (iz)sizeof(machine->io_regs));
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
+}
+
+void machine_set_spu_clock(Machine* machine, SpuClock clock) {
+    CHECK(machine);
+    machine->spu_clock = clock;
+    machine->spu.cycle_accum = 0;
+    machine->spu_last_cycle = machine->cpu.cycles_total;
+}
+
+void machine_audio_sync(Machine* machine, u32 frames) {
+    CHECK(machine);
+    CHECK(machine->spu_clock == SpuClock::Host);
+    spu_advance_frames(&machine->spu, frames);
 }
 
 // Timer sources are level lines; raise the CPU interrupt on a 0->1 transition.
@@ -327,7 +341,9 @@ u32 machine_step(Machine* machine) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CONTROLLER);
     }
     dma_tick(machine, cycles);
-    spu_step(&machine->spu, cycles);
+    if (machine->spu_clock == SpuClock::Cycle) {
+        spu_step(&machine->spu, cycles);
+    }
     cdrom_step(&machine->cdrom, cycles);
     sync_cdrom_irq(machine);
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
@@ -360,7 +376,9 @@ static MachineDeadlines machine_deadlines(Machine* machine) {
     u64 now = machine->cpu.cycles_total;
     u64 gpu = machine->gpu_last_cycle + gpu_next_event_cycles(&machine->gpu);
     u64 slow = machine->slow_last_cycle + MACHINE_DEVICE_BATCH_CYCLES;
-    u64 spu = machine->spu_last_cycle + spu_next_sample_cycles(&machine->spu);
+    u64 spu = machine->spu_clock == SpuClock::Cycle
+                  ? machine->spu_last_cycle + spu_next_sample_cycles(&machine->spu)
+                  : MACHINE_NO_DEADLINE;
 
     u32 dma_delta = dma_next_event_cycles(&machine->dma);
     u64 dma = dma_delta == 0xFFFFFFFFu ? MACHINE_NO_DEADLINE
