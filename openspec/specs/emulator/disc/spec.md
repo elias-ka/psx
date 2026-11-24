@@ -11,8 +11,9 @@ to the emulated CD-ROM drive.
 
 The disc loader SHALL accept a BIN/CUE pair or a plain ISO image, resolve every
 file a cue sheet references relative to that cue sheet, and expose the image
-bytes read-only. Image contents SHALL NOT be copied into the machine's
-persistent arena.
+bytes read-only. A cue sheet SHALL be accepted when it gives each track its own
+BIN file, up to the disc's track limit. Image contents SHALL NOT be copied into
+the machine's persistent arena.
 
 #### Scenario: Single-file cue
 
@@ -23,6 +24,11 @@ persistent arena.
 
 - **WHEN** a cue sheet references a second BIN file for later tracks
 - **THEN** sectors in those tracks are read from the second file
+
+#### Scenario: One file per track
+
+- **WHEN** a cue sheet gives each of fourteen tracks its own BIN file, with track 1 as Mode 2 data and tracks 2 through 14 as audio
+- **THEN** the disc loads successfully and reports fourteen tracks whose sectors are read from their respective files
 
 #### Scenario: Large image stays out of the arena
 
@@ -38,7 +44,9 @@ persistent arena.
 
 The disc SHALL build an ordered track table from the cue sheet. Each track's
 start SHALL come from its INDEX 01 position, its pregap from INDEX 00 when
-present, and its type SHALL be data or audio. The lead-out SHALL begin where
+present, and its type SHALL be data or audio. A track SHALL NOT extend past the
+end of the file that holds its sectors: its end SHALL be the next track's INDEX
+01 position clamped to that file's last sector. The lead-out SHALL begin where
 the final track ends.
 
 #### Scenario: Mixed-mode disc
@@ -50,6 +58,16 @@ the final track ends.
 
 - **WHEN** the last track ends at absolute MSF 44:10:52
 - **THEN** the disc reports the lead-out at that position and rejects reads at or beyond it as end of disc
+
+#### Scenario: Middle track tail
+
+- **WHEN** every track has its own file whose INDEX 01 is two seconds after its INDEX 00
+- **THEN** each track's final sector is read from that track's own file and no track reads past the end of its file
+
+#### Scenario: Declared pregap
+
+- **WHEN** a cue sheet inserts a PREGAP between two tracks
+- **THEN** the preceding track ends at its own last sector instead of spanning the gap
 
 ### Requirement: MSF and LBA use the 150-sector offset
 
