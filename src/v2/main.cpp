@@ -277,13 +277,65 @@ static void maybe_dump_tags(Machine* machine, TagDump* dump) {
 }
 
 // Supplied to the machine at construction. Before the window exists the BIOS is
-// already probing the ports, so report an idle controller.
+// already probing the ports, so report an idle controller. The worker reads the
+// snapshot the main thread publishes; it never touches SDL input state.
 static u16 host_pad_buttons(void* ctx) {
     HostInput* input = (HostInput*)ctx;
     if (!input || !input->frontend) {
         return PAD_BUTTONS_RELEASED;
     }
-    return frontend_pad_buttons(input->frontend);
+    return frontend_pad_state(input->frontend);
+}
+
+// Everything the worker needs to boot, emulate, and produce audio. The main
+// thread only reads `ok` after the join.
+struct WindowWorker {
+    Machine* machine;
+    Frontend* frontend;
+    Sideload* sideload;
+    TagDump* tag_dump;
+    Tty tty{};
+    u64 boot_budget = HARNESS_DEFAULT_BUDGET;
+    bool precise = false;
+    bool ok = true;
+};
+
+static int window_worker(void* data) {
+    WindowWorker* worker = (WindowWorker*)data;
+    Machine* machine = worker->machine;
+    Frontend* frontend = worker->frontend;
+
+    while (frontend_running(frontend)) {
+        if (machine->spu_clock == SpuClock::Host) {
+            u32 wanted = frontend_audio_wanted(frontend);
+            if (wanted > 0) {
+                machine_audio_sync(machine, wanted);
+            }
+        }
+
+        u64 frame_start = frontend_now_ns();
+        do {
+            u64 cycles = worker->precise ? machine_step(machine)
+                                         : machine_run(machine, 4'000'000, true);
+            tty_poll_bios(&worker->tty, &machine->cpu);
+            if (sideload_step(machine, worker->sideload, cycles, &worker->boot_budget) ==
+                SideloadStep::Failed) {
+                worker->ok = false;
+                frontend_fail(frontend);
+                return 1;
+            }
+            if (!worker->precise) {
+                ack_watch(machine, worker->sideload);
+            }
+        } while (!machine->gpu.frame_ready);
+
+        machine->gpu.frame_ready = false;
+        flush_tty(&worker->tty);
+        maybe_dump_tags(machine, worker->tag_dump);
+        frontend_capture(frontend);
+        frontend_pace(frame_start + gpu_field_duration_ns(&machine->gpu));
+    }
+    return 0;
 }
 
 static int run(Machine* machine, bool headless, bool no_audio, bool audio_stats, bool precise,
@@ -326,40 +378,32 @@ static int run(Machine* machine, bool headless, bool no_audio, bool audio_stats,
     // field loop. Headless and --no-audio runs keep the deterministic clock.
     machine_set_spu_clock(machine, host_input->sink.queued ? SpuClock::Host : SpuClock::Cycle);
 
-    bool ok = true;
-    while (frontend_pump(frontend)) {
-        if (machine->spu_clock == SpuClock::Host) {
-            u32 wanted = frontend_audio_wanted(frontend);
-            if (wanted > 0) {
-                machine_audio_sync(machine, wanted);
-            }
-        }
-        // Anchor the field deadline before emulation so the emulated field,
-        // presentation, and any remaining sleep fit inside one field period.
-        u64 frame_start = frontend_now_ns();
-        do {
-            u64 cycles = precise ? machine_step(machine) : machine_run(machine, 4'000'000, true);
-            tty_poll_bios(&tty, &machine->cpu);
-            if (sideload_step(machine, &sideload, cycles, &boot_budget) ==
-                SideloadStep::Failed) {
-                ok = false;
-                break;
-            }
-            if (!precise) {
-                ack_watch(machine, &sideload);
-            }
-        } while (!machine->gpu.frame_ready);
-        if (!ok) {
-            break;
-        }
-        machine->gpu.frame_ready = false;
-        flush_tty(&tty);
+    WindowWorker worker{};
+    worker.machine = machine;
+    worker.frontend = frontend;
+    worker.sideload = &sideload;
+    worker.tag_dump = tag_dump;
+    worker.boot_budget = boot_budget;
+    worker.precise = precise;
 
-        maybe_dump_tags(machine, tag_dump);
-        frontend_present(frontend);
-        frontend_pace(frame_start + gpu_field_duration_ns(&machine->gpu));
+    if (!frontend_start_worker(frontend, window_worker, &worker)) {
+        std::println(stderr, "could not start the emulation worker");
+        frontend_destroy(frontend);
+        host_input->frontend = nullptr;
+        return 1;
     }
 
+    // The main thread only pumps events and presents the newest frame. A native
+    // move loop blocks here, while the worker keeps emulating and filling the
+    // audio queue.
+    while (frontend_wait(frontend)) {
+        if (frontend_failed(frontend)) {
+            break;
+        }
+        frontend_present(frontend);
+    }
+
+    frontend_stop_worker(frontend);
     u64 emulation_end = frontend_now_ns();
     frontend_destroy(frontend);
     if (audio_stats) {
@@ -370,7 +414,7 @@ static int run(Machine* machine, bool headless, bool no_audio, bool audio_stats,
                      machine->spu_clock == SpuClock::Host ? "host" : "cycle");
     }
     host_input->frontend = nullptr;
-    return ok ? 0 : 1;
+    return worker.ok ? 0 : 1;
 }
 
 static bool load_bios(Arena* persistent, Str path, Str* bios_data) {

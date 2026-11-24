@@ -17,12 +17,34 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, SpuAudioSink*
 
 void frontend_destroy(Frontend* frontend);
 
-// Pumps the event queue. Returns false when the window should close.
-bool frontend_pump(Frontend* frontend);
+// Emulation worker. The worker owns the machine, audio output, and frame
+// capture; the main thread owns the window, events, and presentation.
+using FrontendWorkerFn = int (*)(void*);
 
-// Converts the active display rectangle to RGBA and presents it. Does nothing
-// while the window is minimized.
-void frontend_present(Frontend* frontend);
+// Starts the worker and marks the frontend running. Returns false if the thread
+// could not be created.
+bool frontend_start_worker(Frontend* frontend, FrontendWorkerFn fn, void* data);
+
+// Clears the run flag and joins the worker. Bounded by one field period.
+void frontend_stop_worker(Frontend* frontend);
+
+bool frontend_running(Frontend* frontend);
+bool frontend_failed(Frontend* frontend);
+
+// Marks the session failed and wakes the main thread so it can stop.
+void frontend_fail(Frontend* frontend);
+
+// Worker-side: converts the current display rectangle and publishes it for the
+// main thread. Reads the GPU, so it must run on the machine's thread.
+void frontend_capture(Frontend* frontend);
+
+// Main-thread: waits for and drains events, updates the controller snapshot.
+// Returns false when the window should close.
+bool frontend_wait(Frontend* frontend);
+
+// Main-thread: uploads and presents the newest published frame. Returns false
+// when no frame is pending or the window is minimized.
+bool frontend_present(Frontend* frontend);
 
 // Monotonic host time in nanoseconds. Used to anchor a field deadline before
 // the emulated field runs.
@@ -31,6 +53,9 @@ u64 frontend_now_ns();
 // Active-low controller button halfword from the current keyboard state.
 // Returns PAD_BUTTONS_RELEASED when nothing is held.
 u16 frontend_pad_buttons(Frontend* frontend);
+
+// Latest sampled controller state, safe to read from the worker thread.
+u16 frontend_pad_state(Frontend* frontend);
 
 // Sleeps until the given host deadline. Returns immediately when the deadline
 // has already passed, so a slow presentation does not accumulate sleep debt.

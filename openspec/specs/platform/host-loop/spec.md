@@ -1,0 +1,98 @@
+# platform/host-loop Specification
+
+## Purpose
+
+Defines the boundary between the host window loop and emulation: which thread
+owns the window, the machine, the audio device, and input, how a finished frame
+crosses between them, and how the pair shuts down without losing the game or
+its sound.
+
+## Requirements
+
+### Requirement: The window loop and emulation run on different threads
+
+The host SHALL own the window, renderer, texture, and event pump on the main
+thread, and SHALL run the machine, the host audio clock, and frame capture on a
+worker thread. The threads SHALL share only published frames, an input
+snapshot, and lifecycle signals.
+
+#### Scenario: Dragging the window keeps the game running
+- **WHEN** the user drags the window's title bar
+- **THEN** the worker keeps emulating and producing audio while the window moves
+
+#### Scenario: A slow presenter does not slow emulation
+- **WHEN** presentation takes longer than one emulated field
+- **THEN** the worker keeps its field cadence and the presenter drops the frames it could not show
+
+### Requirement: A blocked event loop does not stop audio or emulation
+
+The host SHALL continue emulation and audio production while the main thread is
+inside an operating-system move, resize, or menu loop. Presentation SHALL
+resume with the newest published frame when the loop returns.
+
+#### Scenario: Audio is continuous during a drag
+- **WHEN** a title-bar drag lasts longer than the audio queue target
+- **THEN** the device queue keeps receiving frames and no silence gap is inserted
+
+#### Scenario: The picture resumes at the live frame
+- **WHEN** a drag ends
+- **THEN** the first presented frame is the newest completed frame, not the one from when the drag began
+
+#### Scenario: The window stays responsive during boot
+- **WHEN** the BIOS boot runs for about a second before the first game frame
+- **THEN** the window keeps processing events and is not reported as unresponsive
+
+### Requirement: Frames are published latest-wins
+
+The worker SHALL publish only complete frames, and the main thread SHALL present
+the newest published frame. A frame the presenter cannot show SHALL be dropped
+rather than queued.
+
+#### Scenario: A stalled presenter drops frames
+- **WHEN** the main thread has not presented for several fields
+- **THEN** it presents only the newest frame when it resumes
+
+#### Scenario: No partial frame is presented
+- **WHEN** the worker publishes a frame
+- **THEN** the main thread never uploads a buffer that is still being written
+
+### Requirement: Controller input crosses as a snapshot
+
+The main thread SHALL sample controller state after each event pump and publish
+it. The worker SHALL read the newest snapshot when the emulated controller is
+polled.
+
+#### Scenario: A key press reaches the next poll
+- **WHEN** a key is pressed and the event loop pumps
+- **THEN** the next controller poll observes the new state
+
+#### Scenario: The last snapshot is used during a move
+- **WHEN** the window is inside a native move loop
+- **THEN** the worker keeps sampling the last published snapshot
+
+### Requirement: Shutdown stops the worker first
+
+The host SHALL signal the worker to stop, wait for it to finish, and only then
+destroy the audio stream, window, renderer, and SDL. A worker failure SHALL end
+the session without hanging.
+
+#### Scenario: Closing during a drag exits
+- **WHEN** the user closes the window while it is being moved
+- **THEN** the process still stops the worker and exits cleanly
+
+#### Scenario: A failed sideload ends the run
+- **WHEN** the worker cannot load the PS-EXE
+- **THEN** the main loop stops, the worker is joined, and the run reports failure
+
+### Requirement: Headless runs stay single-threaded
+
+A run with no window SHALL NOT create a worker thread, so headless captures and
+machine timing stay deterministic.
+
+#### Scenario: A headless capture has no worker
+- **WHEN** the emulator runs headless
+- **THEN** the machine advances on the calling thread with no worker thread created
+
+#### Scenario: Cycle-mode captures are unchanged
+- **WHEN** the audio suite captures with the cycle clock after this change
+- **THEN** the WAV content matches the pre-change baseline

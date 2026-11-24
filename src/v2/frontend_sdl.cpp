@@ -13,10 +13,27 @@ struct Frontend {
     SDL_Texture* texture;
     SDL_AudioStream* audio;
     SpuAudioSink* sink;
-    u32* rgba;
+    u32* rgba;  // worker-private conversion buffer
     Gpu const* gpu;
     u32 output_width;
     u32 output_height;
+
+    // Published frame. `frame` and its dimensions are guarded by `frame_mutex`;
+    // `has_frame` says whether the newest publication is still unpresented.
+    SDL_Mutex* frame_mutex;
+    u32* frame;
+    u32 frame_width;
+    u32 frame_height;
+    SDL_AtomicInt has_frame;
+    SDL_AtomicInt frame_event_pending;
+
+    // Controller state sampled on the main thread and read by the worker.
+    SDL_AtomicInt pad_buttons;
+
+    // Worker lifecycle.
+    SDL_Thread* worker;
+    SDL_AtomicInt running;
+    SDL_AtomicInt failed;
 
     // Queue health for `--audio-stats`. Zero-filled until the device opens.
     u32 audio_min_queued;
@@ -221,9 +238,9 @@ static void frontend_audio_close(Frontend* frontend) {
 
 // The source is intended for a 4:3 television, so widen narrow displays and
 // derive the output height from the resulting width.
-static void display_output_size(GpuDisplayArea const& area, u32* width, u32* height) {
-    u32 wide = area.height * 4 / 3;
-    u32 out_width = area.width > wide ? area.width : wide;
+static void display_output_size(u32 frame_width, u32 frame_height, u32* width, u32* height) {
+    u32 wide = frame_height * 4 / 3;
+    u32 out_width = frame_width > wide ? frame_width : wide;
     *width = out_width;
     *height = out_width * 3 / 4;
 }
@@ -235,9 +252,12 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, SpuAudioSink*
     Frontend* frontend = push_struct(arena, Frontend);
     frontend->gpu = gpu;
     frontend->rgba = push_array(arena, u32, GPU_VRAM_PIXELS);
+    frontend->frame = push_array(arena, u32, GPU_VRAM_PIXELS);
+    SDL_SetAtomicInt(&frontend->pad_buttons, (int)PAD_BUTTONS_RELEASED);
 
     GpuDisplayArea area = gpu_display_area(gpu);
-    display_output_size(area, &frontend->output_width, &frontend->output_height);
+    display_output_size(area.width, area.height, &frontend->output_width,
+                        &frontend->output_height);
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
         std::println(stderr, "SDL_Init failed: {}", SDL_GetError());
@@ -300,6 +320,16 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, SpuAudioSink*
     }
     SDL_SetTextureScaleMode(frontend->texture, SDL_SCALEMODE_NEAREST);
 
+    frontend->frame_mutex = SDL_CreateMutex();
+    if (!frontend->frame_mutex) {
+        std::println(stderr, "SDL_CreateMutex failed: {}", SDL_GetError());
+        SDL_DestroyTexture(frontend->texture);
+        SDL_DestroyRenderer(frontend->renderer);
+        SDL_DestroyWindow(frontend->window);
+        SDL_Quit();
+        return nullptr;
+    }
+
     if (sink) {
         frontend_audio_open(frontend, sink);
     }
@@ -311,36 +341,123 @@ void frontend_destroy(Frontend* frontend) {
     if (!frontend) {
         return;
     }
+    frontend_stop_worker(frontend);
     frontend_audio_close(frontend);
+    if (frontend->frame_mutex) {
+        SDL_DestroyMutex(frontend->frame_mutex);
+        frontend->frame_mutex = nullptr;
+    }
     SDL_DestroyTexture(frontend->texture);
     SDL_DestroyRenderer(frontend->renderer);
     SDL_DestroyWindow(frontend->window);
     SDL_Quit();
 }
 
-bool frontend_pump(Frontend* frontend) {
+bool frontend_wait(Frontend* frontend) {
     CHECK(frontend);
 
     SDL_Event event;
-    while (SDL_PollEvent(&event)) {
-        if (event.type == SDL_EVENT_QUIT) {
-            return false;
+    if (SDL_WaitEventTimeout(&event, 100)) {
+        for (;;) {
+            if (event.type == SDL_EVENT_QUIT) {
+                return false;
+            }
+            if (event.type == SDL_EVENT_USER) {
+                SDL_SetAtomicInt(&frontend->frame_event_pending, 0);
+            }
+            if (!SDL_PollEvent(&event)) {
+                break;
+            }
         }
     }
+
+    SDL_SetAtomicInt(&frontend->pad_buttons, (int)frontend_pad_buttons(frontend));
     return true;
 }
 
-void frontend_present(Frontend* frontend) {
-    CHECK(frontend);
+u16 frontend_pad_state(Frontend* frontend) {
+    if (!frontend) {
+        return PAD_BUTTONS_RELEASED;
+    }
+    return (u16)SDL_GetAtomicInt(&frontend->pad_buttons);
+}
 
-    if ((SDL_GetWindowFlags(frontend->window) & SDL_WINDOW_MINIMIZED) != 0) {
+void frontend_capture(Frontend* frontend) {
+    CHECK(frontend);
+    if (!frontend->frame_mutex) {
         return;
     }
 
+    // Convert only the active rectangle so horizontally wrapping displays form
+    // a contiguous image. PS1 display pixels are either RGB555 or three-byte
+    // 24bpp, selected by GP1(08). ps1_docs/gpu/video-memory-vram.md
     GpuDisplayArea area = gpu_display_area(frontend->gpu);
+    for (u32 y = 0; y < area.height; y++) {
+        gpu_display_row(frontend->gpu, area, y, frontend->rgba + (iz)y * area.width);
+    }
+
+    SDL_LockMutex(frontend->frame_mutex);
+    mem_copy(frontend->frame, frontend->rgba,
+             (iz)area.width * (iz)area.height * (iz)sizeof(u32));
+    frontend->frame_width = area.width;
+    frontend->frame_height = area.height;
+    SDL_SetAtomicInt(&frontend->has_frame, 1);
+    SDL_UnlockMutex(frontend->frame_mutex);
+
+    // One wake is enough: the presenter always takes the newest frame.
+    if (SDL_GetAtomicInt(&frontend->frame_event_pending) == 0) {
+        SDL_SetAtomicInt(&frontend->frame_event_pending, 1);
+        SDL_Event event{};
+        event.type = SDL_EVENT_USER;
+        if (!SDL_PushEvent(&event)) {
+            SDL_SetAtomicInt(&frontend->frame_event_pending, 0);
+        }
+    }
+}
+
+bool frontend_present(Frontend* frontend) {
+    CHECK(frontend);
+
+    if ((SDL_GetWindowFlags(frontend->window) & SDL_WINDOW_MINIMIZED) != 0) {
+        return false;
+    }
+    if (!frontend->frame_mutex) {
+        return false;
+    }
+
+    SDL_LockMutex(frontend->frame_mutex);
+    if (!SDL_GetAtomicInt(&frontend->has_frame)) {
+        SDL_UnlockMutex(frontend->frame_mutex);
+        return false;
+    }
+    // Clear before the upload so a frame published while this one is being
+    // copied is not lost.
+    SDL_SetAtomicInt(&frontend->has_frame, 0);
+
+    u32 frame_width = frontend->frame_width;
+    u32 frame_height = frontend->frame_height;
+    SDL_Rect lock_rect{0, 0, (int)frame_width, (int)frame_height};
+    void* pixels = nullptr;
+    int pitch = 0;
+    bool uploaded = SDL_LockTexture(frontend->texture, &lock_rect, &pixels, &pitch);
+    if (uploaded) {
+        for (u32 y = 0; y < frame_height; y++) {
+            u8* dst = (u8*)pixels + (iz)y * (iz)pitch;
+            u32 const* src = frontend->frame + (iz)y * frame_width;
+            mem_copy(dst, src, (iz)frame_width * (iz)sizeof(u32));
+        }
+        SDL_UnlockTexture(frontend->texture);
+    }
+    SDL_UnlockMutex(frontend->frame_mutex);
+
+    if (!uploaded) {
+        std::println(stderr, "SDL_LockTexture failed: {}", SDL_GetError());
+        return false;
+    }
+
     u32 out_width = 0;
     u32 out_height = 0;
-    display_output_size(area, &out_width, &out_height);
+    display_output_size(frame_width, frame_height, &out_width, &out_height);
     if (out_width != frontend->output_width || out_height != frontend->output_height) {
         frontend->output_width = out_width;
         frontend->output_height = out_height;
@@ -352,32 +469,12 @@ void frontend_present(Frontend* frontend) {
         SDL_SetWindowMinimumSize(frontend->window, (int)out_width, (int)out_height);
     }
 
-    // Convert only the active rectangle so horizontally wrapping displays form
-    // a contiguous image. PS1 display pixels are either RGB555 or three-byte
-    // 24bpp, selected by GP1(08). ps1_docs/gpu/video-memory-vram.md
-    for (u32 y = 0; y < area.height; y++) {
-        gpu_display_row(frontend->gpu, area, y, frontend->rgba + (iz)y * area.width);
-    }
-
-    SDL_Rect lock_rect{0, 0, (int)area.width, (int)area.height};
-    void* pixels = nullptr;
-    int pitch = 0;
-    if (!SDL_LockTexture(frontend->texture, &lock_rect, &pixels, &pitch)) {
-        std::println(stderr, "SDL_LockTexture failed: {}", SDL_GetError());
-        return;
-    }
-    for (u32 y = 0; y < area.height; y++) {
-        u8* dst = (u8*)pixels + (iz)y * (iz)pitch;
-        u32 const* src = frontend->rgba + (iz)y * area.width;
-        mem_copy(dst, src, (iz)area.width * (iz)sizeof(u32));
-    }
-    SDL_UnlockTexture(frontend->texture);
-
-    SDL_FRect src_rect{0.0f, 0.0f, (float)area.width, (float)area.height};
+    SDL_FRect src_rect{0.0f, 0.0f, (float)frame_width, (float)frame_height};
     SDL_SetRenderDrawColor(frontend->renderer, 0, 0, 0, 255);
     SDL_RenderClear(frontend->renderer);
     SDL_RenderTexture(frontend->renderer, frontend->texture, &src_rect, nullptr);
     SDL_RenderPresent(frontend->renderer);
+    return true;
 }
 
 u64 frontend_now_ns() { return (u64)SDL_GetTicksNS(); }
@@ -385,7 +482,7 @@ u64 frontend_now_ns() { return (u64)SDL_GetTicksNS(); }
 u16 frontend_pad_buttons(Frontend* frontend) {
     CHECK(frontend);
 
-    // SDL_PumpEvents runs inside frontend_pump, so this is the state from the
+    // SDL_PumpEvents runs inside frontend_wait, so this is the state from the
     // most recent event pump. The core samples it once per controller poll.
     bool const* keys = SDL_GetKeyboardState(nullptr);
     u16 buttons = PAD_BUTTONS_RELEASED;
@@ -441,4 +538,46 @@ void frontend_pace(u64 deadline_ns) {
         return;
     }
     SDL_DelayPrecise(deadline_ns - now);
+}
+
+bool frontend_start_worker(Frontend* frontend, FrontendWorkerFn fn, void* data) {
+    CHECK(frontend);
+    CHECK(fn);
+    SDL_SetAtomicInt(&frontend->failed, 0);
+    SDL_SetAtomicInt(&frontend->running, 1);
+    frontend->worker = SDL_CreateThread(fn, "psx2-emulation", data);
+    if (!frontend->worker) {
+        SDL_SetAtomicInt(&frontend->running, 0);
+        return false;
+    }
+    return true;
+}
+
+void frontend_stop_worker(Frontend* frontend) {
+    if (!frontend) {
+        return;
+    }
+    SDL_SetAtomicInt(&frontend->running, 0);
+    if (frontend->worker) {
+        SDL_WaitThread(frontend->worker, nullptr);
+        frontend->worker = nullptr;
+    }
+}
+
+bool frontend_running(Frontend* frontend) {
+    return frontend && SDL_GetAtomicInt(&frontend->running) != 0;
+}
+
+bool frontend_failed(Frontend* frontend) {
+    return frontend && SDL_GetAtomicInt(&frontend->failed) != 0;
+}
+
+void frontend_fail(Frontend* frontend) {
+    if (!frontend) {
+        return;
+    }
+    SDL_SetAtomicInt(&frontend->failed, 1);
+    SDL_Event event{};
+    event.type = SDL_EVENT_USER;
+    SDL_PushEvent(&event);
 }
