@@ -2191,6 +2191,188 @@ static void test_cdrom_dma() {
     arena_destroy(arena);
 }
 
+struct CdFake {
+    s16 left;
+    s16 right;
+};
+
+struct CdSink {
+    s16 frames[8][2];
+    u32 count;
+};
+
+static void cd_fake_frame(void* ctx, s16* left, s16* right) {
+    CdFake* fake = (CdFake*)ctx;
+    *left = fake->left;
+    *right = fake->right;
+}
+
+static void cd_sink_push(void* ctx, s16 const* frames, u32 count) {
+    CdSink* sink = (CdSink*)ctx;
+    for (u32 i = 0; i < count && sink->count < 8; i++) {
+        sink->frames[sink->count][0] = frames[i * 2];
+        sink->frames[sink->count][1] = frames[i * 2 + 1];
+        sink->count++;
+    }
+}
+
+static void test_cdda_playback() {
+    Arena* arena = arena_create(64 << 20);
+    u8 sectors[12 * DISC_SECTOR_SIZE];
+    mem_zero(sectors, (iz)sizeof(sectors));
+    for (u32 frame = 0; frame < 588u * 2u; frame++) {
+        s16 left = (s16)(frame + 1u);
+        s16 right = (s16)(-(s32)(frame + 1u));
+        iz base = (iz)10 * DISC_SECTOR_SIZE + (iz)frame * 4;
+        sectors[base + 0] = (u8)(left & 0xFF);
+        sectors[base + 1] = (u8)((u16)left >> 8);
+        sectors[base + 2] = (u8)(right & 0xFF);
+        sectors[base + 3] = (u8)((u16)right >> 8);
+    }
+
+    Disc disc{};
+    disc.present = true;
+    disc.file_count = 1;
+    disc.files[0].map.data = sectors;
+    disc.files[0].map.size = (iz)sizeof(sectors);
+    disc.files[0].sector_size = DISC_SECTOR_SIZE;
+    disc.track_count = 2;
+    disc.tracks[0].number = 1;
+    disc.tracks[0].mode = DiscTrackMode::Mode1;
+    disc.tracks[0].start_lba = 0;
+    disc.tracks[0].end_lba = 10;
+    disc.tracks[0].file_index = 0;
+    disc.tracks[1].number = 2;
+    disc.tracks[1].mode = DiscTrackMode::Audio;
+    disc.tracks[1].start_lba = 10;
+    disc.tracks[1].end_lba = 12;
+    disc.tracks[1].file_offset = 10 * DISC_SECTOR_SIZE;
+    disc.tracks[1].file_index = 0;
+    disc.lead_out_lba = 12;
+    disc.region = DiscRegion::America;
+
+    MachineConfig config{};
+    config.disc = &disc;
+    Machine* machine = machine_create(arena, config);
+
+    cdrom_send_command(machine, CDROM_CMD_SETMODE);
+    cdrom_send_param(machine, 0x02); // auto-pause at the end of the track
+    cdrom_promote(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "setmode acknowledges");
+    cdrom_clear_cause(machine);
+
+    cdrom_send_command(machine, CDROM_CMD_PLAY);
+    cdrom_send_param(machine, 0x01); // data track
+    cdrom_promote(machine);
+    check(!machine->cdrom.playing, "play of a data track is rejected");
+    check(machine->cdrom.cause == CDROM_CAUSE_ERROR, "data track reports an error");
+    cdrom_clear_cause(machine);
+
+    cdrom_send_command(machine, CDROM_CMD_PLAY);
+    cdrom_send_param(machine, 0x02); // track 2
+    cdrom_promote(machine);
+    check(machine->cdrom.playing, "cdda playback starts");
+    check((machine->cdrom.stat & CDROM_STAT_PLAYING) != 0, "cdda reports playing");
+    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "play acknowledges");
+    cdrom_clear_cause(machine);
+
+    s16 left = 0;
+    s16 right = 0;
+    cdrom_cdda_frame(&machine->cdrom, &left, &right);
+    check(left == 1 && right == -1, "cdda first frame");
+    for (u32 i = 1; i < 588; i++) {
+        cdrom_cdda_frame(&machine->cdrom, &left, &right);
+    }
+    check(left == 588 && right == -588, "cdda last frame of the sector");
+    check(machine->cdrom.position_lba == 11, "cdda advances to the next sector");
+
+    cdrom_send_command(machine, CDROM_CMD_MUTE);
+    cdrom_promote(machine);
+    cdrom_clear_cause(machine);
+    cdrom_cdda_frame(&machine->cdrom, &left, &right);
+    check(left == 0 && right == 0 && machine->cdrom.playing, "mute silences playback");
+    cdrom_send_command(machine, CDROM_CMD_DEMUTE);
+    cdrom_promote(machine);
+    cdrom_clear_cause(machine);
+
+    // Swap channels with the CD matrix.
+    bus_write8(&machine->bus, 0x1F801800, 2);
+    bus_write8(&machine->bus, 0x1F801802, 0x00); // ATV0
+    bus_write8(&machine->bus, 0x1F801803, 0x80); // ATV1
+    bus_write8(&machine->bus, 0x1F801800, 3);
+    bus_write8(&machine->bus, 0x1F801801, 0x00); // ATV2
+    bus_write8(&machine->bus, 0x1F801802, 0x80); // ATV3
+    bus_write8(&machine->bus, 0x1F801800, 0);
+    cdrom_cdda_frame(&machine->cdrom, &left, &right);
+    check(left == -590 && right == 590, "cdda matrix swaps channels");
+
+    // Drain to the end of the track (1176 frames total).
+    for (u32 i = 0; i < 586; i++) {
+        cdrom_cdda_frame(&machine->cdrom, &left, &right);
+    }
+    cdrom_cdda_frame(&machine->cdrom, &left, &right);
+    check(!machine->cdrom.playing, "cdda stops at the end of the track");
+    cdrom_promote(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_END, "auto-pause reports the end");
+    cdrom_clear_cause(machine);
+
+    cdrom_send_command(machine, CDROM_CMD_PLAY);
+    cdrom_send_param(machine, 0x02);
+    cdrom_promote(machine);
+    cdrom_clear_cause(machine);
+    cdrom_send_command(machine, CDROM_CMD_PAUSE);
+    cdrom_promote(machine);
+    check(!machine->cdrom.playing, "pause stops cdda playback");
+
+    arena_destroy(arena);
+}
+
+static void test_spu_cd_audio() {
+    Arena* arena = arena_create(64 << 20);
+    CdSink capture{};
+    SpuAudioSink sink{};
+    sink.push = cd_sink_push;
+    sink.ctx = &capture;
+    MachineConfig config{};
+    config.audio_sink = &sink;
+    Machine* machine = machine_create(arena, config);
+
+    CdFake fake{0x1000, 0x2000};
+    machine->spu.cd_source.frame = cd_fake_frame;
+    machine->spu.cd_source.ctx = &fake;
+    machine->spu.regs[SPU_OFFSET_AVOLL >> 1] = 0x7FFF;
+    machine->spu.regs[SPU_OFFSET_AVOLR >> 1] = 0x7FFF;
+    machine->spu.control = SPU_CNT_ENABLE | SPU_CNT_UNMUTE | SPU_CNT_I2SA_INPUT;
+
+    spu_step(&machine->spu, SPU_SAMPLE_CYCLES);
+    spu_flush(&machine->spu);
+    check(capture.count == 1 && capture.frames[0][0] == 0x0FFF &&
+              capture.frames[0][1] == 0x1FFF,
+          "cd audio is mixed");
+
+    machine->spu.control = SPU_CNT_I2SA_INPUT; // voices disabled, CD still on
+    spu_step(&machine->spu, SPU_SAMPLE_CYCLES);
+    spu_flush(&machine->spu);
+    check(capture.count == 2 && capture.frames[1][0] == 0x0FFF,
+          "cd audio bypasses the spu enable and mute bits");
+
+    machine->spu.control = SPU_CNT_ENABLE | SPU_CNT_UNMUTE; // gate off
+    spu_step(&machine->spu, SPU_SAMPLE_CYCLES);
+    spu_flush(&machine->spu);
+    check(capture.count == 3 && capture.frames[2][0] == 0, "cd input enable gates audio");
+
+    machine->spu.control = SPU_CNT_ENABLE | SPU_CNT_UNMUTE | SPU_CNT_I2SA_INPUT;
+    machine->spu.regs[SPU_OFFSET_AVOLL >> 1] = 0x4000;
+    machine->spu.regs[SPU_OFFSET_AVOLR >> 1] = 0x4000;
+    spu_step(&machine->spu, SPU_SAMPLE_CYCLES);
+    spu_flush(&machine->spu);
+    check(capture.count == 4 && capture.frames[3][0] == 0x0800 &&
+              capture.frames[3][1] == 0x1000,
+          "cd volume scales the input");
+
+    arena_destroy(arena);
+}
+
 static void test_file_map() {
     // Map a small temporary file read-only and release it.
     char const* path = "psx2_file_map_test.tmp";
@@ -2443,6 +2625,8 @@ int main() {
     test_cdrom_data_window();
     test_cdrom_xa_filter();
     test_cdrom_dma();
+    test_cdda_playback();
+    test_spu_cd_audio();
     test_file_map();
     test_sio0_registers();
     test_memory_card_format();

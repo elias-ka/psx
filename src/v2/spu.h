@@ -219,6 +219,12 @@ struct Spu {
     u16 regs[SPU_REG_COUNT];
     SpuVoice voice[SPU_VOICE_COUNT];
 
+    // CD-DA input, pulled once per output frame. Null when no disc is mounted.
+    struct SpuCdSource {
+        void (*frame)(void* ctx, s16* left, s16* right) = nullptr;
+        void* ctx = nullptr;
+    } cd_source;
+
     u32 cycle_accum;
     u16 control;
     u16 status;

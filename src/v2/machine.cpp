@@ -96,6 +96,10 @@ static void machine_spu_write(void* ctx, u32 offset, u32 value, u32 width) {
     spu_write((Spu*)ctx, offset, value, width);
 }
 
+static void machine_cd_audio(void* ctx, s16* left, s16* right) {
+    cdrom_cdda_frame((Cdrom*)ctx, left, right);
+}
+
 static u32 machine_mdec_read(void* ctx, u32 offset, u32 width) {
     Mdec* mdec = (Mdec*)ctx;
     u32 value = mdec_read(mdec, offset & ~3u);
@@ -183,6 +187,8 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     cdrom_init(&machine->cdrom, config.disc);
     machine->cdrom.trace = config.trace_cd;
     spu_init(&machine->spu, spu_ram, config.audio_sink);
+    machine->spu.cd_source.frame = machine_cd_audio;
+    machine->spu.cd_source.ctx = &machine->cdrom;
     machine->spu_clock = SpuClock::Cycle;
     mdec_init(&machine->mdec, mdec_input, mdec_output);
     cpu_reset(&machine->cpu);

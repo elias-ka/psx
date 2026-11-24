@@ -549,6 +549,18 @@ static void spu_sample_tick(Spu* spu) {
         mix_right = (mix_right * main_right) >> 15;
     }
 
+    // CD audio has its own volume and bypasses the SPU enable and mute bits.
+    // ps1_docs/spu/soundprocessingunitspu.md, ATTR and AVOLL/AVOLR.
+    if ((spu->control & SPU_CNT_I2SA_INPUT) != 0 && spu->cd_source.frame) {
+        s16 cd_left = 0;
+        s16 cd_right = 0;
+        spu->cd_source.frame(spu->cd_source.ctx, &cd_left, &cd_right);
+        s32 vol_left = (s16)spu->regs[SPU_OFFSET_AVOLL >> 1];
+        s32 vol_right = (s16)spu->regs[SPU_OFFSET_AVOLR >> 1];
+        mix_left += ((s32)cd_left * vol_left) >> 15;
+        mix_right += ((s32)cd_right * vol_right) >> 15;
+    }
+
     spu_push_frame(spu, mix_left, mix_right);
 }
 

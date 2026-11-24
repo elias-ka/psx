@@ -102,6 +102,8 @@ struct Cdrom {
     u8 filter_file;
     u8 filter_channel;
     u8 stat;
+    u8 atv[4]; // CD-DA mix matrix, 80h = unity
+    bool cdda_muted;
 
     u32 target_lba;
     u32 position_lba;
@@ -121,6 +123,9 @@ struct Cdrom {
     bool irq_line;
     u32 sector_timer;
     u32 seek_timer;
+    u32 cdda_end_lba;
+    u16 cdda_frame;
+    u8 cdda_sector[DISC_SECTOR_SIZE];
 
     bool trace;
 };
@@ -131,6 +136,10 @@ u32 cdrom_read(Cdrom* cdrom, u32 offset, u32 width);
 void cdrom_write(Cdrom* cdrom, u32 offset, u32 value, u32 width);
 void cdrom_step(Cdrom* cdrom, u32 cycles);
 bool cdrom_irq_level(Cdrom const* cdrom);
+
+// CD-DA source. Returns one stereo frame while a track is playing; muted
+// playback still advances, but returns silence.
+void cdrom_cdda_frame(Cdrom* cdrom, s16* left, s16* right);
 
 // DMA channel 3 source. Returns four successive data-port bytes.
 u32 cdrom_read_word(Cdrom* cdrom);
