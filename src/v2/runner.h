@@ -21,9 +21,6 @@ struct CommonOptions {
 [[nodiscard]] bool runner_name_add(NameList* list, Str name);
 [[nodiscard]] bool runner_name_selected(Str name, NameList const* list);
 
-// File stem: the last path component without its final extension.
-[[nodiscard]] Str path_stem(Str path);
-
 // Splits a trimmed manifest line at '|', trimming each field. Returns the
 // number of fields written, up to `capacity`. A trailing separator produces an
 // empty final field.

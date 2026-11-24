@@ -20,26 +20,6 @@ bool runner_name_selected(Str name, NameList const* list) {
     return false;
 }
 
-Str path_stem(Str path) {
-    if (path.len <= 0) {
-        return {};
-    }
-    iz start = 0;
-    for (iz i = 0; i < path.len; i++) {
-        if (path.data[i] == '/' || path.data[i] == '\\') {
-            start = i + 1;
-        }
-    }
-    Str name = str_cut_head(path, start);
-    iz dot = -1;
-    for (iz i = 0; i < name.len; i++) {
-        if (name.data[i] == '.') {
-            dot = i;
-        }
-    }
-    return dot >= 0 ? str_take_head(name, dot) : name;
-}
-
 iz split_fields(Str line, Str* fields, iz capacity) {
     if (!fields || capacity <= 0) {
         return 0;

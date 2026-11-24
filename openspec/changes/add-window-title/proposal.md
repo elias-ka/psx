@@ -10,7 +10,9 @@ executable already carries a usable name; surface it in the window title.
 
 - Record a display title when a disc or executable is loaded:
   - a CUE `TITLE` directive before the first `TRACK`, or
-  - the ISO9660 primary-volume identifier for `.iso`/`.bin` images, or
+  - a real ISO9660 primary-volume identifier, or
+  - the disc image file stem when the volume identifier is a serial such as
+    `SCUS-94900`, or
   - the host PS-EXE file stem for `--exe` runs.
 - Pass the title to `frontend_create` and set the window title to
   `psx2 | <title>`. With no title, keep `psx2`.

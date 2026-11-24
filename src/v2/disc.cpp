@@ -435,24 +435,78 @@ bool disc_parse_cue(Disc* disc, Str text, Str directory, DiscRegion default_regi
     return true;
 }
 
-// The ISO9660 primary volume descriptor at LBA 16 holds the disc title in
-// bytes 40..71. CUE titles win when both are present.
-static void disc_read_volume_title(Disc* disc) {
-    if (!disc || disc->title_len > 0) {
-        return;
+// A disc serial such as SCUS-94900 is an ID, not a game name. The ISO volume
+// identifier often holds one, while the CUE/image file stem holds the name.
+static bool disc_title_is_serial(Str title) {
+    title = str_trim(title);
+    iz i = 0;
+    iz letters = 0;
+    while (i < title.len && title.data[i] >= 'A' && title.data[i] <= 'Z') {
+        i++;
+        letters++;
     }
+    if (letters != 4) {
+        return false;
+    }
+    if (i < title.len && (title.data[i] == '-' || title.data[i] == '_')) {
+        i++;
+    }
+    iz digits = 0;
+    while (i < title.len && title.data[i] >= '0' && title.data[i] <= '9') {
+        i++;
+        digits++;
+    }
+    return i == title.len && digits == 5;
+}
+
+// Reads the ISO9660 primary volume identifier into `buffer`.
+static Str disc_volume_title(Disc const* disc, char* buffer, iz capacity) {
+    if (!buffer || capacity <= 1) {
+        return {};
+    }
+    buffer[0] = 0;
     DiscSector sector;
     if (!disc_read_sector(disc, 16, &sector)) {
-        return;
+        return {};
     }
     if (sector.data_length < 72) {
-        return;
+        return {};
     }
     u8 const* pvd = sector.raw + sector.data_offset;
     if (memcmp(pvd + 1, "CD001", 5) != 0) {
+        return {};
+    }
+    Str raw((char const*)(pvd + 40), 32);
+    for (iz i = 0; i < raw.len; i++) {
+        if (raw.data[i] == '\0') {
+            raw.len = i;
+            break;
+        }
+    }
+    raw = str_trim(raw);
+    iz n = raw.len < capacity - 1 ? raw.len : capacity - 1;
+    mem_copy(buffer, raw.data, n);
+    buffer[n] = 0;
+    return {buffer, n};
+}
+
+// CUE TITLE wins. Otherwise a real volume title wins; a serial-like volume ID
+// loses to the image file stem. This keeps "Crash Bandicoot (USA)" instead of
+// "SCUS-94900".
+static void disc_resolve_title(Disc* disc, Str path) {
+    if (!disc || disc->title_len > 0) {
         return;
     }
-    disc_set_title(disc, Str((char const*)(pvd + 40), 32));
+    char volume_buffer[DISC_TITLE_SIZE];
+    Str volume = disc_volume_title(disc, volume_buffer, (iz)sizeof(volume_buffer));
+    Str path_title = path_stem(path);
+    if (volume.len > 0 && !disc_title_is_serial(volume)) {
+        disc_set_title(disc, volume);
+    } else if (path_title.len > 0) {
+        disc_set_title(disc, path_title);
+    } else if (volume.len > 0) {
+        disc_set_title(disc, volume);
+    }
 }
 
 bool disc_load(Disc* disc, Str path, DiscRegion default_region, Str* error) {
@@ -477,7 +531,7 @@ bool disc_load(Disc* disc, Str path, DiscRegion default_region, Str* error) {
         bool ok = disc_parse_cue(disc, text, path_directory(path), default_region, error);
         file_unmap(&cue_map);
         if (ok) {
-            disc_read_volume_title(disc);
+            disc_resolve_title(disc, path);
         }
         return ok;
     }
@@ -513,7 +567,7 @@ bool disc_load(Disc* disc, Str path, DiscRegion default_region, Str* error) {
     disc->lead_out_lba = track->end_lba;
     disc->present = true;
     disc->region = disc_detect_region(disc, default_region);
-    disc_read_volume_title(disc);
+    disc_resolve_title(disc, path);
     return true;
 }
 

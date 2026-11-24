@@ -16,6 +16,10 @@ the game is loaded and SHALL NOT change when the emulated video mode changes.
 - **WHEN** a cue sheet declares `TITLE "Crash Bandicoot"` before its first track
 - **THEN** the window title is `psx2 | Crash Bandicoot`
 
+#### Scenario: Image file stem instead of a serial
+- **WHEN** a disc image named `Crash Bandicoot (USA).cue` has no CUE title and its volume identifier is the serial `SCUS-94900`
+- **THEN** the window title is `psx2 | Crash Bandicoot (USA)`
+
 #### Scenario: Sideloaded executable
 - **WHEN** a host PS-EXE named `CPUADDU.exe` is sideloaded without a disc title
 - **THEN** the window title is `psx2 | CPUADDU`

@@ -30,16 +30,20 @@ The title is chosen once, in this order:
 
 1. A host `--exe` path: its file stem (`CPUADDU.exe` -> `CPUADDU`). This is the
    program the user explicitly asked to run.
-2. The mounted disc's title: CUE `TITLE` before the first `TRACK`, otherwise
-   the ISO9660 primary-volume identifier.
+2. The mounted disc's title: CUE `TITLE` before the first `TRACK`; otherwise a
+   real ISO9660 primary-volume title; otherwise the image file stem when the
+   volume identifier is a serial (`SCUS-94900` -> use
+   `Crash Bandicoot (USA)`); otherwise the serial itself.
 3. Empty: the window title stays `psx2`.
 
 A disc's boot executable name (`slus_000.67`) is not used as a title; it is an
-ID, not a game name. A BIOS-only run has no title.
+ID, not a game name. A BIOS-only run has no title. Library-style suffixes are
+kept verbatim, so `Crash Bandicoot (USA)` is the title; the user can rename the
+image if they want a shorter one.
 
-*Alternatives considered:* the PS-X EXE header (no title field); the disc file
-name (`game.cue` is often not the game name); the boot executable name
-(unreadable).
+*Alternatives considered:* the PS-X EXE header (no title field); the boot
+executable name (unreadable); stripping trailing `(USA)` and similar tags
+(rejected: it mutates a name the user chose and can eat a real subtitle).
 
 ### 2. Disc title storage
 
@@ -47,14 +51,16 @@ name (`game.cue` is often not the game name); the boot executable name
 already zeroes the struct. A helper trims leading/trailing spaces and trailing
 NULs, copies at most `DISC_TITLE_SIZE - 1` bytes, and null-terminates. The CUE
 parser sets it from `TITLE` only while `track_count == 0` (disc-level, not a
-track title). After a CUE parse or a direct `.iso`/`.bin` load, if no title was
-set, the loader reads LBA 16, verifies `CD001`, and takes bytes 40-71 of the
-primary volume descriptor as the volume identifier.
+track title). After a CUE parse or a direct `.iso`/`.bin` load, the loader
+reads LBA 16, verifies `CD001`, and takes bytes 40-71 of the primary volume
+descriptor. A volume identifier matching four uppercase letters, an optional
+`-`/`_`, and five digits is treated as a serial; in that case the image file
+stem wins. Otherwise the volume title wins. The stem is used verbatim.
 
 *Alternatives considered:* storing a `Str` that points into the mapped CUE
 file (the mapping is released after parse); a dynamic string (arena lifetime
-would complicate `Disc`); reading the volume ID before the tracks are built
-(needs the track model).
+would complicate `Disc`); stripping `(USA)`-style suffixes (rejected: the user
+asked to keep them).
 
 ### 3. Window title composition
 
@@ -68,17 +74,18 @@ for the process, so the title storage outlives the window. Nothing calls
 the arena is already there); setting the title after creation with
 `SDL_SetWindowTitle` (a visible flicker for no gain).
 
-### 4. Host executable stem
+### 4. Path stem
 
-A small `path_stem` helper takes the last `/` or `\` component and removes the
-final extension. It uses the existing `Str` slicing helpers and returns an
-empty view for an empty path, so no null-pointer arithmetic. The stem is
+A small `path_stem` helper in `base.h` takes the last `/` or `\` component and
+removes the final extension. It uses the existing `Str` slicing helpers and
+returns an empty view for an empty path, so no null-pointer arithmetic. It is
+used both for the disc image title and for a host `--exe` title. The stem is
 truncated by the window-title buffer if it is unusually long.
 
 ## Risks / Trade-offs
 
-- **ISO volume IDs are uppercase and space-padded.** → Trim spaces and NULs;
-  uppercase is acceptable and matches the disc.
+- **ISO volume IDs are uppercase and space-padded, and often serials.** → Trim
+  spaces and NULs; a serial-shaped identifier loses to the image file stem.
 - **CUE `TITLE` can be track-level.** → Only accept it before the first
   `TRACK`; later titles are ignored.
 - **A title can contain non-ASCII bytes.** → Pass the bytes through; SDL

@@ -1065,6 +1065,34 @@ static bool write_disc_boot_image(char const* path, char const* config, bool inc
     return ok;
 }
 
+static void test_disc_title_serial() {
+    char const* path = "Crash Bandicoot (USA).iso";
+    std::FILE* file = std::fopen(path, "wb");
+    check(file != nullptr, "title image create");
+    u8 sector[DISC_USER_DATA_SIZE];
+    bool ok = true;
+    for (u32 lba = 0; lba < 17 && ok; lba++) {
+        mem_zero(sector, (iz)sizeof(sector));
+        if (lba == 16) {
+            sector[0] = 1;
+            mem_copy(sector + 1, "CD001", 5);
+            sector[6] = 1;
+            mem_set(sector + 40, ' ', 32);
+            mem_copy(sector + 40, "SCUS-94900", 10);
+        }
+        ok = std::fwrite(sector, 1, sizeof(sector), file) == sizeof(sector);
+    }
+    std::fclose(file);
+    check(ok, "title image write");
+
+    Disc disc{};
+    Str error;
+    check(disc_load(&disc, str_from_cstr(path), DiscRegion::America, &error), "title image loads");
+    check(disc_title(&disc) == "Crash Bandicoot (USA)", "path title beats serial");
+    disc_unload(&disc);
+    std::remove(path);
+}
+
 static void test_disc_boot_exe() {
     char const* path = "psx2_disc_boot.iso";
     Disc disc{};
@@ -2665,6 +2693,7 @@ int main() {
     test_load_completes_on_interrupt();
     test_disc_msf();
     test_disc_cue();
+    test_disc_title_serial();
     test_disc_boot_exe();
     test_mdec_registers();
     test_mdec_flat_macroblock();

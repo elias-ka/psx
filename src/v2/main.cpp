@@ -2,7 +2,6 @@
 #include "cli.h"
 #include "frontend_sdl.h"
 #include "machine.h"
-#include "runner.h"
 #include "str_format.h"
 #include "test_harness.h"
 #include "tty.h"

@@ -435,6 +435,27 @@ inline Str str_join(Arena* a, Str dir, Str name) {
     return str_concat(a, with_slash, name);
 }
 
+// File stem: the last path component without its final extension.
+inline Str path_stem(Str path) {
+    if (path.len <= 0) {
+        return {};
+    }
+    iz start = 0;
+    for (iz i = 0; i < path.len; i++) {
+        if (path.data[i] == '/' || path.data[i] == '\\') {
+            start = i + 1;
+        }
+    }
+    Str name = str_cut_head(path, start);
+    iz dot = -1;
+    for (iz i = 0; i < name.len; i++) {
+        if (name.data[i] == '.') {
+            dot = i;
+        }
+    }
+    return dot >= 0 ? str_take_head(name, dot) : name;
+}
+
 inline char* str_to_cstr(Arena* a, Str s) {
     char* cstr = (char*)arena_push(a, s.len + 1, 1);
     mem_copy(cstr, s.data, s.len);
