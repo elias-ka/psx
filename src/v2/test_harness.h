@@ -58,12 +58,12 @@ struct TestHarness {
     iz completion_cursor;
 };
 
-bool psx_exe_load(Machine* machine, Str exe_data, PsxExe* out);
-bool manifest_load(TestManifest* manifest, Str manifest_data);
+[[nodiscard]] bool psx_exe_load(Machine* machine, Str exe_data, PsxExe* out);
+[[nodiscard]] bool manifest_load(TestManifest* manifest, Str manifest_data);
 
 // Directory portion of a path, without the trailing separator.
 Str path_dir(Str path);
 
 bool harness_boot_bios(TestHarness* harness);
 bool harness_check_output(Tty* tty, Str expected, Str* mismatch);
-TestResult harness_run_test(TestHarness* harness, TestEntry const* entry);
+[[nodiscard]] TestResult harness_run_test(TestHarness* harness, TestEntry const* entry);

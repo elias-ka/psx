@@ -1,11 +1,13 @@
 #include "test_harness.h"
 
 #include "machine.h"
+#include "runner.h"
 
 #include <cstring>
 
-static u32 read_u32le(u8 const* p) {
-    return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
+static u32 read_u32le(char const* p) {
+    return (u32)(u8)p[0] | ((u32)(u8)p[1] << 8) | ((u32)(u8)p[2] << 16) |
+           ((u32)(u8)p[3] << 24);
 }
 
 Str path_dir(Str path) {
@@ -83,28 +85,17 @@ bool manifest_load(TestManifest* manifest, Str manifest_data) {
             continue;
         }
 
-        Cut first = str_cut(text, '|');
-        if (!first.ok) {
-            return false;
-        }
-        Cut second = str_cut(first.tail, '|');
-        if (!second.ok) {
+        Str fields[8];
+        iz count = split_fields(text, fields, (iz)countof(fields));
+        if (count < 3 || count > 4) {
             return false;
         }
 
         TestEntry entry{};
-        entry.name = str_trim(first.head);
-        entry.exe_path = str_trim(second.head);
-        entry.completion_marker = HARNESS_DEFAULT_MARKER;
-
-        // Optional fourth field overrides the completion marker.
-        Cut third = str_cut(second.tail, '|');
-        if (third.ok) {
-            entry.log_path = str_trim(third.head);
-            entry.completion_marker = str_trim(third.tail);
-        } else {
-            entry.log_path = str_trim(second.tail);
-        }
+        entry.name = fields[0];
+        entry.exe_path = fields[1];
+        entry.log_path = fields[2];
+        entry.completion_marker = count >= 4 ? fields[3] : HARNESS_DEFAULT_MARKER;
         if (!entry.name.len || !entry.exe_path.len || !entry.log_path.len ||
             !entry.completion_marker.len) {
             return false;

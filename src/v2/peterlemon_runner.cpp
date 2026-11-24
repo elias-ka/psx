@@ -1,5 +1,7 @@
 #include "gpu.h"
+#include "cli.h"
 #include "machine.h"
+#include "runner.h"
 #include "str_format.h"
 #include "test_harness.h"
 
@@ -7,7 +9,6 @@
 #include <print>
 
 inline constexpr iz PETER_MANIFEST_ENTRIES = 64;
-inline constexpr iz PETER_SELECTED_ENTRIES = 32;
 
 struct PeterEntry {
     Str name;
@@ -31,14 +32,15 @@ static bool parse_manifest(Str data, PeterManifest* manifest) {
             continue;
         }
 
-        Cut first = str_cut(text, '|');
-        if (!first.ok) {
+        Str fields[8];
+        iz count = split_fields(text, fields, (iz)countof(fields));
+        if (count != 2) {
             return false;
         }
 
         PeterEntry entry{};
-        entry.name = str_trim(first.head);
-        entry.path = str_trim(first.tail);
+        entry.name = fields[0];
+        entry.path = fields[1];
         if (!entry.name.len || !entry.path.len) {
             return false;
         }
@@ -89,50 +91,55 @@ static bool run_entry(Str base, PeterEntry const& entry, Machine* machine, u32 b
 }
 
 int main(int argc, char** argv) {
-    char const* manifest_path = "roms/tests/peterlemon_cpu_tests.txt";
-    u32 budget = 2'000'000;
-    Str selected[PETER_SELECTED_ENTRIES];
-    iz selected_count = 0;
+    CommonOptions options{};
+    options.manifest = "roms/tests/peterlemon_cpu_tests.txt";
+    options.budget = 2'000'000;
 
     for (int i = 1; i < argc; i++) {
         std::string_view arg = argv[i];
-        if (arg == "--manifest" && i + 1 < argc) {
-            manifest_path = argv[++i];
-        } else if (arg == "--budget" && i + 1 < argc) {
-            budget = (u32)std::strtoul(argv[++i], nullptr, 10);
+        if (arg == "--manifest") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--manifest requires a path");
+                return 1;
+            }
+            options.manifest = argv[++i];
+        } else if (arg == "--budget") {
+            if (i + 1 >= argc || !parse_u32(str_from_cstr(argv[++i]), &options.budget)) {
+                std::println(stderr, "invalid --budget value, expected a non-negative integer");
+                return 1;
+            }
         } else if (arg == "--help" || arg == "-h") {
             std::println("Usage: {} [--manifest <path>] [--budget <cycles>] [test...]", argv[0]);
             return 0;
         } else if (arg.starts_with("--")) {
             std::println(stderr, "unknown option: {}", arg);
             return 1;
-        } else if (selected_count < (iz)countof(selected)) {
-            selected[selected_count++] = str_from_cstr(argv[i]);
-        } else {
+        } else if (!runner_name_add(&options.names, str_from_cstr(argv[i]))) {
             std::println(stderr, "too many test names");
             return 1;
         }
     }
 
     Arena* persistent = arena_create(64 << 20);
+    DEFER(arena_destroy(persistent));
 
     Str manifest_data;
-    if (!file_read(persistent, str_from_cstr(manifest_path), &manifest_data)) {
-        std::println(stderr, "could not read manifest: {}", manifest_path);
+    if (!file_read(persistent, str_from_cstr(options.manifest), &manifest_data)) {
+        std::println(stderr, "could not read manifest: {}", options.manifest);
         return 1;
     }
 
     PeterManifest manifest{};
     if (!parse_manifest(manifest_data, &manifest)) {
-        std::println(stderr, "invalid manifest: {}", manifest_path);
+        std::println(stderr, "invalid manifest: {}", options.manifest);
         return 1;
     }
     if (manifest.count == 0) {
-        std::println(stderr, "no tests in manifest: {}", manifest_path);
+        std::println(stderr, "no tests in manifest: {}", options.manifest);
         return 1;
     }
 
-    Str base = path_dir(str_from_cstr(manifest_path));
+    Str base = path_dir(str_from_cstr(options.manifest));
     Machine* machine = machine_create(persistent, MachineConfig{});
 
     iz ran = 0;
@@ -141,19 +148,12 @@ int main(int argc, char** argv) {
 
     for (iz i = 0; i < manifest.count; i++) {
         PeterEntry const& entry = manifest.entries[i];
-        bool wanted = selected_count == 0;
-        for (iz j = 0; j < selected_count; j++) {
-            if (entry.name == selected[j]) {
-                wanted = true;
-                break;
-            }
-        }
-        if (!wanted) {
+        if (!runner_name_selected(entry.name, &options.names)) {
             continue;
         }
 
         ran++;
-        if (run_entry(base, entry, machine, budget)) {
+        if (run_entry(base, entry, machine, options.budget)) {
             passed++;
         } else {
             failed++;
@@ -161,8 +161,6 @@ int main(int argc, char** argv) {
     }
 
     std::println("summary: {} ran, {} passed, {} failed", ran, passed, failed);
-
-    arena_destroy(persistent);
 
     if (ran == 0) {
         return 1;

@@ -17,6 +17,8 @@ enum : u32 {
     DISC_LEAD_IN_SECTORS = 150,
 };
 
+inline constexpr iz DISC_TITLE_SIZE = 128;
+
 enum class DiscRegion : u8 {
     America,
     Europe,
@@ -52,6 +54,8 @@ struct Disc {
     u32 lead_out_lba;
     DiscRegion region;
     bool present;
+    char title[DISC_TITLE_SIZE];
+    iz title_len;
 };
 
 // Packed BCD. 0x59 is decimal 59.
@@ -71,9 +75,12 @@ DiscMsf disc_lba_to_msf(u32 lba);
 
 // Loads a .cue, .bin, or .iso image. Returns false and sets `error` to a
 // static diagnostic string on failure; the disc is left empty.
-bool disc_load(Disc* disc, Str path, DiscRegion default_region, Str* error);
+[[nodiscard]] bool disc_load(Disc* disc, Str path, DiscRegion default_region, Str* error);
 bool disc_parse_cue(Disc* disc, Str text, Str directory, DiscRegion default_region, Str* error);
 void disc_unload(Disc* disc);
+
+// Disc title from a CUE TITLE directive or the ISO9660 volume identifier.
+Str disc_title(Disc const* disc);
 
 // Index of the track containing `lba`, or -1 outside the disc.
 iz disc_track_at(Disc const* disc, u32 lba);
@@ -94,7 +101,7 @@ bool disc_read_sector(Disc const* disc, u32 lba, DiscSector* out);
 // Reads the ISO9660 boot executable named by SYSTEM.CNF into `arena`. Returns
 // false and sets `error` to a static diagnostic on failure. Only the executable
 // is copied; the image itself stays a read-only mapping.
-bool disc_boot_exe(Disc const* disc, Arena* arena, Str* out_data, Str* out_name, Str* error);
+[[nodiscard]] bool disc_boot_exe(Disc const* disc, Arena* arena, Str* out_data, Str* out_name, Str* error);
 
 struct DiscPosition {
     u8 track; // BCD

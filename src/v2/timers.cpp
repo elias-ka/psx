@@ -182,7 +182,7 @@ static void timer_tick(TimerChannel* channel) {
 }
 
 u32 timers_step(Timers* timers, u32 cycles, u32 hblank_ticks) {
-    CHECK(timers);
+    DCHECK(timers);
     u32 mask = 0;
     for (u32 i = 0; i < TIMERS_COUNT; i++) {
         TimerChannel* channel = &timers->channel[i];

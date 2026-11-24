@@ -791,8 +791,8 @@ static u32 cpu_finish_step(Cpu* cpu) {
 }
 
 u32 cpu_step(Cpu* cpu, Bus* bus) {
-    CHECK(cpu);
-    CHECK(bus);
+    DCHECK(cpu);
+    DCHECK(bus);
 
     cpu->cycles = 1;
     u32 fetch_pc = cpu->pc;
@@ -1130,9 +1130,9 @@ u32 cpu_run_block(Cpu* cpu, Bus* bus, CachedBlock const* block) {
 }
 
 CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, CpuWatch watch) {
-    CHECK(cpu);
-    CHECK(bus);
-    CHECK(cache);
+    DCHECK(cpu);
+    DCHECK(bus);
+    DCHECK(cache);
 
     while (cpu->cycles_total < deadline) {
         bool observed = false;

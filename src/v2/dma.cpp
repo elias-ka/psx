@@ -52,13 +52,13 @@ void dma_reset(Dma* dma) {
 }
 
 static bool dma_channel_enabled(Dma const* dma, u32 channel) {
-    CHECK(dma);
+    DCHECK(dma);
     CHECK(channel < DMA_CHANNEL_COUNT);
     return (dma->control & (1u << (channel * 4u + 3u))) != 0;
 }
 
 u32 dma_read(Dma* dma, u32 offset, u32 width) {
-    CHECK(dma);
+    DCHECK(dma);
     u32 value = 0;
 
     if (offset < DMA_DPCR_OFFSET) {
@@ -85,7 +85,7 @@ u32 dma_read(Dma* dma, u32 offset, u32 width) {
 }
 
 bool dma_write(Dma* dma, u32 offset, u32 value, u32 width) {
-    CHECK(dma);
+    DCHECK(dma);
     (void)width;
 
     if (offset < DMA_DPCR_OFFSET) {
@@ -144,7 +144,7 @@ bool dma_write(Dma* dma, u32 offset, u32 value, u32 width) {
 }
 
 bool dma_set_channel_flag(Dma* dma, u32 channel) {
-    CHECK(dma);
+    DCHECK(dma);
     CHECK(channel < DMA_CHANNEL_COUNT);
 
     u32 before = dma->interrupt;
@@ -157,7 +157,7 @@ bool dma_set_channel_flag(Dma* dma, u32 channel) {
 }
 
 bool dma_set_bus_error(Dma* dma, bool raised) {
-    CHECK(dma);
+    DCHECK(dma);
     u32 before = dma->interrupt;
     if (raised) {
         dma->interrupt |= DMA_DICR_BUS_ERROR;
@@ -586,7 +586,7 @@ static void dma_run_mdec(Machine* machine, bool to_device) {
 }
 
 void dma_run_pending(Machine* machine) {
-    CHECK(machine);
+    DCHECK(machine);
     Dma* dma = &machine->dma;
 
     // Iterate only the requested channels. The common case is an empty mask, so
@@ -619,7 +619,7 @@ void dma_run_pending(Machine* machine) {
 }
 
 u32 dma_next_event_cycles(Dma const* dma) {
-    CHECK(dma);
+    DCHECK(dma);
     u32 next = 0xFFFFFFFFu;
     if (dma->delay_active && dma->delay_cycles < next) {
         next = dma->delay_cycles;
@@ -631,7 +631,7 @@ u32 dma_next_event_cycles(Dma const* dma) {
 }
 
 void dma_tick(Machine* machine, u32 cycles) {
-    CHECK(machine);
+    DCHECK(machine);
     Dma* dma = &machine->dma;
 
     // An SPU transfer keeps its channel busy for the transfer duration even

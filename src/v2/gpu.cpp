@@ -858,7 +858,7 @@ void gpu_write(Gpu* gpu, u32 offset, u32 value, u32 width) {
 }
 
 bool gpu_step(Gpu* gpu, u32 cpu_cycles) {
-    CHECK(gpu);
+    DCHECK(gpu);
 
     // One CPU tick is one instruction in v2. Keep half-cycles so the NTSC
     // 2152.5 and PAL 2167.5-cycle line periods are represented without
@@ -875,7 +875,7 @@ bool gpu_step(Gpu* gpu, u32 cpu_cycles) {
 }
 
 u32 gpu_next_event_cycles(Gpu const* gpu) {
-    CHECK(gpu);
+    DCHECK(gpu);
     u32 line_half_cycles = gpu_line_half_cycles(gpu);
     if (gpu->line_accumulator >= (u64)line_half_cycles) {
         return 0;
@@ -885,7 +885,7 @@ u32 gpu_next_event_cycles(Gpu const* gpu) {
 }
 
 u64 gpu_field_duration_ns(Gpu const* gpu) {
-    CHECK(gpu);
+    DCHECK(gpu);
     return (u64)gpu->last_field_half_cycles * 1'000'000'000ull / (2ull * GPU_CPU_CLOCK_HZ);
 }
 
@@ -936,7 +936,7 @@ static u32 display_mode_width(Gpu const* gpu) {
 }
 
 GpuDisplayArea gpu_display_area(Gpu const* gpu) {
-    CHECK(gpu);
+    DCHECK(gpu);
 
     // Video clocks per pixel for the four HDS resolutions.
     static constexpr u32 CLOCKS_PER_PIXEL[4] = {10, 8, 5, 4};
@@ -1000,7 +1000,7 @@ static inline u32 display_pixel_15(Gpu const* gpu, GpuDisplayArea const& area, i
 }
 
 u32 gpu_display_pixel(Gpu const* gpu, GpuDisplayArea const& area, u32 x, u32 y) {
-    CHECK(gpu);
+    DCHECK(gpu);
 
     if (!area.enabled) {
         return 0xFF000000u;
@@ -1013,7 +1013,7 @@ u32 gpu_display_pixel(Gpu const* gpu, GpuDisplayArea const& area, u32 x, u32 y) 
 }
 
 void gpu_display_row(Gpu const* gpu, GpuDisplayArea const& area, u32 y, u32* dst) {
-    CHECK(gpu);
+    DCHECK(gpu);
 
     if (!area.enabled) {
         for (u32 x = 0; x < area.width; x++) {

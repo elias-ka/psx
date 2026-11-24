@@ -93,7 +93,7 @@ void sio0_reset(Sio0* sio0) {
 }
 
 u32 sio0_read(Sio0* sio0, u32 offset, u32 width) {
-    CHECK(sio0);
+    DCHECK(sio0);
     if (width == 0) {
         return 0;
     }
@@ -193,7 +193,7 @@ static void sio0_write_ctrl(Sio0* sio0, u16 value) {
 
 void sio0_write(Sio0* sio0, u32 offset, u32 value, u32 width) {
     (void)width;
-    CHECK(sio0);
+    DCHECK(sio0);
 
     // On-die MMIO stores arrive as a 32-bit write shifted into the addressed
     // byte lane, so recover the source word and dispatch on the exact offset.
@@ -269,7 +269,7 @@ static bool sio0_complete_transfer(Sio0* sio0) {
 }
 
 bool sio0_step(Sio0* sio0, u32 cycles) {
-    CHECK(sio0);
+    DCHECK(sio0);
     if (!sio0->transfer_active) {
         return false;
     }
@@ -281,7 +281,7 @@ bool sio0_step(Sio0* sio0, u32 cycles) {
 }
 
 bool sio0_complete_at_ack(Sio0* sio0) {
-    CHECK(sio0);
+    DCHECK(sio0);
     if (!sio0->transfer_active) {
         return false;
     }

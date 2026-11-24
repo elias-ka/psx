@@ -245,9 +245,15 @@ static void display_output_size(u32 frame_width, u32 frame_height, u32* width, u
     *height = out_width * 3 / 4;
 }
 
-Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, SpuAudioSink* sink) {
+Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, Str title,
+                          SpuAudioSink* sink) {
     CHECK(arena);
     CHECK(gpu);
+
+    Str window_title = title.len > 0
+                           ? str_concat(arena, str_from_cstr("psx2 | "), title)
+                           : str_from_cstr("psx2");
+    char* window_title_c = str_to_cstr(arena, window_title);
 
     Frontend* frontend = push_struct(arena, Frontend);
     frontend->gpu = gpu;
@@ -263,6 +269,8 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, SpuAudioSink*
         std::println(stderr, "SDL_Init failed: {}", SDL_GetError());
         return nullptr;
     }
+    bool keep = false;
+    DEFER(if (!keep) frontend_destroy(frontend));
 
     // Fit the window to the usable desktop: scale 0 (the default) means the
     // largest whole multiple that fits, and an explicit scale is reduced when it
@@ -281,11 +289,10 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, SpuAudioSink*
         scale = fit;
     }
 
-    if (!SDL_CreateWindowAndRenderer("psx2", (int)(frontend->output_width * scale),
+    if (!SDL_CreateWindowAndRenderer(window_title_c, (int)(frontend->output_width * scale),
                                      (int)(frontend->output_height * scale), SDL_WINDOW_RESIZABLE,
                                      &frontend->window, &frontend->renderer)) {
         std::println(stderr, "SDL_CreateWindowAndRenderer failed: {}", SDL_GetError());
-        SDL_Quit();
         return nullptr;
     }
 
@@ -298,9 +305,6 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, SpuAudioSink*
                                           (int)frontend->output_height,
                                           SDL_LOGICAL_PRESENTATION_INTEGER_SCALE)) {
         std::println(stderr, "SDL_SetRenderLogicalPresentation failed: {}", SDL_GetError());
-        SDL_DestroyRenderer(frontend->renderer);
-        SDL_DestroyWindow(frontend->window);
-        SDL_Quit();
         return nullptr;
     }
     // Below one whole multiple there is no integer factor, so the window floor
@@ -313,9 +317,6 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, SpuAudioSink*
                           GPU_VRAM_WIDTH, GPU_VRAM_HEIGHT);
     if (!frontend->texture) {
         std::println(stderr, "SDL_CreateTexture failed: {}", SDL_GetError());
-        SDL_DestroyRenderer(frontend->renderer);
-        SDL_DestroyWindow(frontend->window);
-        SDL_Quit();
         return nullptr;
     }
     SDL_SetTextureScaleMode(frontend->texture, SDL_SCALEMODE_NEAREST);
@@ -323,10 +324,6 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, SpuAudioSink*
     frontend->frame_mutex = SDL_CreateMutex();
     if (!frontend->frame_mutex) {
         std::println(stderr, "SDL_CreateMutex failed: {}", SDL_GetError());
-        SDL_DestroyTexture(frontend->texture);
-        SDL_DestroyRenderer(frontend->renderer);
-        SDL_DestroyWindow(frontend->window);
-        SDL_Quit();
         return nullptr;
     }
 
@@ -334,6 +331,7 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, SpuAudioSink*
         frontend_audio_open(frontend, sink);
     }
 
+    keep = true;
     return frontend;
 }
 
@@ -347,9 +345,18 @@ void frontend_destroy(Frontend* frontend) {
         SDL_DestroyMutex(frontend->frame_mutex);
         frontend->frame_mutex = nullptr;
     }
-    SDL_DestroyTexture(frontend->texture);
-    SDL_DestroyRenderer(frontend->renderer);
-    SDL_DestroyWindow(frontend->window);
+    if (frontend->texture) {
+        SDL_DestroyTexture(frontend->texture);
+        frontend->texture = nullptr;
+    }
+    if (frontend->renderer) {
+        SDL_DestroyRenderer(frontend->renderer);
+        frontend->renderer = nullptr;
+    }
+    if (frontend->window) {
+        SDL_DestroyWindow(frontend->window);
+        frontend->window = nullptr;
+    }
     SDL_Quit();
 }
 

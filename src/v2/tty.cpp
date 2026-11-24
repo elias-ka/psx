@@ -15,7 +15,7 @@ static void tty_putc(Tty* tty, char c) {
     tty->data[tty->len++] = c;
 }
 
-Str tty_str(Tty* tty) { return {(u8*)tty->data, tty->len}; }
+Str tty_str(Tty* tty) { return {(char const*)tty->data, tty->len}; }
 
 bool tty_contains(Tty* tty, Str needle) { return str_contains(tty_str(tty), needle); }
 
@@ -29,7 +29,7 @@ bool tty_contains_from(Tty* tty, Str needle, iz* cursor) {
     iz overlap = needle.len > 0 ? needle.len - 1 : 0;
     start = start > overlap ? start - overlap : 0;
 
-    Str window = {(u8*)tty->data + start, tty->len - start};
+    Str window = {(char const*)tty->data + start, tty->len - start};
     bool found = needle.len > 0 && str_contains(window, needle);
     *cursor = tty->len;
     return found;

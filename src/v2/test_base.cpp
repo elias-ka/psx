@@ -1,6 +1,7 @@
 #include "base.h"
 #include "disc.h"
 #include "machine.h"
+#include "runner.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -41,6 +42,13 @@ static void test_str() {
 
     check(str_from_cstr(nullptr).len == 0, "null cstr");
     check(str_from_cstr("abc") == "abc", "cstr length");
+
+    Str empty{};
+    check(str_cut_head(empty, 0).len == 0, "cut empty");
+    check(str_take_tail(empty, 0).len == 0, "take tail empty");
+    check(str_trim(empty).len == 0, "trim empty");
+    check(str_find(empty, "x") == -1, "find in empty");
+    check(str_compare(empty, "a") < 0, "empty orders first");
 }
 
 static void test_arena() {
@@ -112,6 +120,49 @@ static void test_arena() {
     arena_destroy(odd_grain);
 
     arena_destroy(a);
+}
+
+static void test_defer() {
+    Arena* a = arena_create(1 << 20);
+    iz pos = arena_pos(a);
+    {
+        DEFER(arena_pop_to(a, pos));
+        push_bytes(a, 64);
+        check(arena_pos(a) > pos, "defer allocates");
+    }
+    check(arena_pos(a) == pos, "defer restores on normal exit");
+
+    iz early_pos = arena_pos(a);
+    auto early = [&]() -> bool {
+        DEFER(arena_pop_to(a, early_pos));
+        push_bytes(a, 32);
+        return false;
+    };
+    check(!early(), "defer early return result");
+    check(arena_pos(a) == early_pos, "defer restores on early return");
+
+    iz order[2] = {};
+    iz n = 0;
+    {
+        DEFER(order[n] = 1; n++);
+        DEFER(order[n] = 2; n++);
+    }
+    check(n == 2 && order[0] == 2 && order[1] == 1, "defer LIFO");
+
+    using Guard = defer_detail::ScopedDefer<void (*)()>;
+    static_assert(!std::is_copy_constructible_v<Guard>);
+    static_assert(!std::is_move_constructible_v<Guard>);
+
+    arena_destroy(a);
+}
+
+static void test_path_stem() {
+    check(path_stem("CPUADDU.exe") == "CPUADDU", "stem bare");
+    check(path_stem("roms/tests/CPUADDU.exe") == "CPUADDU", "stem slash");
+    check(path_stem("C:\\games\\Crash.exe") == "Crash", "stem backslash");
+    check(path_stem("noext") == "noext", "stem no extension");
+    check(path_stem("") == "", "stem empty");
+    check(path_stem("dir/") == "", "stem trailing separator");
 }
 
 static void test_bus_cycles() {
@@ -864,7 +915,8 @@ static void test_disc_cue() {
 
     // Fourteen tracks in one file: track 1 data, the rest audio.
     char cue_text[4096];
-    iz pos = std::snprintf(cue_text, sizeof(cue_text), "FILE \"%s\" BINARY\n", one_path);
+    iz pos = std::snprintf(cue_text, sizeof(cue_text),
+                           "TITLE \"Test Disc\"\nFILE \"%s\" BINARY\n", one_path);
     for (u32 i = 0; i < 14; i++) {
         pos += std::snprintf(cue_text + pos, sizeof(cue_text) - pos,
                              "  TRACK %02u %s\n    INDEX 01 00:00:%02u\n", i + 1,
@@ -885,6 +937,7 @@ static void test_disc_cue() {
     check(disc.tracks[1].mode == DiscTrackMode::Audio, "track 2 is audio");
     check(disc.tracks[13].start_lba == 65, "last track start");
     check(disc.lead_out_lba == 80, "lead-out at the end of the file");
+    check(disc_title(&disc) == "Test Disc", "cue title");
     disc_unload(&disc);
 
     // Two files: the second track starts after the first file plus its pregap.
@@ -982,6 +1035,8 @@ static bool write_disc_boot_image(char const* path, char const* config, bool inc
             sector[0] = 1;
             mem_copy(sector + 1, "CD001", 5);
             sector[6] = 1;
+            mem_set(sector + 40, ' ', 32);
+            mem_copy(sector + 40, "PSX2 TEST DISC", 14);
             static u8 const root_name[1] = {0};
             iso_record(sector + 156, root_name, 1, ROOT_LBA, DISC_USER_DATA_SIZE, 0x02);
         } else if (lba == 17) {
@@ -1019,6 +1074,7 @@ static void test_disc_boot_exe() {
           "write disc boot image");
     check(disc_load(&disc, str_from_cstr(path), DiscRegion::America, &error),
           "disc boot image loads");
+    check(disc_title(&disc) == "PSX2 TEST DISC", "iso volume title");
     Arena* arena = arena_create(1 << 20);
     Str data;
     Str name;
@@ -2584,6 +2640,8 @@ static void test_memory_card_protocol() {
 int main() {
     test_str();
     test_arena();
+    test_defer();
+    test_path_stem();
     test_bus_cycles();
     test_bus_generation();
     test_cpu_cycles();

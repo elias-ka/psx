@@ -11,9 +11,10 @@ struct Gpu;
 
 // Creates the window and streaming texture. Prints the SDL error and returns
 // null if initialization fails. `gpu` must stay valid for the frontend's
-// lifetime; the frontend only reads it. When `sink` is supplied it is filled in
-// with a 44.1 kHz stereo audio destination once the window exists.
-Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, SpuAudioSink* sink);
+// lifetime; the frontend only reads it. `title` is the game title shown after
+// the `psx2 | ` prefix (or no suffix when empty). When `sink` is supplied it is
+// filled in with a 44.1 kHz stereo audio destination once the window exists.
+Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, Str title, SpuAudioSink* sink);
 
 void frontend_destroy(Frontend* frontend);
 

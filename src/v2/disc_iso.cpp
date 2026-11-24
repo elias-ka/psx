@@ -40,7 +40,7 @@ bool read_sector_data(Disc const* disc, u32 lba, u8* out) {
 }
 
 // Directory names carry a `;1` version and may end with a dot.
-Str strip_name(u8 const* name, iz len) {
+Str strip_name(char const* name, iz len) {
     iz n = len;
     for (iz i = 0; i < n; i++) {
         if (name[i] == ';') {
@@ -51,7 +51,7 @@ Str strip_name(u8 const* name, iz len) {
     if (n > 0 && name[n - 1] == '.') {
         n--;
     }
-    return Str((u8*)name, n);
+    return Str(name, n);
 }
 
 bool find_entry(Disc const* disc, IsoEntry dir, Str name, IsoEntry* out) {
@@ -79,7 +79,7 @@ bool find_entry(Disc const* disc, IsoEntry dir, Str name, IsoEntry* out) {
                 return false;
             }
             if (name_len > 0 && record[33] != 0 && record[33] != 1 &&
-                str_equal_fold(strip_name(record + 33, name_len), name)) {
+                str_equal_fold(strip_name((char const*)(record + 33), name_len), name)) {
                 out->lba = le32(record + 2);
                 out->size = le32(record + 10);
                 out->flags = record[25];
@@ -144,13 +144,13 @@ Str normalize_boot_path(Str value, u8* buffer, iz capacity) {
     }
     iz n = 0;
     for (iz i = 0; i < value.len && n < capacity; i++) {
-        u8 c = value.data[i];
+        u8 c = (u8)value.data[i];
         if (c == '\\') {
             c = '/';
         }
         buffer[n++] = c;
     }
-    Str path(buffer, n);
+    Str path((char const*)buffer, n);
     path = str_trim(path);
     while (path.len > 0 && path.data[0] == '/') {
         path = str_cut_head(path, 1);
@@ -194,7 +194,7 @@ bool disc_boot_exe(Disc const* disc, Arena* arena, Str* out_data, Str* out_name,
         return fail(error, "could not read SYSTEM.CNF");
     }
 
-    Str text(config_data, (iz)config.size);
+    Str text((char const*)config_data, (iz)config.size);
     Str boot;
     while (text.len > 0) {
         Cut line = str_cut(text, '\n');
@@ -232,7 +232,7 @@ bool disc_boot_exe(Disc const* disc, Arena* arena, Str* out_data, Str* out_name,
         return fail(error, "disc boot executable is not a PS-EXE");
     }
 
-    *out_data = Str(data, (iz)executable.size);
+    *out_data = Str((char const*)data, (iz)executable.size);
 
     Str file_name = path;
     for (iz i = path.len; i > 0; i--) {

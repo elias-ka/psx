@@ -21,6 +21,7 @@ add_library(psx2_base STATIC
     "bus.cpp"
     "cdrom.h"
     "cdrom.cpp"
+    "cli.h"
     "color.h"
     "cpu.h"
     "cpu.cpp"
@@ -42,8 +43,11 @@ add_library(psx2_base STATIC
     "memory_card.h"
     "memory_card.cpp"
     "pad.h"
+    "pch.h"
     "raster.h"
     "raster.cpp"
+    "runner.h"
+    "runner.cpp"
     "sio0.h"
     "sio0.cpp"
     "spu.h"
@@ -85,6 +89,10 @@ endfunction()
 
 psx2_set_compile_options(psx2_base)
 
+# Standard-library precompiled header. pch.h is intentionally free of project
+# and platform headers so editing a device header does not rebuild every TU.
+target_precompile_headers(psx2_base PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/pch.h")
+
 add_executable(psx2
     "main.cpp"
     "frontend_sdl.h"
@@ -103,6 +111,15 @@ if(BUILD_TESTING)
     psx2_set_compile_options(psx2_test)
 
     add_test(NAME psx2_base COMMAND psx2_test)
+    add_test(NAME psx2_cli_budget_trailing COMMAND psx2_test_cpu --budget 1000x)
+    add_test(NAME psx2_cli_budget_negative COMMAND psx2_test_cpu --budget -1)
+    add_test(NAME psx2_cli_manifest_missing COMMAND psx2_test_cpu --manifest)
+    add_test(NAME psx2_cli_unknown COMMAND psx2_test_cpu --bogus)
+    add_test(NAME psx2_cli_scale_range COMMAND psx2 --scale 9)
+    add_test(NAME psx2_cli_help COMMAND psx2 --help)
+    set_tests_properties(psx2_cli_budget_trailing psx2_cli_budget_negative
+                         psx2_cli_manifest_missing psx2_cli_unknown psx2_cli_scale_range
+                         PROPERTIES WILL_FAIL TRUE)
 endif()
 
 add_executable(psx2_test_cpu
@@ -188,3 +205,19 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME psx2_test_spu_help COMMAND psx2_test_spu --help)
 endif()
+
+# Every v2 target shares psx2_set_compile_options, so the psx2_base PCH
+# artifact is reusable. If a future target adds a definition, give it its own
+# PCH instead of reusing this one.
+foreach(psx2_target
+        psx2
+        psx2_test
+        psx2_test_cpu
+        psx2_test_peterlemon
+        psx2_bench
+        psx2_test_gpu
+        psx2_test_spu)
+    if(TARGET ${psx2_target})
+        target_precompile_headers(${psx2_target} REUSE_FROM psx2_base)
+    endif()
+endforeach()

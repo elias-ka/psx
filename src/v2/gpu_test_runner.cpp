@@ -1,7 +1,10 @@
 #include "base.h"
+#include "cli.h"
 #include "color.h"
 #include "gpu.h"
 #include "machine.h"
+#include "runner.h"
+#include "str_format.h"
 #include "test_harness.h"
 
 // Reference images are decoded at most once per test; stb's allocator is kept
@@ -40,8 +43,7 @@ struct Options {
     u32 region_w = 0;
     u32 region_h = 0;
     Str dump_dir;
-    Str names[32];
-    iz name_count = 0;
+    NameList names;
 };
 
 struct CompareResult {
@@ -56,10 +58,6 @@ struct CompareResult {
 // quantization and texture-border flips that a display-transformed reference
 // cannot resolve.
 inline constexpr u32 COVERAGE_NOISE_PERCENT = 10; // 0.1%
-
-static void print_str(Str s) {
-    std::print("{}", std::string_view((char const*)s.data, (size_t)s.len));
-}
 
 static void usage(char const* program) {
     std::println("Usage: {} [--manifest <path>] [--budget <cycles>] [--region x,y,w,h] "
@@ -80,31 +78,23 @@ static bool gpu_manifest_load(GpuManifest* manifest, Str data) {
             continue;
         }
 
-        Cut first = str_cut(text, '|');
-        if (!first.ok) {
-            return false;
-        }
-        Cut second = str_cut(first.tail, '|');
-        if (!second.ok) {
+        Str fields[8];
+        iz count = split_fields(text, fields, (iz)countof(fields));
+        if (count < 3 || count > 4) {
             return false;
         }
 
         GpuTestEntry entry{};
-        entry.name = str_trim(first.head);
-        entry.exe_path = str_trim(second.head);
+        entry.name = fields[0];
+        entry.exe_path = fields[1];
+        entry.reference_path = fields[2];
         entry.coverage = false;
-
-        Cut mode = str_cut(second.tail, '|');
-        if (mode.ok) {
-            entry.reference_path = str_trim(mode.head);
-            Str mode_text = str_trim(mode.tail);
-            if (mode_text == str_from_cstr("coverage")) {
+        if (count == 4) {
+            if (fields[3] == "coverage") {
                 entry.coverage = true;
-            } else if (mode_text != str_from_cstr("exact")) {
+            } else if (fields[3] != "exact") {
                 return false;
             }
-        } else {
-            entry.reference_path = str_trim(second.tail);
         }
 
         if (!entry.name.len || !entry.exe_path.len || !entry.reference_path.len) {
@@ -150,11 +140,10 @@ static int parse_args(int argc, char** argv, Options* options) {
             }
             options->manifest_path = str_from_cstr(argv[++i]);
         } else if (arg == "--budget") {
-            if (i + 1 >= argc) {
-                std::println(stderr, "--budget requires a value");
+            if (i + 1 >= argc || !parse_u32(str_from_cstr(argv[++i]), &options->budget)) {
+                std::println(stderr, "invalid --budget value, expected a non-negative integer");
                 return -1;
             }
-            options->budget = (u32)std::strtoul(argv[++i], nullptr, 10);
         } else if (arg == "--region") {
             if (i + 1 >= argc || !parse_region(argv[++i], options)) {
                 std::println(stderr, "invalid --region, expected x,y,w,h");
@@ -170,9 +159,7 @@ static int parse_args(int argc, char** argv, Options* options) {
             std::println(stderr, "unknown option: {}", arg);
             usage(argv[0]);
             return -1;
-        } else if (options->name_count < (iz)countof(options->names)) {
-            options->names[options->name_count++] = str_from_cstr(argv[i]);
-        } else {
+        } else if (!runner_name_add(&options->names, str_from_cstr(argv[i]))) {
             std::println(stderr, "too many test names");
             return -1;
         }
@@ -181,15 +168,7 @@ static int parse_args(int argc, char** argv, Options* options) {
 }
 
 static bool test_selected(Options const* options, Str name) {
-    if (options->name_count == 0) {
-        return true;
-    }
-    for (iz i = 0; i < options->name_count; i++) {
-        if (options->names[i] == name) {
-            return true;
-        }
-    }
-    return false;
+    return runner_name_selected(name, &options->names);
 }
 
 // The reference PNGs are 15-bit colors expanded to 8-bit channels. Reducing a
@@ -304,9 +283,7 @@ static bool run_entry(Options const& options, Str base, GpuTestEntry const& entr
                       Machine* machine, Arena* scratch) {
     Arena* persistent = machine->persistent;
 
-    std::print("[");
-    print_str(entry.name);
-    std::print("] ");
+    std::print("[{}] ", entry.name);
 
     arena_clear(scratch);
 
@@ -314,15 +291,11 @@ static bool run_entry(Options const& options, Str base, GpuTestEntry const& entr
     Str ref_path = str_join(persistent, base, entry.reference_path);
 
     if (!file_exists(exe_path)) {
-        std::print("FAIL (missing exe: ");
-        print_str(exe_path);
-        std::println(")");
+        std::println("FAIL (missing exe: {})", exe_path);
         return false;
     }
     if (!file_exists(ref_path)) {
-        std::print("FAIL (missing reference: ");
-        print_str(ref_path);
-        std::println(")");
+        std::println("FAIL (missing reference: {})", ref_path);
         return false;
     }
 
@@ -420,11 +393,12 @@ int main(int argc, char** argv) {
     // Runner-owned work arena for decoded images; cleared between tests, never
     // handed to the machine.
     Arena* scratch = arena_create(16 << 20);
+    DEFER(arena_destroy(scratch));
+    DEFER(arena_destroy(persistent));
 
     Str manifest_data;
     if (!file_read(persistent, options.manifest_path, &manifest_data)) {
-        std::println(stderr, "could not read manifest: {}", std::string_view(
-            (char const*)options.manifest_path.data, (size_t)options.manifest_path.len));
+        std::println(stderr, "could not read manifest: {}", options.manifest_path);
         return 1;
     }
 
@@ -456,9 +430,6 @@ int main(int argc, char** argv) {
     }
 
     std::println("summary: {} ran, {} passed, {} failed", ran, passed, failed);
-
-    arena_destroy(scratch);
-    arena_destroy(persistent);
 
     if (ran == 0) {
         return 1;

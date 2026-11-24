@@ -58,30 +58,31 @@ bool file_map(Str path, FileMap* out) {
     if (file == INVALID_HANDLE_VALUE) {
         return false;
     }
+    bool keep = false;
+    DEFER(if (!keep) CloseHandle(file));
 
     LARGE_INTEGER size;
     if (!GetFileSizeEx(file, &size) || size.QuadPart <= 0) {
-        CloseHandle(file);
         return false;
     }
 
     HANDLE mapping = CreateFileMappingA(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
     if (!mapping) {
-        CloseHandle(file);
         return false;
     }
+    DEFER(if (!keep) CloseHandle(mapping));
 
     void* data = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
     if (!data) {
-        CloseHandle(mapping);
-        CloseHandle(file);
         return false;
     }
+    DEFER(if (!keep) UnmapViewOfFile(data));
 
     out->mapping = mapping;
     out->file = file;
     out->data = (u8 const*)data;
     out->size = (uz)size.QuadPart;
+    keep = true;
     return true;
 }
 

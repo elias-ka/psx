@@ -106,6 +106,48 @@ Archive the change when complete:
 Keep the active change's tasks current, and archive the change when the work is
 complete.
 
+## Reasoning and delegation
+
+The reasoning level is chosen by whoever launches the session or subtask, not
+by the agent mid-turn. Pick it up front:
+
+- `low` for simple, mechanical work: locating files, reading code, renames,
+  small edits, running builds/tests, and summarizing output.
+- `high` for design, hard debugging, architecture, hardware-behavior questions,
+  and multi-file changes.
+- Prefer several short sessions over one long high-reasoning session. A long
+  session that mixes trivial and hard steps mostly pays for the trivial ones.
+
+Delegation:
+
+- Split work into a small number of independent tasks (roughly two to four),
+  not one task per file.
+- Delegate read-only work: codebase investigations, `ps1_docs/` and spec
+  summaries, and reviews. The parent combines the results and makes the
+  decisions; children report observations, not edits.
+- Never let two agents edit the same files. For parallel implementation, give
+  each agent its own worktree and a disjoint set of files or capability.
+- Prefer one writer plus several readers over several writers. If a task splits
+  cleanly into independent capabilities, those can each own a worktree and
+  merge at the end.
+
+## Git
+
+Commits must be small and frequent. Large, multi-purpose commits are the
+default failure mode; do not add to it.
+
+- Commit each logical change as soon as it builds and the relevant tests pass.
+  Do not wait for the whole task, change, or spec to finish.
+- One commit, one purpose. Do not mix unrelated fixes, refactors, formatting,
+  and behavior changes in the same commit.
+- Keep refactors separate from behavior changes so either can be reverted on
+  its own.
+- Prefer several small commits over one squashed commit. A commit should be
+  easy to describe in one short imperative line.
+- Commit before switching tasks, before handing work to another agent, and
+  before leaving a worktree.
+- Do not commit generated output, build artifacts, or `ps1_docs/`.
+
 ## PS1 hardware reference
 
 `ps1_docs/` is a local copy of the psx-spx documentation and is the
@@ -154,23 +196,34 @@ Skip the `.svg` diagrams unless a visual is actually needed.
 - Functions, methods, variables, and members are `lower_case` (snake_case).
 - Constants and macros are `UPPER_CASE` where practical; allocation helpers such
   as `push_array` intentionally read like functions.
-- Prefer plain functions and data over templates. The only template in
-  `base.h` is `Str`'s string-literal constructor; keep it that way unless
-  there is a strong reason.
+- Prefer plain functions and data over templates. `base.h` keeps three small
+  template families: `Str`'s string-literal constructor, the arena lifetime
+  helpers (`arena_detail::start_*`), and `defer_detail::ScopedDefer`. Keep it
+  that way unless there is a strong reason.
 - Memory is arena-based:
   - Create long-lived allocators with `arena_create`; release them with
     `arena_destroy`.
   - Use `push_array`, `push_struct`, `push_bytes`, and `arena_push` instead of
     `new`, `malloc`, or `std::vector`.
+  - The `push_*` helpers start object lifetimes; do not add placement new or
+    raw `reinterpret_cast` construction on top of them.
   - Use `ScratchGuard` (or `scratch_begin`/`scratch_end`) for temporary
     allocations. Guards are non-copyable/non-movable and must not outlive
     their arena.
-- `Str` is a non-owning byte view. Use `str_clone`, `str_concat`, and
-  `str_join` when bytes must live in an arena.
+  - Use `DEFER(...)` for non-arena resources such as `FILE*`, OS handles, and
+    SDL objects. Declare the guard after the objects it uses, keep control flow
+    out of the body, and do not put two guards on one source line. `goto` is not
+    the house cleanup style.
+- `Str` is a non-owning read-only byte/text view (`char const*` plus length).
+  Use `str_clone`, `str_concat`, and `str_join` when bytes must live in an
+  arena.
 - Use `mem_copy`, `mem_move`, `mem_set`, and `mem_zero`; plain `memcmp` for
   comparisons.
-- Use `CHECK` for invariants that must hold in every build, `DCHECK` for
-  debug-only invariants, and `NOTREACHED()` for impossible paths. Do not use
+- Use `CHECK` for release-critical invariants (bounds, alignment, capacity, a
+  dereference that would corrupt memory) and for cold host boundaries. Use
+  `DCHECK` for pointer/parameter contracts in per-access functions such as bus,
+  CPU, and device read/write/step paths; do not pay for a contract check on
+  every access in release. Use `NOTREACHED()` for impossible paths. Do not use
   `<cassert>` or plain `assert` in v2.
 - `std::print`, `std::println`, and `std::format` are fine for diagnostics,
   tests, CLI output, and other cold paths. Keep them out of the arena core and

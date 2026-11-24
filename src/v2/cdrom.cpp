@@ -72,7 +72,7 @@ static u8 cdrom_read_byte(Cdrom* cdrom, u32 offset) {
 }
 
 u32 cdrom_read(Cdrom* cdrom, u32 offset, u32 width) {
-    CHECK(cdrom);
+    DCHECK(cdrom);
     if (width == 0) {
         return 0;
     }
@@ -162,7 +162,7 @@ static void cdrom_write_hchpctl(Cdrom* cdrom, u8 value) {
 }
 
 void cdrom_write(Cdrom* cdrom, u32 offset, u32 value, u32 width) {
-    CHECK(cdrom);
+    DCHECK(cdrom);
     (void)width;
 
     // On-die MMIO stores arrive as a 32-bit write shifted into the addressed
@@ -233,12 +233,12 @@ void cdrom_init(Cdrom* cdrom, Disc const* disc) {
 }
 
 bool cdrom_irq_level(Cdrom const* cdrom) {
-    CHECK(cdrom);
+    DCHECK(cdrom);
     return (cdrom->cause & cdrom->hintmsk) != 0;
 }
 
 u32 cdrom_read_word(Cdrom* cdrom) {
-    CHECK(cdrom);
+    DCHECK(cdrom);
     u32 value = 0;
     for (u32 i = 0; i < 4; i++) {
         value |= (u32)cdrom_read_data(cdrom) << (i * 8);
@@ -696,7 +696,7 @@ static void cdrom_end_playback(Cdrom* cdrom) {
 }
 
 void cdrom_cdda_frame(Cdrom* cdrom, s16* left, s16* right) {
-    CHECK(cdrom);
+    DCHECK(cdrom);
     *left = 0;
     *right = 0;
     if (!cdrom->playing) {
@@ -778,7 +778,7 @@ static void cdrom_trace_command(u8 command, u8 const* params, u8 count) {
 }
 
 void cdrom_step(Cdrom* cdrom, u32 cycles) {
-    CHECK(cdrom);
+    DCHECK(cdrom);
     if (!cdrom->disc.present) {
         return;
     }

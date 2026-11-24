@@ -565,7 +565,7 @@ static void spu_sample_tick(Spu* spu) {
 }
 
 void spu_step(Spu* spu, u32 cycles) {
-    CHECK(spu);
+    DCHECK(spu);
     spu->cycle_accum += cycles;
     while (spu->cycle_accum >= SPU_SAMPLE_CYCLES) {
         spu->cycle_accum -= SPU_SAMPLE_CYCLES;
@@ -574,13 +574,13 @@ void spu_step(Spu* spu, u32 cycles) {
 }
 
 void spu_advance_frames(Spu* spu, u32 frames) {
-    CHECK(spu);
+    DCHECK(spu);
     spu_step(spu, frames * SPU_SAMPLE_CYCLES);
     spu_flush(spu);
 }
 
 u32 spu_next_sample_cycles(Spu const* spu) {
-    CHECK(spu);
+    DCHECK(spu);
     u32 remainder = spu->cycle_accum % SPU_SAMPLE_CYCLES;
     return SPU_SAMPLE_CYCLES - remainder;
 }
@@ -646,7 +646,7 @@ static u32 spu_read_halfword(Spu* spu, u32 offset) {
 }
 
 u32 spu_read(Spu* spu, u32 offset, u32 width) {
-    CHECK(spu);
+    DCHECK(spu);
     u32 value = spu_read_halfword(spu, offset & ~1u);
     if (width == 4) {
         value |= spu_read_halfword(spu, (offset & ~1u) + 2u) << 16;
@@ -793,7 +793,7 @@ static void spu_write_halfword(Spu* spu, u32 offset, u32 value) {
 }
 
 void spu_write(Spu* spu, u32 offset, u32 value, u32 width) {
-    CHECK(spu);
+    DCHECK(spu);
     switch (width) {
     case 1:
         // Odd byte writes are ignored; even byte writes act as a halfword

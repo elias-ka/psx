@@ -177,6 +177,30 @@ static bool parse_track_mode(Str text, DiscTrackMode* mode, u32* sector_size) {
     return false;
 }
 
+// Copy a display title into the disc's fixed buffer, trimming the padding that
+// CUE sheets and the ISO9660 volume identifier carry.
+static void disc_set_title(Disc* disc, Str title) {
+    if (!disc || title.len <= 0) {
+        return;
+    }
+    for (iz i = 0; i < title.len; i++) {
+        if (title.data[i] == '\0') {
+            title.len = i;
+            break;
+        }
+    }
+    title = str_trim(title);
+    if (title.len <= 0) {
+        disc->title_len = 0;
+        disc->title[0] = 0;
+        return;
+    }
+    iz n = title.len < (iz)DISC_TITLE_SIZE - 1 ? title.len : (iz)DISC_TITLE_SIZE - 1;
+    mem_copy(disc->title, title.data, n);
+    disc->title[n] = 0;
+    disc->title_len = n;
+}
+
 static void disc_clear(Disc* disc, DiscRegion default_region) {
     mem_zero(disc, (iz)sizeof(*disc));
     disc->region = default_region;
@@ -215,7 +239,12 @@ bool disc_parse_cue(Disc* disc, Str text, Str directory, DiscRegion default_regi
 
         Str cursor = line_text;
         Str keyword = cue_token(&cursor);
-        if (str_equal_fold(keyword, "FILE")) {
+        if (str_equal_fold(keyword, "TITLE")) {
+            // Disc-level title; per-track titles appear after a TRACK entry.
+            if (disc->track_count == 0) {
+                disc_set_title(disc, cue_token(&cursor));
+            }
+        } else if (str_equal_fold(keyword, "FILE")) {
             if (disc->file_count >= DISC_MAX_FILES) {
                 *error = "cue: too many files";
                 disc_unload(disc);
@@ -406,6 +435,26 @@ bool disc_parse_cue(Disc* disc, Str text, Str directory, DiscRegion default_regi
     return true;
 }
 
+// The ISO9660 primary volume descriptor at LBA 16 holds the disc title in
+// bytes 40..71. CUE titles win when both are present.
+static void disc_read_volume_title(Disc* disc) {
+    if (!disc || disc->title_len > 0) {
+        return;
+    }
+    DiscSector sector;
+    if (!disc_read_sector(disc, 16, &sector)) {
+        return;
+    }
+    if (sector.data_length < 72) {
+        return;
+    }
+    u8 const* pvd = sector.raw + sector.data_offset;
+    if (memcmp(pvd + 1, "CD001", 5) != 0) {
+        return;
+    }
+    disc_set_title(disc, Str((char const*)(pvd + 40), 32));
+}
+
 bool disc_load(Disc* disc, Str path, DiscRegion default_region, Str* error) {
     CHECK(disc);
     CHECK(error);
@@ -424,9 +473,12 @@ bool disc_load(Disc* disc, Str path, DiscRegion default_region, Str* error) {
             *error = "could not open cue sheet";
             return false;
         }
-        Str text{(u8*)cue_map.data, (iz)cue_map.size};
+        Str text{(char const*)cue_map.data, (iz)cue_map.size};
         bool ok = disc_parse_cue(disc, text, path_directory(path), default_region, error);
         file_unmap(&cue_map);
+        if (ok) {
+            disc_read_volume_title(disc);
+        }
         return ok;
     }
 
@@ -461,7 +513,15 @@ bool disc_load(Disc* disc, Str path, DiscRegion default_region, Str* error) {
     disc->lead_out_lba = track->end_lba;
     disc->present = true;
     disc->region = disc_detect_region(disc, default_region);
+    disc_read_volume_title(disc);
     return true;
+}
+
+Str disc_title(Disc const* disc) {
+    if (!disc || disc->title_len <= 0) {
+        return {};
+    }
+    return {disc->title, disc->title_len};
 }
 
 iz disc_track_at(Disc const* disc, u32 lba) {

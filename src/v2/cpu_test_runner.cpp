@@ -1,14 +1,13 @@
 #include "test_harness.h"
 
+#include "cli.h"
 #include "machine.h"
+#include "runner.h"
+#include "str_format.h"
 
 #include <cstdlib>
 #include <print>
 #include <string_view>
-
-static void print_str(Str s) {
-    std::print("{}", std::string_view((char const*)s.data, (size_t)s.len));
-}
 
 static void usage(char const* program) {
     std::println("Usage: {} --bios <path> [--manifest <path>] [--budget <cycles>] [test...]",
@@ -18,22 +17,18 @@ static void usage(char const* program) {
 static bool run_entry(TestHarness* harness, TestEntry const* entry, Str manifest_base) {
     Machine* machine = harness->machine;
 
-    std::print("[");
-    print_str(entry->name);
-    std::print("] ");
+    std::print("[{}] ", entry->name);
 
     TestEntry resolved = *entry;
     resolved.exe_path = str_join(harness->arena, manifest_base, entry->exe_path);
     resolved.log_path = str_join(harness->arena, manifest_base, entry->log_path);
 
     if (!file_exists(resolved.exe_path)) {
-        std::println("MISSING exe: {}", std::string_view((char const*)resolved.exe_path.data,
-                                                         (size_t)resolved.exe_path.len));
+        std::println("MISSING exe: {}", resolved.exe_path);
         return false;
     }
     if (!file_exists(resolved.log_path)) {
-        std::println("MISSING log: {}", std::string_view((char const*)resolved.log_path.data,
-                                                         (size_t)resolved.log_path.len));
+        std::println("MISSING log: {}", resolved.log_path);
         return false;
     }
 
@@ -57,28 +52,35 @@ static bool run_entry(TestHarness* harness, TestEntry const* entry, Str manifest
     std::println(stderr, "  pc={:08x} cause={:08x} epc={:08x} tty_len={}", machine->cpu.pc,
                  machine->cpu.cop0[COP0_CAUSE], machine->cpu.cop0[COP0_EPC], harness->tty.len);
     if (harness->tty.len > 0) {
-        std::println(stderr, "  tty: {}",
-                     std::string_view((char const*)harness->tty.data, (size_t)harness->tty.len));
+        std::println(stderr, "  tty: {}", tty_str(&harness->tty));
     }
     return false;
 }
 
 int main(int argc, char** argv) {
-    char const* bios_path = nullptr;
-    char const* manifest_path = "roms/tests/cpu_tests.txt";
-    u32 budget = HARNESS_DEFAULT_BUDGET;
-
-    Str test_names[32];
-    iz test_count = 0;
+    CommonOptions options{};
+    options.manifest = "roms/tests/cpu_tests.txt";
+    options.budget = HARNESS_DEFAULT_BUDGET;
 
     for (int i = 1; i < argc; i++) {
         std::string_view arg = argv[i];
-        if (arg == "--bios" && i + 1 < argc) {
-            bios_path = argv[++i];
-        } else if (arg == "--manifest" && i + 1 < argc) {
-            manifest_path = argv[++i];
-        } else if (arg == "--budget" && i + 1 < argc) {
-            budget = (u32)std::strtoul(argv[++i], nullptr, 10);
+        if (arg == "--bios") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--bios requires a path");
+                return 1;
+            }
+            options.bios = argv[++i];
+        } else if (arg == "--manifest") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--manifest requires a path");
+                return 1;
+            }
+            options.manifest = argv[++i];
+        } else if (arg == "--budget") {
+            if (i + 1 >= argc || !parse_u32(str_from_cstr(argv[++i]), &options.budget)) {
+                std::println(stderr, "invalid --budget value, expected a non-negative integer");
+                return 1;
+            }
         } else if (arg == "--help" || arg == "-h") {
             usage(argv[0]);
             return 0;
@@ -86,22 +88,24 @@ int main(int argc, char** argv) {
             std::println(stderr, "unknown option: {}", arg);
             usage(argv[0]);
             return 1;
-        } else if (test_count < (iz)countof(test_names)) {
-            test_names[test_count++] = str_from_cstr(argv[i]);
+        } else if (!runner_name_add(&options.names, str_from_cstr(argv[i]))) {
+            std::println(stderr, "too many test names");
+            return 1;
         }
     }
 
-    if (!bios_path) {
+    if (!options.bios) {
         std::println(stderr, "missing --bios");
         usage(argv[0]);
         return 1;
     }
 
     Arena* persistent = arena_create(64 << 20);
+    DEFER(arena_destroy(persistent));
 
     Str bios_data;
-    if (!file_read(persistent, str_from_cstr(bios_path), &bios_data)) {
-        std::println(stderr, "could not read BIOS: {}", bios_path);
+    if (!file_read(persistent, str_from_cstr(options.bios), &bios_data)) {
+        std::println(stderr, "could not read BIOS: {}", options.bios);
         return 1;
     }
     if (bios_data.len != (iz)BUS_BIOS_SIZE) {
@@ -111,28 +115,28 @@ int main(int argc, char** argv) {
     }
 
     MachineConfig config{};
-    config.bios = bios_data.data;
+    config.bios = (u8 const*)bios_data.data;
     config.bios_len = bios_data.len;
     Machine* machine = machine_create(persistent, config);
 
     Str manifest_data;
-    if (!file_read(persistent, str_from_cstr(manifest_path), &manifest_data)) {
-        std::println(stderr, "could not read manifest: {}", manifest_path);
+    if (!file_read(persistent, str_from_cstr(options.manifest), &manifest_data)) {
+        std::println(stderr, "could not read manifest: {}", options.manifest);
         return 1;
     }
 
     TestManifest manifest{};
     if (!manifest_load(&manifest, manifest_data)) {
-        std::println(stderr, "invalid manifest: {}", manifest_path);
+        std::println(stderr, "invalid manifest: {}", options.manifest);
         return 1;
     }
 
-    Str manifest_base = path_dir(str_from_cstr(manifest_path));
+    Str manifest_base = path_dir(str_from_cstr(options.manifest));
 
     TestHarness harness{};
     harness.arena = persistent;
     harness.machine = machine;
-    harness.cycle_budget = budget;
+    harness.cycle_budget = options.budget;
 
     iz ran = 0;
     iz passed = 0;
@@ -141,14 +145,7 @@ int main(int argc, char** argv) {
     for (iz i = 0; i < manifest.count; i++) {
         TestEntry* entry = &manifest.entries[i];
 
-        bool selected = test_count == 0;
-        for (iz j = 0; j < test_count; j++) {
-            if (entry->name == test_names[j]) {
-                selected = true;
-                break;
-            }
-        }
-        if (!selected) {
+        if (!runner_name_selected(entry->name, &options.names)) {
             continue;
         }
 
@@ -161,8 +158,6 @@ int main(int argc, char** argv) {
     }
 
     std::println("summary: {} ran, {} passed, {} failed", ran, passed, failed);
-
-    arena_destroy(persistent);
 
     if (ran == 0) {
         return 1;

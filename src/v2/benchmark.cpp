@@ -1,4 +1,5 @@
 #include "base.h"
+#include "cli.h"
 #include "machine.h"
 #include "str_format.h"
 #include "test_harness.h"
@@ -37,11 +38,22 @@ static void usage(char const* program) {
 static bool parse_options(int argc, char** argv, Options* options) {
     for (int i = 1; i < argc; i++) {
         std::string_view arg = argv[i];
-        if (arg == "--rom" && i + 1 < argc) {
+        if (arg == "--rom") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--rom requires a path");
+                return false;
+            }
             options->rom = str_from_cstr(argv[++i]);
-        } else if (arg == "--cycles" && i + 1 < argc) {
-            options->cycles = (u64)std::strtoull(argv[++i], nullptr, 10);
-        } else if (arg == "--path" && i + 1 < argc) {
+        } else if (arg == "--cycles") {
+            if (i + 1 >= argc || !parse_u64(str_from_cstr(argv[++i]), &options->cycles)) {
+                std::println(stderr, "invalid --cycles value, expected a non-negative integer");
+                return false;
+            }
+        } else if (arg == "--path") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--path requires a mode");
+                return false;
+            }
             std::string_view mode = argv[++i];
             if (mode == "precise") {
                 options->path = BenchPath::Precise;
@@ -79,24 +91,25 @@ struct RunResult {
 static bool load_workload(Str rom, Machine** out_machine, Arena** out_arena) {
     Arena* arena = arena_create(64 << 20);
     CHECK(arena);
+    bool keep = false;
+    DEFER(if (!keep) arena_destroy(arena));
 
     Machine* machine = machine_create(arena, MachineConfig{});
     Str data;
     if (!file_read(arena, rom, &data)) {
         std::println(stderr, "could not read ROM: {}", rom);
-        arena_destroy(arena);
         return false;
     }
 
     PsxExe exe{};
     if (!psx_exe_load(machine, data, &exe)) {
         std::println(stderr, "invalid PS-EXE: {}", rom);
-        arena_destroy(arena);
         return false;
     }
 
     *out_machine = machine;
     *out_arena = arena;
+    keep = true;
     return true;
 }
 
@@ -106,6 +119,7 @@ static bool run_precise(Str rom, u64 budget, bool profile, RunResult* out) {
     if (!load_workload(rom, &machine, &arena)) {
         return false;
     }
+    DEFER(arena_destroy(arena));
 
     MachineProfile profile_data{};
     if (profile) {
@@ -122,7 +136,6 @@ static bool run_precise(Str rom, u64 budget, bool profile, RunResult* out) {
     out->cycles = machine->cpu.cycles_total - start_cycles;
     out->seconds = (f64)(end_ns - start_ns) / 1'000'000'000.0;
     out->profile = profile_data;
-    arena_destroy(arena);
     return true;
 }
 
@@ -132,6 +145,7 @@ static bool run_scheduled(Str rom, u64 budget, bool use_cache, RunResult* out) {
     if (!load_workload(rom, &machine, &arena)) {
         return false;
     }
+    DEFER(arena_destroy(arena));
     machine->cache.enabled = use_cache;
 
     u64 start_cycles = machine->cpu.cycles_total;
@@ -150,7 +164,6 @@ static bool run_scheduled(Str rom, u64 budget, bool use_cache, RunResult* out) {
     out->cycles = machine->cpu.cycles_total - start_cycles;
     out->seconds = (f64)(end_ns - start_ns) / 1'000'000'000.0;
     out->profile = {};
-    arena_destroy(arena);
     return true;
 }
 

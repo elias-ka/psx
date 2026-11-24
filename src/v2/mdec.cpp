@@ -279,7 +279,7 @@ void mdec_reset(Mdec* mdec) {
 }
 
 u32 mdec_read(Mdec* mdec, u32 offset) {
-    CHECK(mdec);
+    DCHECK(mdec);
     if ((offset & 4u) != 0) {
         return mdec_status(mdec);
     }
@@ -296,7 +296,7 @@ u32 mdec_read(Mdec* mdec, u32 offset) {
 }
 
 void mdec_write(Mdec* mdec, u32 offset, u32 value) {
-    CHECK(mdec);
+    DCHECK(mdec);
     if ((offset & 4u) != 0) {
         if ((value & 0x80000000u) != 0) {
             mdec_reset(mdec);

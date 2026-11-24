@@ -15,14 +15,14 @@ void interrupts_reset(Interrupts* interrupts) {
 }
 
 u32 interrupts_read(Interrupts* interrupts, u32 offset, u32 width) {
-    CHECK(interrupts);
+    DCHECK(interrupts);
     u32 value = offset < INTERRUPTS_MASK_OFFSET ? interrupts->status : interrupts->mask;
     u32 shift = (offset & 3u) * 8u;
     return (value >> shift) & width_mask(width);
 }
 
 void interrupts_write(Interrupts* interrupts, u32 offset, u32 value, u32 width) {
-    CHECK(interrupts);
+    DCHECK(interrupts);
     (void)width;
 
     // On-die MMIO writes arrive shifted into the addressed byte lane. The
@@ -42,22 +42,22 @@ void interrupts_write(Interrupts* interrupts, u32 offset, u32 value, u32 width) 
 }
 
 void interrupts_raise(Interrupts* interrupts, u32 source) {
-    CHECK(interrupts);
+    DCHECK(interrupts);
     CHECK(source < INTERRUPTS_SOURCE_COUNT);
     interrupts->status |= 1u << source;
     interrupts->status &= INTERRUPTS_SOURCE_MASK;
 }
 
 void interrupts_clear(Interrupts* interrupts, u32 source) {
-    CHECK(interrupts);
+    DCHECK(interrupts);
     CHECK(source < INTERRUPTS_SOURCE_COUNT);
     interrupts->status &= ~(1u << source);
     interrupts->status &= INTERRUPTS_SOURCE_MASK;
 }
 
 void interrupts_update_cpu(Interrupts* interrupts, Cpu* cpu) {
-    CHECK(interrupts);
-    CHECK(cpu);
+    DCHECK(interrupts);
+    DCHECK(cpu);
 
     // CAUSE.bit10 is the live hardware interrupt line, not a latch. It follows
     // (I_STAT & I_MASK) and must not disturb the software interrupt bits 8-9.

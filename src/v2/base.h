@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <string_view>
 
 // NOLINTBEGIN(readability-identifier-naming)
@@ -167,9 +168,33 @@ void arena_clear(Arena* a);
 
 // Convenience macros. These only use sizeof/alignof at the call site, so
 // they instantiate nothing.
-#define push_array(a, T, n) ((T*)arena_push_zero((a), (iz)sizeof(T) * (iz)(n), (iz)alignof(T)))
-#define push_array_no_zero(a, T, n) ((T*)arena_push((a), (iz)sizeof(T) * (iz)(n), (iz)alignof(T)))
-#define push_struct(a, T) ((T*)arena_push_zero((a), (iz)sizeof(T), (iz)alignof(T)))
+//
+// The macros start object lifetimes explicitly: a custom allocator returning
+// void* is not one of the standard operations that implicitly create objects.
+// The project is C++23, so std::start_lifetime_as is assumed available.
+namespace arena_detail {
+
+template <class T>
+inline T* start_array(void* p, iz n) {
+    if (n <= 0) {
+        return (T*)p;
+    }
+    return std::start_lifetime_as_array<T>((T*)p, (uz)n);
+}
+
+template <class T>
+inline T* start_object(void* p) {
+    return std::start_lifetime_as<T>((T*)p);
+}
+
+} // namespace arena_detail
+
+#define push_array(a, T, n) \
+    (::arena_detail::start_array<T>(arena_push_zero((a), (iz)sizeof(T) * (iz)(n), (iz)alignof(T)), (iz)(n)))
+#define push_array_no_zero(a, T, n) \
+    (::arena_detail::start_array<T>(arena_push((a), (iz)sizeof(T) * (iz)(n), (iz)alignof(T)), (iz)(n)))
+#define push_struct(a, T) \
+    (::arena_detail::start_object<T>(arena_push_zero((a), (iz)sizeof(T), (iz)alignof(T))))
 #define push_bytes(a, n) ((u8*)arena_push((a), (iz)(n), 1))
 
 #define countof(a) (iz)(sizeof(a) / sizeof(*(a)))
@@ -200,44 +225,63 @@ struct ScratchGuard {
     ScratchGuard& operator=(ScratchGuard&&) = delete;
 };
 
+// Scope-exit cleanup for non-arena resources (files, OS handles, SDL objects).
+// Non-copyable and non-movable so the body cannot run twice or at the wrong
+// time. The DEFER body runs on normal return and on an early return; it must
+// not contain return/break/continue. Declare the guard after the objects it
+// uses, and do not put two guards on the same source line.
+namespace defer_detail {
+
+template <class F>
+struct ScopedDefer {
+    explicit ScopedDefer(F callable) : fn{callable} {}
+    ScopedDefer(ScopedDefer const&) = delete;
+    ScopedDefer& operator=(ScopedDefer const&) = delete;
+    ScopedDefer(ScopedDefer&&) = delete;
+    ScopedDefer& operator=(ScopedDefer&&) = delete;
+    ~ScopedDefer() { fn(); }
+
+    F fn;
+};
+
+} // namespace defer_detail
+
+#define PSX_DEFER_CAT_(a, b) a##b
+#define PSX_DEFER_CAT(a, b) PSX_DEFER_CAT_(a, b)
+
+#define DEFER(...)                                                                                \
+    [[maybe_unused]] const auto PSX_DEFER_CAT(defer_, __LINE__) =                                 \
+        ::defer_detail::ScopedDefer{[&]() { __VA_ARGS__; }}
+
 // Strings
 //
 // Str is a non-owning view. It does not allocate and does not null-terminate.
 // Use str_clone/str_concat when the bytes need to live in an arena.
 
 struct Str {
-    union {
-        u8* data = 0;
-        char const* cdata;
-    };
+    char const* data = nullptr;
     iz len = 0;
 
-    Str() = default;
-
-    constexpr Str(u8* data, iz len) : data{data}, len{len} {}
+    constexpr Str() = default;
+    constexpr Str(char const* data, iz len) : data{data}, len{len} {}
 
     template <iz N>
-    constexpr Str(char const (&s)[N]) : cdata{s}, len{N - 1} {}
+    constexpr Str(char const (&s)[N]) : data{s}, len{N - 1} {}
 
-    u8& operator[](iz i) {
-        DCHECK(i >= 0 && i < len);
-        return data[i];
-    }
-
-    u8 operator[](iz i) const {
+    constexpr char operator[](iz i) const {
         DCHECK(i >= 0 && i < len);
         return data[i];
     }
 
     bool operator==(Str s) const {
-        return len == s.len && (!len || !std::memcmp(data, s.data, (uz)len));
+        return len == s.len && (len == 0 || std::memcmp(data, s.data, (uz)len) == 0);
     }
 
     bool operator!=(Str s) const { return !(*this == s); }
 
-    operator std::string_view() const {
-        return len ? std::string_view((char const*)data, (uz)len) : std::string_view();
-    }
+    constexpr std::string_view view() const { return {data ? data : "", (uz)len}; }
+
+    operator std::string_view() const { return view(); }
 };
 
 struct Cut {
@@ -250,12 +294,7 @@ inline Str str_from_cstr(char const* s) {
     if (!s) {
         return {};
     }
-    return {(u8*)s, (iz)std::strlen(s)};
-}
-
-inline Str str_span(u8* beg, u8* end) {
-    DCHECK(end >= beg);
-    return {beg, (iz)(end - beg)};
+    return {s, (iz)std::strlen(s)};
 }
 
 inline Str str_take_head(Str s, iz n) {
@@ -266,8 +305,10 @@ inline Str str_take_head(Str s, iz n) {
 
 inline Str str_cut_head(Str s, iz n) {
     DCHECK(n >= 0 && n <= s.len);
-    s.data += n;
-    s.len -= n;
+    if (n) {
+        s.data += n;
+        s.len -= n;
+    }
     return s;
 }
 
@@ -279,10 +320,10 @@ inline bool str_is_empty(Str s) { return s.len == 0; }
 
 inline s32 str_compare(Str a, Str b) {
     iz len = a.len < b.len ? a.len : b.len;
-    for (iz i = 0; i < len; i++) {
-        s32 d = (s32)a[i] - (s32)b[i];
-        if (d) {
-            return d;
+    if (len) {
+        int result = std::memcmp(a.data, b.data, (uz)len);
+        if (result) {
+            return (s32)result;
         }
     }
     return a.len < b.len ? -1 : a.len > b.len;
@@ -293,8 +334,8 @@ inline bool str_equal_fold(Str a, Str b) {
         return false;
     }
     for (iz i = 0; i < a.len; i++) {
-        u8 ca = a[i];
-        u8 cb = b[i];
+        u8 ca = (u8)a[i];
+        u8 cb = (u8)b[i];
         if (ca >= 'A' && ca <= 'Z') {
             ca = (u8)(ca + 32);
         }
@@ -336,7 +377,7 @@ inline bool str_contains(Str s, Str needle) { return str_find(s, needle) >= 0; }
 
 inline Cut str_cut(Str s, u8 c) {
     iz i = 0;
-    for (; i < s.len && s[i] != c; i++) {
+    for (; i < s.len && (u8)s[i] != c; i++) {
     }
     Cut r = {};
     r.ok = i < s.len;
@@ -350,13 +391,13 @@ inline bool str_is_space(u8 c) {
 }
 
 inline Str str_trim_left(Str s) {
-    for (; s.len && str_is_space(s.data[0]); s.data++, s.len--) {
+    for (; s.len && str_is_space((u8)s.data[0]); s.data++, s.len--) {
     }
     return s;
 }
 
 inline Str str_trim_right(Str s) {
-    for (; s.len && str_is_space(s.data[s.len - 1]); s.len--) {
+    for (; s.len && str_is_space((u8)s.data[s.len - 1]); s.len--) {
     }
     return s;
 }
@@ -367,7 +408,7 @@ inline Str str_clone(Arena* a, Str s) {
     if (!s.len) {
         return {};
     }
-    u8* data = push_bytes(a, s.len);
+    char* data = (char*)push_bytes(a, s.len);
     mem_copy(data, s.data, s.len);
     return {data, s.len};
 }
@@ -377,7 +418,7 @@ inline Str str_concat(Arena* a, Str head, Str tail) {
     if (!len) {
         return {};
     }
-    u8* data = push_bytes(a, len);
+    char* data = (char*)push_bytes(a, len);
     mem_copy(data, head.data, head.len);
     mem_copy(data + head.len, tail.data, tail.len);
     return {data, len};
@@ -401,20 +442,11 @@ inline char* str_to_cstr(Arena* a, Str s) {
     return cstr;
 }
 
-inline u64 str_hash(Str s) {
-    u64 h = 0x100;
-    for (iz i = 0; i < s.len; i++) {
-        h ^= s[i];
-        h *= 1111111111111111111ull;
-    }
-    return h;
-}
-
 // File helpers. Cold paths: they allocate from the provided arena and use
 // stdio, so keep them out of hot emulator code.
 
-bool file_read(Arena* arena, Str path, Str* out);
-bool file_exists(Str path);
+[[nodiscard]] bool file_read(Arena* arena, Str path, Str* out);
+[[nodiscard]] bool file_exists(Str path);
 
 // Read-only file mapping for large media such as disc images. The mapping is
 // not arena memory and must be released with file_unmap.
@@ -425,5 +457,5 @@ struct FileMap {
     uz size = 0;
 };
 
-bool file_map(Str path, FileMap* out);
+[[nodiscard]] bool file_map(Str path, FileMap* out);
 void file_unmap(FileMap* map);

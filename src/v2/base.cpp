@@ -21,30 +21,32 @@
 }
 
 bool file_read(Arena* arena, Str path, Str* out) {
+    iz mark = arena_pos(arena);
+    bool keep = false;
+    DEFER(if (!keep) arena_pop_to(arena, mark));
+
     char* cpath = str_to_cstr(arena, path);
     std::FILE* file = std::fopen(cpath, "rb");
     if (!file) {
         return false;
     }
+    DEFER(std::fclose(file));
 
     if (std::fseek(file, 0, SEEK_END) != 0) {
-        std::fclose(file);
         return false;
     }
     long size = std::ftell(file);
     if (size < 0 || std::fseek(file, 0, SEEK_SET) != 0) {
-        std::fclose(file);
         return false;
     }
 
     u8* data = push_bytes(arena, (iz)size);
     if (size > 0 && std::fread(data, 1, (size_t)size, file) != (size_t)size) {
-        std::fclose(file);
         return false;
     }
-    std::fclose(file);
 
-    *out = {data, (iz)size};
+    *out = {(char const*)data, (iz)size};
+    keep = true;
     return true;
 }
 
@@ -126,7 +128,7 @@ Arena* arena_create(iz reserve, iz commit) {
         os_oom();
     }
 
-    Arena* a = (Arena*)map;
+    Arena* a = arena_detail::start_object<Arena>(map);
     a->map = map;
     a->map_cap = (uz)reserve;
     a->base = (u8*)map + ARENA_HEADER_OFFSET;

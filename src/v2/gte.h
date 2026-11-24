@@ -10,10 +10,24 @@ struct GteVertex {
     s16 z;
 };
 
-union GteColor {
-    u32 word;
-    u8 c[4];
+struct GteColor {
+    alignas(u32) u8 c[4]; // R, G, B, CD
 };
+
+static_assert(sizeof(GteColor) == 4 && alignof(GteColor) == 4,
+              "GteColor must keep the u32 register layout");
+
+constexpr u32 gte_color_word(GteColor color) {
+    return (u32)color.c[0] | ((u32)color.c[1] << 8) | ((u32)color.c[2] << 16) |
+           ((u32)color.c[3] << 24);
+}
+
+inline void gte_color_set_word(GteColor* color, u32 word) {
+    color->c[0] = (u8)word;
+    color->c[1] = (u8)(word >> 8);
+    color->c[2] = (u8)(word >> 16);
+    color->c[3] = (u8)(word >> 24);
+}
 
 struct Gte {
     // Data registers.

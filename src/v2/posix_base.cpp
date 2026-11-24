@@ -53,22 +53,24 @@ bool file_map(Str path, FileMap* out) {
     if (fd < 0) {
         return false;
     }
+    bool keep = false;
+    DEFER(if (!keep) close(fd));
 
     struct stat st;
     if (fstat(fd, &st) != 0 || st.st_size <= 0) {
-        close(fd);
         return false;
     }
 
     void* data = mmap(nullptr, (uz)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
     if (data == MAP_FAILED) {
-        close(fd);
         return false;
     }
+    DEFER(if (!keep) munmap(data, (uz)st.st_size));
 
     out->mapping = (void*)(iz)fd;
     out->data = (u8 const*)data;
     out->size = (uz)st.st_size;
+    keep = true;
     return true;
 }
 

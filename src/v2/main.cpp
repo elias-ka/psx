@@ -1,6 +1,8 @@
 #include "base.h"
+#include "cli.h"
 #include "frontend_sdl.h"
 #include "machine.h"
+#include "runner.h"
 #include "str_format.h"
 #include "test_harness.h"
 #include "tty.h"
@@ -49,13 +51,7 @@ static void flush_tty(Tty* tty) {
 }
 
 static bool parse_scale(char const* text, u32* out) {
-    char* end = nullptr;
-    long value = std::strtol(text, &end, 10);
-    if (!end || *end != '\0' || value < 0 || value > 8) {
-        return false;
-    }
-    *out = (u32)value;
-    return true;
+    return parse_u32_range(str_from_cstr(text), 0, 8, out);
 }
 
 // Returns 1 when help was printed, -1 on error, and 0 to continue.
@@ -127,13 +123,11 @@ static int parse_args(int argc, char** argv, Options* options) {
             }
             options->tag_dump = str_from_cstr(argv[++i]);
         } else if (arg == "--trace-field") {
-            char* end = nullptr;
-            unsigned long value = i + 1 < argc ? std::strtoul(argv[++i], &end, 10) : 0;
-            if (i >= argc || !end || *end != '\0' || value > 0xFFFF) {
+            if (i + 1 >= argc ||
+                !parse_u32_range(str_from_cstr(argv[++i]), 0, 0xFFFF, &options->trace_field)) {
                 std::println(stderr, "invalid --trace-field value, expected a field number");
                 return -1;
             }
-            options->trace_field = (u32)value;
         } else if (arg == "--scale") {
             if (i + 1 >= argc || !parse_scale(argv[++i], &options->scale)) {
                 std::println(stderr, "invalid --scale value, expected 0-8");
@@ -166,6 +160,7 @@ static int parse_args(int argc, char** argv, Options* options) {
 
 struct Sideload {
     Str exe_data;
+    Str title;
     bool pending = false;
 };
 
@@ -249,6 +244,7 @@ static void maybe_dump_tags(Machine* machine, TagDump* dump) {
     dump->done = true;
 
     Arena* scratch = arena_create(8 << 20);
+    DEFER(arena_destroy(scratch));
     Str tags_path = str_concat(scratch, dump->path, str_from_cstr(".tags"));
     Str vram_path = str_concat(scratch, dump->path, str_from_cstr(".vram"));
     char* tags_c = str_to_cstr(scratch, tags_path);
@@ -273,7 +269,6 @@ static void maybe_dump_tags(Machine* machine, TagDump* dump) {
                  ok ? "written" : "failed", ok ? "written" : "failed", area.x, area.y, area.width,
                  area.height);
     std::fflush(stdout);
-    arena_destroy(scratch);
 }
 
 // Supplied to the machine at construction. Before the window exists the BIOS is
@@ -366,7 +361,8 @@ static int run(Machine* machine, bool headless, bool no_audio, bool audio_stats,
     }
 
     Frontend* frontend =
-        frontend_create(persistent, &machine->gpu, scale, no_audio ? nullptr : &host_input->sink);
+        frontend_create(persistent, &machine->gpu, scale, sideload.title,
+                        no_audio ? nullptr : &host_input->sink);
     if (!frontend) {
         return 1;
     }
@@ -450,6 +446,7 @@ int main(int argc, char** argv) {
     }
 
     Arena* persistent = arena_create(64 << 20);
+    DEFER(arena_destroy(persistent));
 
     Str bios_data;
     if (options.bios.len > 0 && !load_bios(persistent, options.bios, &bios_data)) {
@@ -459,6 +456,7 @@ int main(int argc, char** argv) {
     HostInput host_input{};
 
     Disc disc{};
+    DEFER(disc_unload(&disc));
     if (options.cd.len > 0) {
         Str error;
         if (!disc_load(&disc, options.cd, DiscRegion::America, &error)) {
@@ -469,7 +467,7 @@ int main(int argc, char** argv) {
     }
 
     MachineConfig config{};
-    config.bios = bios_data.data;
+    config.bios = (u8 const*)bios_data.data;
     config.bios_len = bios_data.len;
     config.pad_input = host_pad_buttons;
     config.pad_input_ctx = &host_input;
@@ -477,6 +475,7 @@ int main(int argc, char** argv) {
     config.audio_sink = &host_input.sink;
     config.trace_cd = options.trace_cd;
     Machine* machine = machine_create(persistent, config);
+    DEFER(if (machine->gpu.trace_file) std::fclose(machine->gpu.trace_file));
     machine->gpu.filter_bilinear = options.bilinear_filter;
     machine->cache.enabled = !options.no_cache;
     machine->cache.paranoid = options.paranoid;
@@ -521,13 +520,11 @@ int main(int argc, char** argv) {
         Str boot_name;
         Str boot_error;
         if (!disc_boot_exe(&disc, persistent, &boot_data, &boot_name, &boot_error)) {
-            std::println(stderr, "disc boot: {}",
-                         std::string_view((char const*)boot_error.data, (size_t)boot_error.len));
+            std::println(stderr, "disc boot: {}", boot_error);
             return 1;
         }
         sideload.exe_data = boot_data;
-        std::println("disc boot: {}",
-                     std::string_view((char const*)boot_name.data, (size_t)boot_name.len));
+        std::println("disc boot: {}", boot_name);
         sideload.pending = bios_data.len > 0;
         if (sideload.pending) {
             std::println("disc boots after BIOS");
@@ -538,16 +535,15 @@ int main(int argc, char** argv) {
         std::println("loaded BIOS: {}", options.bios);
     }
 
+    if (options.exe.len > 0) {
+        sideload.title = path_stem(options.exe);
+    }
+    if (sideload.title.len == 0 && disc.present) {
+        sideload.title = disc_title(&disc);
+    }
+
     int result =
         run(machine, options.headless, options.no_audio, options.audio_stats, options.precise,
             options.scale, persistent, sideload, &host_input, &tag_dump);
-
-    if (machine->gpu.trace_file) {
-        std::fclose(machine->gpu.trace_file);
-        machine->gpu.trace_file = nullptr;
-    }
-
-    disc_unload(&disc);
-    arena_destroy(persistent);
     return result;
 }

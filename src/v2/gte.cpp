@@ -245,8 +245,8 @@ static inline u32 irgb_value(Gte* gte) {
 // Writes the top of the color FIFO from MAC1..MAC3 and shifts the older
 // entries down. MAC values are already shifted by sf.
 static void gte_write_color_fifo(Gte* gte) {
-    gte->rgb[0].word = gte->rgb[1].word;
-    gte->rgb[1].word = gte->rgb[2].word;
+    gte->rgb[0] = gte->rgb[1];
+    gte->rgb[1] = gte->rgb[2];
     gte->rgb[2].c[3] = gte->rgbc.c[3];
     gte->rgb[2].c[0] = clamp_rgb(gte, 1, gte->mac[1] >> 4);
     gte->rgb[2].c[1] = clamp_rgb(gte, 2, gte->mac[2] >> 4);
@@ -665,7 +665,7 @@ u32 gte_read_data(Gte* gte, u32 reg) {
     case 5:
         return (u32)(s32)gte->v[2].z;
     case 6:
-        return gte->rgbc.word;
+        return gte_color_word(gte->rgbc);
     case 7:
         return gte->otz;
     case 8:
@@ -688,7 +688,7 @@ u32 gte_read_data(Gte* gte, u32 reg) {
     case 20:
     case 21:
     case 22:
-        return gte->rgb[reg - 20].word;
+        return gte_color_word(gte->rgb[reg - 20]);
     case 23:
         return gte->res1;
     case 24:
@@ -732,7 +732,7 @@ void gte_write_data(Gte* gte, u32 reg, u32 value) {
         gte->v[2].z = (s16)value;
         break;
     case 6:
-        gte->rgbc.word = value;
+        gte_color_set_word(&gte->rgbc, value);
         break;
     case 7:
         gte->otz = (u16)value;
@@ -766,7 +766,7 @@ void gte_write_data(Gte* gte, u32 reg, u32 value) {
     case 20:
     case 21:
     case 22:
-        gte->rgb[reg - 20].word = value;
+        gte_color_set_word(&gte->rgb[reg - 20], value);
         break;
     case 23:
         gte->res1 = value;

@@ -3,7 +3,9 @@
 // tests need no host audio hardware and stay deterministic.
 
 #include "base.h"
+#include "cli.h"
 #include "machine.h"
+#include "runner.h"
 #include "spu.h"
 #include "str_format.h"
 #include "test_harness.h"
@@ -116,22 +118,23 @@ bool audio_manifest_load(AudioManifest* manifest, Str data) {
         if (text.len == 0 || text.data[0] == '#') {
             continue;
         }
-        Cut first = str_cut(text, '|');
-        Cut second = first.ok ? str_cut(first.tail, '|') : Cut{};
-        if (!first.ok || !second.ok || manifest->count >= MANIFEST_ENTRIES) {
+
+        Str fields[8];
+        iz count = split_fields(text, fields, (iz)countof(fields));
+        if (count < 3 || count > 4 || manifest->count >= MANIFEST_ENTRIES) {
             return false;
         }
+
         AudioTest entry{};
-        entry.name = str_trim(first.head);
-        entry.exe_path = str_trim(second.head);
-        Cut third = str_cut(second.tail, '|');
-        Str frames_text = third.ok ? third.head : second.tail;
-        entry.frames = (u32)std::strtoul((char const*)str_trim(frames_text).data, nullptr, 10);
-        if (third.ok) {
-            Str check = str_trim(third.tail);
-            if (check == "stereo") {
+        entry.name = fields[0];
+        entry.exe_path = fields[1];
+        if (!parse_u32(fields[2], &entry.frames)) {
+            return false;
+        }
+        if (count == 4) {
+            if (fields[3] == "stereo") {
                 entry.check = 1;
-            } else if (check.len != 0) {
+            } else if (fields[3].len != 0) {
                 return false;
             }
         }
@@ -156,8 +159,8 @@ void write_u16_le(std::FILE* file, u16 value) {
 
 // 44.1 kHz signed 16-bit stereo, so a dump can be compared or listened to.
 bool dump_wav(Arena* arena, Str dir, Str name, Capture const* capture) {
-    Scratch scratch = scratch_begin(arena);
-    char* path = (char*)arena_push(scratch.arena, dir.len + name.len + 8, 1);
+    ScratchGuard scratch{arena};
+    char* path = (char*)arena_push(arena, dir.len + name.len + 8, 1);
     iz len = 0;
     mem_copy(path + len, dir.data, dir.len);
     len += dir.len;
@@ -170,9 +173,9 @@ bool dump_wav(Arena* arena, Str dir, Str name, Capture const* capture) {
 
     std::FILE* file = std::fopen(path, "wb");
     if (!file) {
-        scratch_end(scratch);
         return false;
     }
+    DEFER(std::fclose(file));
     u32 data_bytes = (u32)(capture->len * (iz)sizeof(s16));
     std::fwrite("RIFF", 1, 4, file);
     write_u32_le(file, 36u + data_bytes);
@@ -190,8 +193,6 @@ bool dump_wav(Arena* arena, Str dir, Str name, Capture const* capture) {
     if (capture->len > 0) {
         std::fwrite(capture->samples, sizeof(s16), (uz)capture->len, file);
     }
-    std::fclose(file);
-    scratch_end(scratch);
     return true;
 }
 
@@ -212,8 +213,7 @@ struct Options {
     char const* dump_dir = nullptr;
     u32 budget = HARNESS_DEFAULT_BUDGET;
     bool host_clock = false;
-    Str test_names[32];
-    iz test_count = 0;
+    NameList names;
 };
 
 // Wall-clock cost of a run, split so the boot cost does not hide the
@@ -238,8 +238,7 @@ bool run_test(TestHarness* harness, Capture* capture, AudioTest const* entry, St
 
     Str exe_path = str_join(harness->arena, manifest_base, entry->exe_path);
     if (!file_exists(exe_path)) {
-        std::println("MISSING exe: {}",
-                     std::string_view((char const*)exe_path.data, (size_t)exe_path.len));
+        std::println("MISSING exe: {}", exe_path);
         return false;
     }
 
@@ -339,8 +338,7 @@ bool run_test(TestHarness* harness, Capture* capture, AudioTest const* entry, St
                      host_clock ? "host" : "cycle");
     }
     if (!ok && harness->tty.len > 0) {
-        std::println(stderr, "  tty: {}",
-                     std::string_view((char const*)harness->tty.data, (size_t)harness->tty.len));
+        std::println(stderr, "  tty: {}", tty_str(&harness->tty));
     }
     return ok;
 }
@@ -352,13 +350,28 @@ int main(int argc, char** argv) {
 
     for (int i = 1; i < argc; i++) {
         std::string_view arg = argv[i];
-        if (arg == "--bios" && i + 1 < argc) {
+        if (arg == "--bios") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--bios requires a path");
+                return 1;
+            }
             options.bios = argv[++i];
-        } else if (arg == "--manifest" && i + 1 < argc) {
+        } else if (arg == "--manifest") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--manifest requires a path");
+                return 1;
+            }
             options.manifest = argv[++i];
-        } else if (arg == "--budget" && i + 1 < argc) {
-            options.budget = (u32)std::strtoul(argv[++i], nullptr, 10);
-        } else if (arg == "--dump-wav" && i + 1 < argc) {
+        } else if (arg == "--budget") {
+            if (i + 1 >= argc || !parse_u32(str_from_cstr(argv[++i]), &options.budget)) {
+                std::println(stderr, "invalid --budget value, expected a non-negative integer");
+                return 1;
+            }
+        } else if (arg == "--dump-wav") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--dump-wav requires a directory");
+                return 1;
+            }
             options.dump_dir = argv[++i];
         } else if (arg == "--host-clock") {
             options.host_clock = true;
@@ -368,8 +381,9 @@ int main(int argc, char** argv) {
         } else if (arg.starts_with("--")) {
             std::println(stderr, "unknown option: {}", arg);
             return 1;
-        } else if (options.test_count < (iz)countof(options.test_names)) {
-            options.test_names[options.test_count++] = str_from_cstr(argv[i]);
+        } else if (!runner_name_add(&options.names, str_from_cstr(argv[i]))) {
+            std::println(stderr, "too many test names");
+            return 1;
         }
     }
 
@@ -380,6 +394,7 @@ int main(int argc, char** argv) {
     }
 
     Arena* persistent = arena_create(64 << 20);
+    DEFER(arena_destroy(persistent));
 
     Str bios_data;
     if (!file_read(persistent, str_from_cstr(options.bios), &bios_data)) {
@@ -401,7 +416,7 @@ int main(int argc, char** argv) {
     sink.ctx = &capture;
 
     MachineConfig config{};
-    config.bios = bios_data.data;
+    config.bios = (u8 const*)bios_data.data;
     config.bios_len = bios_data.len;
     config.audio_sink = &sink;
     Machine* machine = machine_create(persistent, config);
@@ -432,14 +447,7 @@ int main(int argc, char** argv) {
 
     for (iz i = 0; i < manifest.count; i++) {
         AudioTest* entry = &manifest.entries[i];
-        bool selected = options.test_count == 0;
-        for (iz j = 0; j < options.test_count; j++) {
-            if (entry->name == options.test_names[j]) {
-                selected = true;
-                break;
-            }
-        }
-        if (!selected) {
+        if (!runner_name_selected(entry->name, &options.names)) {
             continue;
         }
         ran++;
@@ -459,6 +467,5 @@ int main(int argc, char** argv) {
         std::println("throughput: {:.3f} s emulated in {:.3f} s of capture, {:.2f}x real time",
                      emulated_total, capture_total, emulated_total / capture_total);
     }
-    arena_destroy(persistent);
     return failed == 0 ? 0 : 1;
 }
