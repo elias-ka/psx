@@ -961,6 +961,7 @@ static void test_disc_cue() {
     std::fclose(cue_file);
 
     Disc disc{};
+    DiscSector sector_scratch{};
     Str error;
     check(disc_load(&disc, str_from_cstr(cue_path), DiscRegion::America, &error),
           "cue loads through the file path");
@@ -991,6 +992,72 @@ static void test_disc_cue() {
     check(disc.lead_out_lba == 250, "two-file lead-out");
     disc_unload(&disc);
 
+    // One file per track, the layout of common PAL per-track rips: each audio
+    // file starts with a two-second INDEX 00 pregap.
+    char const* per_track_path = "psx2_cue_per_track.cue";
+    char per_track[4096];
+    iz per_track_pos = std::snprintf(per_track, sizeof(per_track), "TITLE \"Per Track\"\n");
+    for (u32 i = 0; i < 14; i++) {
+        char name[64];
+        std::snprintf(name, sizeof(name), "psx2_cue_track_%02u.bin", i + 1);
+        u32 sectors = i == 0 ? 80 : 200 + i;
+        check(make_sized_file(name, sectors * DISC_SECTOR_SIZE), "per-track file");
+        if (i == 0) {
+            per_track_pos += std::snprintf(
+                per_track + per_track_pos, sizeof(per_track) - (uz)per_track_pos,
+                "FILE \"%s\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n", name);
+        } else {
+            per_track_pos += std::snprintf(
+                per_track + per_track_pos, sizeof(per_track) - (uz)per_track_pos,
+                "FILE \"%s\" BINARY\n  TRACK %02u AUDIO\n"
+                "    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n",
+                name, i + 1);
+        }
+    }
+
+    std::FILE* per_track_file = std::fopen(per_track_path, "wb");
+    check(per_track_file != nullptr, "per-track cue create");
+    check(std::fwrite(per_track, 1, (uz)per_track_pos, per_track_file) == (uz)per_track_pos,
+          "per-track cue write");
+    std::fclose(per_track_file);
+
+    check(disc_parse_cue(&disc, str_from_cstr(per_track), Str{}, DiscRegion::America, &error),
+          "one-file-per-track cue parses");
+    check(disc.track_count == 14 && disc.file_count == 14, "per-track file and track counts");
+    check(disc.tracks[0].end_lba == 80, "data track ends at its own file");
+    check(disc.tracks[1].start_lba == 230, "second track starts after its own pregap");
+    check(disc.tracks[1].end_lba == 281, "audio track ends at its own file");
+    check(disc.lead_out_lba == 2771, "per-track lead-out");
+
+    bool tails_ok = true;
+    for (iz i = 0; i < disc.track_count; i++) {
+        DiscSector tail{};
+        if (!disc_read_sector(&disc, disc.tracks[i].end_lba - 1, &tail)) {
+            tails_ok = false;
+        }
+    }
+    check(tails_ok, "every track tail reads from its own file");
+    check(!disc_read_sector(&disc, disc.tracks[1].end_lba, &sector_scratch),
+          "sectors past a track end have no file");
+    disc_unload(&disc);
+
+    // A declared PREGAP carries no bytes, so it is not part of the track before
+    // it and the preceding track ends at its own last sector.
+    Str pregap = "FILE \"psx2_cue_a.bin\" BINARY\n"
+                 "  TRACK 01 MODE2/2352\n"
+                 "    INDEX 01 00:00:00\n"
+                 "PREGAP 00:02:00\n"
+                 "FILE \"psx2_cue_b.bin\" BINARY\n"
+                 "  TRACK 02 AUDIO\n"
+                 "    INDEX 01 00:00:00\n";
+    check(disc_parse_cue(&disc, pregap, Str{}, DiscRegion::America, &error), "pregap cue parses");
+    check(disc.tracks[0].end_lba == 50, "track before a pregap ends at its own file");
+    check(disc.tracks[1].start_lba == 200, "pregap shifts the next file base");
+    check(disc.lead_out_lba == 400, "pregap lead-out");
+    check(disc_read_sector(&disc, 49, &sector_scratch), "sector before a pregap reads");
+    check(!disc_read_sector(&disc, 50, &sector_scratch), "pregap sectors have no track");
+    disc_unload(&disc);
+
     // Unsupported track modes are rejected.
     Str bad = "FILE \"psx2_cue_one.bin\" BINARY\n  TRACK 01 MODE1/1024\n    INDEX 01 00:00:00\n";
     check(!disc_parse_cue(&disc, bad, Str{}, DiscRegion::America, &error), "bad mode rejected");
@@ -1008,6 +1075,12 @@ static void test_disc_cue() {
     std::remove(b_path);
     std::remove(cue_path);
     std::remove(iso_path);
+    std::remove(per_track_path);
+    for (u32 i = 0; i < 14; i++) {
+        char name[64];
+        std::snprintf(name, sizeof(name), "psx2_cue_track_%02u.bin", i + 1);
+        std::remove(name);
+    }
 }
 
 static iz cstr_len(char const* text) {

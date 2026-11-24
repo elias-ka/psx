@@ -422,6 +422,16 @@ bool disc_parse_cue(Disc* disc, Str text, Str directory, DiscRegion default_regi
     for (iz i = 0; i < disc->track_count; i++) {
         DiscTrack* track = &disc->tracks[i];
         u32 end = i + 1 < disc->track_count ? disc->tracks[i + 1].start_lba : disc->lead_out_lba;
+        // A track cannot read past the file that holds its sectors. Per-track
+        // rips give each track its own file with an INDEX 00 pregap, so the
+        // next track's INDEX 01 lies 150 sectors past the end of this file.
+        DiscFile const* file = &disc->files[track->file_index];
+        if (file->sector_size != 0 && track->file_offset <= file->map.size) {
+            u32 remaining = (u32)((file->map.size - track->file_offset) / file->sector_size);
+            if (track->start_lba + remaining < end) {
+                end = track->start_lba + remaining;
+            }
+        }
         if (end <= track->start_lba) {
             *error = "cue: empty or out-of-order track";
             disc_unload(disc);
