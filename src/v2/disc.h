@@ -9,8 +9,11 @@
 // absolute MSF 00:02:00, so conversions add the 150-sector lead-in.
 // ps1_docs/cdr/cdromformat.md
 enum : u32 {
-    DISC_MAX_FILES = 8,
     DISC_MAX_TRACKS = 99,
+    // Per-track rips give every track its own BIN file, and each FILE entry
+    // must own at least one track, so the file table never needs to be larger
+    // than the track table.
+    DISC_MAX_FILES = DISC_MAX_TRACKS,
     DISC_SECTOR_SIZE = 2352,
     DISC_USER_DATA_SIZE = 2048,
     DISC_DATA_WINDOW_SIZE = 2340,
