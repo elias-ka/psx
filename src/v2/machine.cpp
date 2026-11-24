@@ -2,25 +2,75 @@
 
 #include <print>
 
+// DRAM controller. ps1_docs/system/memorycontrol.md: bits 8 and 9 are the high
+// bit of each /RAS bank size, bit 10 enables the second bank, and bit 11 is the
+// low bit common to both. The BIOS resets to 00000B88h, which describes an 8 MiB
+// bank and leaves the 2 MiB of physical RAM mirrored through 8 MiB.
+enum : u32 {
+    MACHINE_DRAM_CTRL_OFFSET = 0x60,
+    MACHINE_DRAM_CTRL_RESET = 0x00000B88,
+};
+
+static void machine_apply_dram_ctrl(Machine* machine) {
+    u8 const* bytes = &machine->io_regs[MACHINE_DRAM_CTRL_OFFSET];
+    u32 value = (u32)bytes[0] | ((u32)bytes[1] << 8) | ((u32)bytes[2] << 16) |
+                ((u32)bytes[3] << 24);
+    u32 bank_step0 = (((value >> 9) & 1u) << 1) | ((value >> 11) & 1u);
+    u32 bank_step1 = (((value >> 8) & 1u) << 1) | ((value >> 11) & 1u);
+    u32 window = BUS_RAM_MIRROR_MIN << bank_step0;
+    if ((value & (1u << 10)) != 0) {
+        window += BUS_RAM_MIRROR_MIN << bank_step1;
+    }
+    bus_set_ram_mirror_size(&machine->bus, window);
+}
+
+// Device accesses are cold enough that the trace pointer test can sit in front
+// of every read and write. `trace_dev` is null on normal runs. The executing
+// address is `current_pc`; `cpu.pc` already points at the next fetch.
+static void machine_trace_access(Machine* machine, char const* region, u32 offset, bool write,
+                                 u32 value) {
+    TraceDev* trace = machine->trace_dev;
+    if (!trace) {
+        return;
+    }
+    trace_dev_access(trace, machine->gpu.field_index, machine->cpu.cycles_total,
+                     machine->cpu.current_pc, region, offset, write, value);
+}
+
+static void machine_seed_io_regs(Machine* machine) {
+    machine->io_regs[MACHINE_DRAM_CTRL_OFFSET] = (u8)(MACHINE_DRAM_CTRL_RESET & 0xFFu);
+    machine->io_regs[MACHINE_DRAM_CTRL_OFFSET + 1] = (u8)(MACHINE_DRAM_CTRL_RESET >> 8);
+    machine->io_regs[MACHINE_DRAM_CTRL_OFFSET + 2] = (u8)(MACHINE_DRAM_CTRL_RESET >> 16);
+    machine->io_regs[MACHINE_DRAM_CTRL_OFFSET + 3] = (u8)(MACHINE_DRAM_CTRL_RESET >> 24);
+    machine_apply_dram_ctrl(machine);
+}
+
 static u32 machine_io_read(void* ctx, u32 offset, u32 width) {
     Machine* machine = (Machine*)ctx;
     u32 p = offset & 0xFFFu;
     if (p >= CDROM_IO_OFFSET && p < CDROM_IO_OFFSET + CDROM_SIZE) {
-        if (!machine->cdrom.disc.present) {
-            return 0;
+        u32 value = 0;
+        if (machine->cdrom.disc.present) {
+            value = cdrom_read(&machine->cdrom, p - CDROM_IO_OFFSET, width);
         }
-        return cdrom_read(&machine->cdrom, p - CDROM_IO_OFFSET, width);
+        machine_trace_access(machine, "cd", p - CDROM_IO_OFFSET, false, value);
+        return value;
     }
     if (p >= SIO0_IO_OFFSET && p < SIO0_IO_OFFSET + SIO0_SIZE) {
-        return sio0_read(&machine->sio0, p - SIO0_IO_OFFSET, width);
+        u32 value = sio0_read(&machine->sio0, p - SIO0_IO_OFFSET, width);
+        machine_trace_access(machine, "sio", p - SIO0_IO_OFFSET, false, value);
+        return value;
     }
     if (p >= 0x100 && p < 0x100 + TIMERS_SIZE) {
-        return timers_read(&machine->timers, p - 0x100, width);
+        u32 value = timers_read(&machine->timers, p - 0x100, width);
+        machine_trace_access(machine, "timer", p - 0x100, false, value);
+        return value;
     }
     u32 value = 0;
     for (u32 i = 0; i < width && p + i < (u32)sizeof(machine->io_regs); i++) {
         value |= (u32)machine->io_regs[p + i] << (i * 8);
     }
+    machine_trace_access(machine, "io", p, false, value);
     return value;
 }
 
@@ -28,16 +78,19 @@ static void machine_io_write(void* ctx, u32 offset, u32 value, u32 width) {
     Machine* machine = (Machine*)ctx;
     u32 p = offset & 0xFFFu;
     if (p >= CDROM_IO_OFFSET && p < CDROM_IO_OFFSET + CDROM_SIZE) {
+        machine_trace_access(machine, "cd", p - CDROM_IO_OFFSET, true, value);
         if (machine->cdrom.disc.present) {
             cdrom_write(&machine->cdrom, p - CDROM_IO_OFFSET, value, width);
         }
         return;
     }
     if (p >= SIO0_IO_OFFSET && p < SIO0_IO_OFFSET + SIO0_SIZE) {
+        machine_trace_access(machine, "sio", p - SIO0_IO_OFFSET, true, value);
         sio0_write(&machine->sio0, p - SIO0_IO_OFFSET, value, width);
         return;
     }
     if (p >= 0x100 && p < 0x100 + TIMERS_SIZE) {
+        machine_trace_access(machine, "timer", p - 0x100, true, value);
         timers_write(&machine->timers, p - 0x100, value, width);
         return;
     }
@@ -48,6 +101,10 @@ static void machine_io_write(void* ctx, u32 offset, u32 value, u32 width) {
     }
     for (u32 i = 0; i < width && p + i < (u32)sizeof(machine->io_regs); i++) {
         machine->io_regs[p + i] = (u8)(value >> (i * 8));
+    }
+    machine_trace_access(machine, "io", p, true, value);
+    if (p < MACHINE_DRAM_CTRL_OFFSET + 4 && p + width > MACHINE_DRAM_CTRL_OFFSET) {
+        machine_apply_dram_ctrl(machine);
     }
 }
 
@@ -65,11 +122,14 @@ static void machine_gpu_write(void* ctx, u32 offset, u32 value, u32 width) {
 
 static u32 machine_interrupts_read(void* ctx, u32 offset, u32 width) {
     Machine* machine = (Machine*)ctx;
-    return interrupts_read(&machine->interrupts, offset, width);
+    u32 value = interrupts_read(&machine->interrupts, offset, width);
+    machine_trace_access(machine, "irq", offset, false, value);
+    return value;
 }
 
 static void machine_interrupts_write(void* ctx, u32 offset, u32 value, u32 width) {
     Machine* machine = (Machine*)ctx;
+    machine_trace_access(machine, "irq", offset, true, value);
     bool acknowledges_controller = offset == 0 && (value & 0x80u) == 0;
     bool acknowledges_cdrom =
         offset == 0 && (value & (1u << INTERRUPTS_IRQ_CDROM)) == 0;
@@ -89,11 +149,16 @@ static void machine_interrupts_write(void* ctx, u32 offset, u32 value, u32 width
 }
 
 static u32 machine_spu_read(void* ctx, u32 offset, u32 width) {
-    return spu_read((Spu*)ctx, offset, width);
+    Machine* machine = (Machine*)ctx;
+    u32 value = spu_read(&machine->spu, offset, width);
+    machine_trace_access(machine, "spu", offset, false, value);
+    return value;
 }
 
 static void machine_spu_write(void* ctx, u32 offset, u32 value, u32 width) {
-    spu_write((Spu*)ctx, offset, value, width);
+    Machine* machine = (Machine*)ctx;
+    machine_trace_access(machine, "spu", offset, true, value);
+    spu_write(&machine->spu, offset, value, width);
 }
 
 static void machine_cd_audio(void* ctx, s16* left, s16* right) {
@@ -101,29 +166,36 @@ static void machine_cd_audio(void* ctx, s16* left, s16* right) {
 }
 
 static u32 machine_mdec_read(void* ctx, u32 offset, u32 width) {
-    Mdec* mdec = (Mdec*)ctx;
-    u32 value = mdec_read(mdec, offset & ~3u);
+    Machine* machine = (Machine*)ctx;
+    u32 value = mdec_read(&machine->mdec, offset & ~3u);
     u32 shift = (offset & 3u) * 8u;
-    if (width >= 4) {
-        return value;
+    u32 result = value;
+    if (width < 4) {
+        u32 mask = (1u << (width * 8u)) - 1u;
+        result = (value >> shift) & mask;
     }
-    u32 mask = (1u << (width * 8u)) - 1u;
-    return (value >> shift) & mask;
+    machine_trace_access(machine, "mdec", offset, false, result);
+    return result;
 }
 
 static void machine_mdec_write(void* ctx, u32 offset, u32 value, u32 width) {
+    Machine* machine = (Machine*)ctx;
+    machine_trace_access(machine, "mdec", offset, true, value);
     if (width == 4) {
-        mdec_write((Mdec*)ctx, offset, value);
+        mdec_write(&machine->mdec, offset, value);
     }
 }
 
 static u32 machine_dma_read(void* ctx, u32 offset, u32 width) {
     Machine* machine = (Machine*)ctx;
-    return dma_read(&machine->dma, offset, width);
+    u32 value = dma_read(&machine->dma, offset, width);
+    machine_trace_access(machine, "dma", offset, false, value);
+    return value;
 }
 
 static void machine_dma_write(void* ctx, u32 offset, u32 value, u32 width) {
     Machine* machine = (Machine*)ctx;
+    machine_trace_access(machine, "dma", offset, true, value);
     if (dma_write(&machine->dma, offset, value, width)) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_DMA);
     }
@@ -162,9 +234,9 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     // Registered before the shared 0x1F801000 block so its 16-bit bus rules win
     // over that block's 32-bit lane dispatch. ps1_docs/spu/…
     CHECK(bus_register(&machine->bus, SPU_BASE, SPU_SIZE, machine_spu_read, machine_spu_write,
-                       &machine->spu, RegionKind::Sbus16));
+                       machine, RegionKind::Sbus16));
     CHECK(bus_register(&machine->bus, MDEC_BASE, MDEC_SIZE, machine_mdec_read, machine_mdec_write,
-                       &machine->mdec, RegionKind::OnDie));
+                       machine, RegionKind::OnDie));
     CHECK(bus_register(&machine->bus, 0x1F801000, 0x1000, machine_io_read, machine_io_write,
                        machine, RegionKind::OnDie));
     CHECK(bus_register(&machine->bus, 0x1F802000, 0x2000, machine_dummy_read, machine_dummy_write,
@@ -191,6 +263,7 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     machine->spu.cd_source.ctx = &machine->cdrom;
     machine->spu_clock = SpuClock::Cycle;
     mdec_init(&machine->mdec, mdec_input, mdec_output);
+    machine_seed_io_regs(machine);
     cpu_reset(&machine->cpu);
     machine_add_watch_pc(machine, MACHINE_SIDELOAD_HOOK);
     // The TTY poller matches physical offsets A0h/B0h, so every fetch alias of
@@ -264,6 +337,7 @@ void machine_reset(Machine* machine) {
     mem_zero(machine->bus.ram, BUS_RAM_SIZE);
     mem_zero(machine->bus.scratch, BUS_SCRATCH_SIZE);
     mem_zero(machine->io_regs, (iz)sizeof(machine->io_regs));
+    machine_seed_io_regs(machine);
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
 }
 
@@ -529,6 +603,19 @@ u64 machine_run(Machine* machine, u64 cycle_limit, bool stop_on_frame) {
         u64 now = machine->cpu.cycles_total;
         if (now >= end) {
             break;
+        }
+
+        // Sampled once per device deadline (at most every
+        // MACHINE_DEVICE_BATCH_CYCLES), which is fine-grained enough to expose a
+        // polling loop without touching the CPU's inner block loop.
+        TraceDev* trace = machine->trace_dev;
+        if (trace) {
+            u32 field = machine->gpu.field_index;
+            if (field > trace->field) {
+                trace_dev_field_end(trace);
+            } else if (field == trace->field) {
+                trace_dev_sample(trace, field, machine->cpu.pc);
+            }
         }
 
         MachineDeadlines deadlines = machine_deadlines(machine);

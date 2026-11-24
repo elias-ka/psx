@@ -25,6 +25,7 @@ struct Options {
     bool trace_cd = false;
     bool bilinear_filter = true;
     Str trace_gpu;
+    Str trace_dev;
     Str tag_dump;
     u32 trace_field = 0;
 };
@@ -61,6 +62,7 @@ static int parse_args(int argc, char** argv, Options* options) {
             std::println("Usage: {} [--headless] [--no-audio] [--audio-stats] [--precise] [--no-cache] [--scale N] [--trace-cd] "
                          "[--filter nearest|bilinear] "
                          "[--trace-gpu PATH] [--tag-dump PATH] [--trace-field N] "
+                         "[--trace-dev PATH] "
                          "[--cd PATH] [--exe PATH] [BIOS path]",
                          argv[0]);
             std::println("  --headless     run without a window");
@@ -76,6 +78,7 @@ static int parse_args(int argc, char** argv, Options* options) {
             std::println("  --trace-cd     log CD-ROM commands, responses, and sectors");
             std::println("  --trace-gpu PATH  log GP0 commands and tag written pixels");
             std::println("  --tag-dump PATH   dump the pixel tags and VRAM of one field");
+            std::println("  --trace-dev PATH  log device register accesses and hot PCs for one field");
             std::println("  --trace-field N   field to dump (default 0)");
             std::println("  --exe PATH     load a PS-EXE instead of the shell (boots the BIOS "
                          "first when a BIOS path is given)");
@@ -121,6 +124,12 @@ static int parse_args(int argc, char** argv, Options* options) {
                 return -1;
             }
             options->tag_dump = str_from_cstr(argv[++i]);
+        } else if (arg == "--trace-dev") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--trace-dev requires a path");
+                return -1;
+            }
+            options->trace_dev = str_from_cstr(argv[++i]);
         } else if (arg == "--trace-field") {
             if (i + 1 >= argc ||
                 !parse_u32_range(str_from_cstr(argv[++i]), 0, 0xFFFF, &options->trace_field)) {
@@ -497,6 +506,21 @@ int main(int argc, char** argv) {
         std::println("GPU trace: {} (field {})", options.trace_gpu, options.trace_field);
     }
 
+    // Device access trace. Assigned before the worker starts, so the device
+    // callbacks and machine_run can read it without locking; closed after the
+    // worker joins.
+    TraceDev trace_dev{};
+    if (options.trace_dev.len > 0) {
+        char* path = str_to_cstr(persistent, options.trace_dev);
+        if (!trace_dev_open(&trace_dev, path, options.trace_field)) {
+            std::println(stderr, "could not open device trace: {}", options.trace_dev);
+            return 1;
+        }
+        machine->trace_dev = &trace_dev;
+        std::println("device trace: {} (field {})", options.trace_dev, options.trace_field);
+    }
+    DEFER(trace_dev_close(&trace_dev));
+
     Sideload sideload{};
     if (options.exe.len > 0) {
         if (!read_exe(persistent, options.exe, &sideload.exe_data)) {
@@ -544,5 +568,6 @@ int main(int argc, char** argv) {
     int result =
         run(machine, options.headless, options.no_audio, options.audio_stats, options.precise,
             options.scale, persistent, sideload, &host_input, &tag_dump);
+    machine->trace_dev = nullptr;
     return result;
 }

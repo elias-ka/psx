@@ -134,6 +134,11 @@ static void cdrom_deliver_response(Cdrom* cdrom) {
     cdrom->result_read = 0;
     mem_copy(cdrom->result, response.bytes, response.count);
     cdrom->cause = response.cause;
+
+    // The Init completion is now visible, so a further Init may run again.
+    if (response.cause == CDROM_CAUSE_COMPLETE) {
+        cdrom->init_pending = false;
+    }
 }
 
 static void cdrom_write_hclrctl(Cdrom* cdrom, u8 value) {
@@ -449,6 +454,16 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
     }
     case CDROM_CMD_READN:
     case CDROM_CMD_READS: {
+        // Audio sectors need CDDA enabled in Setmode.
+        // ps1_docs/cdr/cdromdrive.md, Read Commands.
+        if ((cdrom->mode & 0x80u) == 0) {
+            iz track = disc_track_at(&cdrom->disc, cdrom->target_lba);
+            if (track >= 0 &&
+                cdrom->disc.tracks[track].mode == DiscTrackMode::Audio) {
+                cdrom_error(cdrom, cdrom->stat, 0x40);
+                break;
+            }
+        }
         cdrom->playing = false;
         cdrom->reading = false;
         cdrom->seeking = true;
@@ -461,7 +476,17 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
         break;
     }
-    case CDROM_CMD_STANDBY: {
+    case CDROM_CMD_MOTORON: {
+        // ps1_docs/cdr/cdromdrive.md, MotorOn: works only while the motor is
+        // off, and does not pause reading or playback.
+        if (!cdrom->disc.present) {
+            cdrom_error(cdrom, cdrom->stat, 0x80);
+            break;
+        }
+        if (cdrom->motor_on) {
+            cdrom_error(cdrom, cdrom->stat, 0x20);
+            break;
+        }
         cdrom->motor_on = true;
         cdrom->stat |= CDROM_STAT_MOTOR;
         u8 ack_stat = cdrom->stat;
@@ -471,10 +496,16 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         break;
     }
     case CDROM_CMD_PAUSE: {
+        // A seek in progress cannot be paused. This covers explicit SeekL/SeekP
+        // and the implicit seek of ReadN/ReadS/Play.
+        // ps1_docs/cdr/cdromdrive.md, Pause.
+        if (cdrom->seeking) {
+            cdrom_error(cdrom, cdrom->stat, 0x80);
+            break;
+        }
         u8 ack_stat = cdrom->stat;
         cdrom->reading = false;
         cdrom->playing = false;
-        cdrom->seeking = false;
         cdrom->read_after_seek = false;
         cdrom->sector_timer = 0;
         cdrom->stat =
@@ -582,6 +613,11 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         break;
     }
     case CDROM_CMD_INIT: {
+        // A second Init is silently dropped while the first one's completion is
+        // still queued. ps1_docs/cdr/cdromdrive.md, Init.
+        if (cdrom->init_pending) {
+            break;
+        }
         cdrom->reading = false;
         cdrom->playing = false;
         cdrom->seeking = false;
@@ -592,6 +628,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->stat = (u8)((cdrom->stat &
                             ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
                            CDROM_STAT_MOTOR);
+        cdrom->init_pending = true;
         u8 stat = cdrom->stat;
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
         cdrom_push_response(cdrom, CDROM_CAUSE_COMPLETE, &stat, 1);
@@ -742,7 +779,7 @@ static char const* cdrom_command_name(u8 command) {
     case CDROM_CMD_SETLOC: return "Setloc";
     case CDROM_CMD_PLAY: return "Play";
     case CDROM_CMD_READN: return "ReadN";
-    case CDROM_CMD_STANDBY: return "Standby";
+    case CDROM_CMD_MOTORON: return "MotorOn";
     case CDROM_CMD_STOP: return "Stop";
     case CDROM_CMD_PAUSE: return "Pause";
     case CDROM_CMD_INIT: return "Init";

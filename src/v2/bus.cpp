@@ -160,7 +160,17 @@ bool bus_register(Bus* bus, u32 base, u32 size, BusReadFn read, BusWriteFn write
 }
 
 void bus_set_ram_mirror(Bus* bus, bool enabled) {
-    bus->ram_mirror_size = enabled ? BUS_RAM_MIRROR_SIZE : BUS_RAM_SIZE;
+    bus_set_ram_mirror_size(bus, enabled ? BUS_RAM_MIRROR_SIZE : BUS_RAM_SIZE);
+}
+
+void bus_set_ram_mirror_size(Bus* bus, u32 size) {
+    CHECK(bus);
+    if (size < BUS_RAM_MIRROR_MIN) {
+        size = BUS_RAM_MIRROR_MIN;
+    } else if (size > BUS_RAM_MIRROR_MAX) {
+        size = BUS_RAM_MIRROR_MAX;
+    }
+    bus->ram_mirror_size = size;
     bus_rebuild_pages(bus);
 }
 

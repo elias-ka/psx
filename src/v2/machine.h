@@ -13,6 +13,7 @@
 #include "sio0.h"
 #include "spu.h"
 #include "timers.h"
+#include "trace_dev.h"
 
 // Devices advance on a batch boundary instead of on every instruction. Thirty
 // two CPU cycles is ~0.95 us: far below a scanline (2152.5 cycles) or an SPU
@@ -82,6 +83,7 @@ struct Machine {
     u32 device_cycles; // cycles the devices have not consumed yet
     u32 device_hblank_ticks; // hblank events owed to the batched devices
     MachineProfile* profile;
+    TraceDev* trace_dev; // null unless `--trace-dev` is active
     u32 watch_pc[MACHINE_WATCH_COUNT];
     iz watch_count;
     u64 gpu_last_cycle;

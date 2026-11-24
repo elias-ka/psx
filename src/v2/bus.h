@@ -6,6 +6,8 @@ enum : u32 {
     BUS_RAM_BASE = 0x00000000,
     BUS_RAM_SIZE = 0x200000,
     BUS_RAM_MIRROR_SIZE = 0x800000,
+    BUS_RAM_MIRROR_MIN = 0x100000,
+    BUS_RAM_MIRROR_MAX = 0x1000000,
     BUS_SCRATCH_BASE = 0x1F800000,
     BUS_SCRATCH_SIZE = 0x400,
     BUS_BIOS_BASE = 0x1FC00000,
@@ -78,6 +80,9 @@ void bus_reset(Bus* bus);
 bool bus_register(Bus* bus, u32 base, u32 size, BusReadFn read, BusWriteFn write, void* ctx,
                   RegionKind kind);
 void bus_set_ram_mirror(Bus* bus, bool enabled);
+// Selects the size of the RAM mirror window. ps1_docs/system/memorycontrol.md,
+// DRAM_CTRL bits 8-11.
+void bus_set_ram_mirror_size(Bus* bus, u32 size);
 void bus_set_bios_mirror(Bus* bus, bool enabled);
 
 // CPU-side access costs. ps1_docs/cpu/cpuspecifications.md

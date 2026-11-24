@@ -26,7 +26,7 @@ enum : u8 {
     CDROM_CMD_FORWARD = 0x04,
     CDROM_CMD_BACKWARD = 0x05,
     CDROM_CMD_READN = 0x06,
-    CDROM_CMD_STANDBY = 0x07,
+    CDROM_CMD_MOTORON = 0x07,
     CDROM_CMD_STOP = 0x08,
     CDROM_CMD_PAUSE = 0x09,
     CDROM_CMD_INIT = 0x0A,
@@ -120,6 +120,9 @@ struct Cdrom {
     bool motor_on;
     bool position_valid;
     bool read_after_seek;
+    // An Init completion is still queued; a further Init is dropped until it is
+    // delivered. ps1_docs/cdr/cdromdrive.md, Init.
+    bool init_pending;
     bool irq_line;
     u32 sector_timer;
     u32 seek_timer;

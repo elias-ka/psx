@@ -5,6 +5,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <print>
 
 static void check(bool condition, char const* message) {
@@ -187,6 +188,37 @@ static void test_bus_cycles() {
     check(bus_data_cycles(&machine->bus, 0xBFC00000) == 33, "bios slow access cost");
     bus_write32(&machine->bus, 0x1F801020, 0x00031125);
     check(bus_data_cycles(&machine->bus, 0xBFC00000) == 27, "bios fast access cost");
+
+    arena_destroy(arena);
+}
+
+// ps1_docs/system/memorycontrol.md: DRAM_CTRL bits 8-11 select the bank sizes
+// and therefore the extent of the RAM mirror.
+static void test_bus_dram_ctrl() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+
+    check(bus_read32(bus, 0x1F801060) == 0x00000B88, "dram ctrl reset value");
+    check(bus->ram_mirror_size == BUS_RAM_MIRROR_SIZE, "default mirror is 8 MiB");
+
+    bus_write32(bus, 0x000000, 0x11223344);
+    check(bus_read32(bus, 0x600000) == 0x11223344, "6 MiB aliases the low 2 MiB");
+
+    // A single 2 MiB bank drops the mirrors above 2 MiB.
+    bus_write32(bus, 0x1F801060, 0x00000888);
+    check(bus_read32(bus, 0x1F801060) == 0x00000888, "dram ctrl reads back");
+    check(bus->ram_mirror_size == 0x200000, "2 MiB bank shrinks the window");
+    bus->fault = false;
+    bus_read32(bus, 0x600000);
+    check(bus->fault, "6 MiB is no longer RAM after the shrink");
+    bus_write32(bus, 0x100000, 0x55667788);
+    check(bus_read32(bus, 0x100000) == 0x55667788, "the surviving 2 MiB bank is still RAM");
+
+    // Restoring the BIOS value brings the mirrors back.
+    bus_write32(bus, 0x1F801060, 0x00000B88);
+    check(bus->ram_mirror_size == BUS_RAM_MIRROR_SIZE, "default window restored");
+    check(bus_read32(bus, 0x600000) == 0x11223344, "6 MiB aliases again");
 
     arena_destroy(arena);
 }
@@ -1895,6 +1927,180 @@ static void test_cdrom_drive_state() {
     arena_destroy(arena);
 }
 
+// ps1_docs/cdr/cdromdrive.md: MotorOn error paths, Pause during a seek, Init
+// coalescing, and the CDDA gate on read commands.
+static void test_cdrom_command_edges() {
+    Arena* arena = arena_create(64 << 20);
+    u8* data = push_array(arena, u8, 300 * DISC_USER_DATA_SIZE);
+    Disc disc{};
+    disc.present = true;
+    disc.file_count = 1;
+    disc.files[0].map.data = data;
+    disc.files[0].map.size = 300 * DISC_USER_DATA_SIZE;
+    disc.files[0].sector_size = DISC_USER_DATA_SIZE;
+    disc.track_count = 2;
+    disc.tracks[0].number = 1;
+    disc.tracks[0].mode = DiscTrackMode::Mode2;
+    disc.tracks[0].end_lba = 150;
+    disc.tracks[1].number = 2;
+    disc.tracks[1].mode = DiscTrackMode::Audio;
+    disc.tracks[1].start_lba = 150;
+    disc.tracks[1].end_lba = 300;
+    disc.lead_out_lba = 300;
+
+    MachineConfig config{};
+    config.disc = &disc;
+    Machine* machine = machine_create(arena, config);
+
+    // With the motor off, MotorOn starts the drive and completes.
+    cdrom_send_command(machine, CDROM_CMD_MOTORON);
+    machine_step(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "motoron acknowledges");
+    check((machine->cdrom.stat & CDROM_STAT_MOTOR) != 0, "motoron starts the motor");
+    cdrom_clear_cause(machine);
+    cdrom_promote(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_COMPLETE, "motoron completes");
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    // While spinning it fails with 20h and leaves the drive alone.
+    cdrom_send_command(machine, CDROM_CMD_MOTORON);
+    machine_step(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ERROR, "motoron errors while spinning");
+    check(cdrom_result(machine) == (u8)(machine->cdrom.stat | CDROM_STAT_ERROR),
+          "motoron error status");
+    check(cdrom_result(machine) == 0x20, "motoron error byte 20h");
+    check((machine->cdrom.stat & CDROM_STAT_MOTOR) != 0, "motoron error keeps the motor");
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    // After Stop it starts the drive again.
+    cdrom_send_command(machine, CDROM_CMD_STOP);
+    machine_step(machine);
+    cdrom_clear_cause(machine);
+    cdrom_promote(machine);
+    check((machine->cdrom.stat & CDROM_STAT_MOTOR) == 0, "stop clears the motor");
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    cdrom_send_command(machine, CDROM_CMD_MOTORON);
+    machine_step(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "motoron restarts a stopped drive");
+    cdrom_clear_cause(machine);
+    cdrom_promote(machine);
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    // Pause cannot stop a seek, and the seek still reaches its target.
+    cdrom_send_setloc(machine, 0x00, 0x02, 0x16);
+    machine_step(machine);
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    cdrom_send_command(machine, CDROM_CMD_SEEKL);
+    machine_step(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "seek acknowledges");
+    cdrom_clear_cause(machine);
+
+    cdrom_send_command(machine, CDROM_CMD_PAUSE);
+    machine_step(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ERROR, "pause during a seek errors");
+    check(cdrom_result(machine) == (u8)(machine->cdrom.stat | CDROM_STAT_ERROR),
+          "pause error status");
+    check(cdrom_result(machine) == 0x80, "pause error byte 80h");
+    check(machine->cdrom.seeking, "pause leaves the seek running");
+    cdrom_clear_cause(machine);
+
+    cdrom_step(&machine->cdrom, CDROM_SEEK_CYCLES);
+    cdrom_promote(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_COMPLETE, "seek completes after a failed pause");
+    check(machine->cdrom.position_lba == 16, "seek reached its target");
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    // Once the seek is over, Pause works normally.
+    cdrom_send_command(machine, CDROM_CMD_PAUSE);
+    machine_step(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "pause after the seek acknowledges");
+    cdrom_clear_cause(machine);
+    cdrom_promote(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_COMPLETE, "pause after the seek completes");
+    check((machine->cdrom.stat & (CDROM_STAT_READING | CDROM_STAT_SEEKING)) == 0,
+          "pause after the seek clears reading and seeking");
+    check((machine->cdrom.stat & CDROM_STAT_MOTOR) != 0, "pause after the seek keeps the motor");
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    // A second Init is dropped while the first completion is still queued.
+    cdrom_send_command(machine, CDROM_CMD_INIT);
+    machine_step(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "init acknowledges");
+    check(machine->cdrom.init_pending, "init completion is pending");
+    cdrom_clear_cause(machine);
+
+    cdrom_send_command(machine, CDROM_CMD_INIT);
+    machine_step(machine);
+    check(machine->cdrom.pending_count == 0, "repeated init queues nothing");
+    check(machine->cdrom.cause == CDROM_CAUSE_COMPLETE,
+          "first init completion is promoted unharmed");
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_NONE, "repeated init posts no later response");
+
+    cdrom_send_command(machine, CDROM_CMD_INIT);
+    machine_step(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "init works again after the completion");
+    cdrom_clear_cause(machine);
+    cdrom_promote(machine);
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    // Audio sectors need CDDA enabled in Setmode.
+    cdrom_send_setloc(machine, 0x00, 0x04, 0x50);
+    machine_step(machine);
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+    check(machine->cdrom.target_lba == 200, "setloc target lands in the audio track");
+
+    cdrom_send_command(machine, CDROM_CMD_READN);
+    machine_step(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ERROR, "read errors on audio without cdda");
+    check(cdrom_result(machine) == (u8)(machine->cdrom.stat | CDROM_STAT_ERROR),
+          "read error status");
+    check(cdrom_result(machine) == 0x40, "read error byte 40h");
+    check(!machine->cdrom.seeking, "read does not start a seek without cdda");
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    cdrom_send_param(machine, 0x80);
+    cdrom_send_command(machine, CDROM_CMD_SETMODE);
+    machine_step(machine);
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    cdrom_send_command(machine, CDROM_CMD_READN);
+    machine_step(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "read starts with cdda enabled");
+    check(machine->cdrom.seeking, "read starts its implicit seek");
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    // MotorOn during an active read leaves the read alone.
+    cdrom_clear_cause(machine);
+    cdrom_send_command(machine, CDROM_CMD_MOTORON);
+    machine_step(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ERROR, "motoron errors during a read");
+    check(cdrom_result(machine) == (u8)(machine->cdrom.stat | CDROM_STAT_ERROR),
+          "motoron error status during a read");
+    check(cdrom_result(machine) == 0x20, "motoron error byte during a read");
+    check(machine->cdrom.seeking && machine->cdrom.read_after_seek,
+          "motoron does not stop the read");
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    arena_destroy(arena);
+}
+
 static void test_cdrom_getid() {
     Arena* arena = arena_create(64 << 20);
     Disc disc{};
@@ -2665,12 +2871,66 @@ static void test_memory_card_protocol() {
     arena_destroy(arena);
 }
 
+static void test_trace_dev() {
+    char const* path = "psx2_trace_dev_test.txt";
+    TraceDev trace{};
+    check(trace_dev_open(&trace, path, 7), "trace opens");
+
+    // Only the selected field is recorded.
+    trace_dev_access(&trace, 6, 100, 0x80001000, "cd", 1, false, 0x22);
+    check(trace.lines == 0, "trace ignores other fields");
+    trace_dev_access(&trace, 7, 101, 0x80001000, "cd", 1, false, 0x22);
+    trace_dev_access(&trace, 7, 102, 0x80001004, "irq", 0, true, 0x4);
+    check(trace.lines == 2, "trace counts device accesses");
+
+    u32 const hot_pc = 0x80002000;
+    for (u32 i = 0; i < 70; i++) {
+        trace_dev_sample(&trace, 7, hot_pc);
+    }
+    trace_dev_sample(&trace, 7, 0x80003000);
+    check(trace.samples == 71, "trace counts samples");
+    check(trace.pc_entries == 2, "trace tracks distinct PCs");
+
+    // The access log stops at the cap but the PC samples continue.
+    trace.lines = TRACE_DEV_MAX_LINES;
+    trace_dev_access(&trace, 7, 103, 0x80001000, "spu", 0, true, 0);
+    check(trace.cap_hit && trace.lines == TRACE_DEV_MAX_LINES, "trace caps access lines");
+    trace_dev_sample(&trace, 7, 0x80004000);
+    check(trace.samples == 72, "samples continue after the cap");
+
+    trace_dev_field_end(&trace);
+    check(trace.finished, "trace field ends once");
+
+    FILE* file = std::fopen(path, "r");
+    check(file != nullptr, "trace file readable");
+    char line[256] = {};
+    bool saw_top = false;
+    bool saw_hot = false;
+    bool saw_last = false;
+    while (std::fgets(line, (int)sizeof(line), file)) {
+        if (std::strstr(line, "# top-pcs")) {
+            saw_top = true;
+        }
+        if (std::strstr(line, "# last-pcs")) {
+            saw_last = true;
+        }
+        if (std::strstr(line, "80002000 70")) {
+            saw_hot = true;
+        }
+    }
+    std::fclose(file);
+    check(saw_top && saw_last && saw_hot, "trace dumps top and last PCs");
+    trace_dev_close(&trace);
+    std::remove(path);
+}
+
 int main() {
     test_str();
     test_arena();
     test_defer();
     test_path_stem();
     test_bus_cycles();
+    test_bus_dram_ctrl();
     test_bus_generation();
     test_cpu_cycles();
     test_machine_cycles();
@@ -2707,6 +2967,7 @@ int main() {
     test_cdrom_seek_location();
     test_cdrom_toc();
     test_cdrom_drive_state();
+    test_cdrom_command_edges();
     test_cdrom_getid();
     test_cdrom_read();
     test_cdrom_data_window();
@@ -2718,6 +2979,7 @@ int main() {
     test_sio0_registers();
     test_memory_card_format();
     test_memory_card_protocol();
+    test_trace_dev();
     std::println("psx2_base: ok");
     return 0;
 }

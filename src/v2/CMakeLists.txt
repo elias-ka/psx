@@ -57,6 +57,8 @@ add_library(psx2_base STATIC
     "test_harness.h"
     "test_harness.cpp"
     "str_format.h"
+    "trace_dev.h"
+    "trace_dev.cpp"
     "tty.h"
     "tty.cpp"
     ${PSX2_PLATFORM_SOURCE}
