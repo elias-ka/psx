@@ -29,6 +29,9 @@ static void machine_apply_dram_ctrl(Machine* machine) {
 // address is `current_pc`; `cpu.pc` already points at the next fetch.
 static void machine_trace_access(Machine* machine, char const* region, u32 offset, bool write,
                                  u32 value) {
+    if (machine->debug_trace) {
+        machine->debug_trace(machine->debug_trace_ctx, region, offset, write, value);
+    }
     TraceDev* trace = machine->trace_dev;
     if (!trace) {
         return;
@@ -113,11 +116,16 @@ static u32 machine_dummy_read(void*, u32, u32) { return 0xFF; }
 static void machine_dummy_write(void*, u32, u32, u32) {}
 
 static u32 machine_gpu_read(void* ctx, u32 offset, u32 width) {
-    return gpu_read((Gpu*)ctx, offset, width);
+    Machine* machine = (Machine*)ctx;
+    u32 value = gpu_read(&machine->gpu, offset, width);
+    machine_trace_access(machine, "gpu", offset, false, value);
+    return value;
 }
 
 static void machine_gpu_write(void* ctx, u32 offset, u32 value, u32 width) {
-    gpu_write((Gpu*)ctx, offset, value, width);
+    Machine* machine = (Machine*)ctx;
+    machine_trace_access(machine, "gpu", offset, true, value);
+    gpu_write(&machine->gpu, offset, value, width);
 }
 
 static u32 machine_interrupts_read(void* ctx, u32 offset, u32 width) {
@@ -227,7 +235,7 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     code_cache_init(&machine->cache, persistent);
     gpu_init(&machine->gpu, vram);
     CHECK(bus_register(&machine->bus, 0x1F801810, 0x8, machine_gpu_read, machine_gpu_write,
-                       &machine->gpu, RegionKind::OnDie));
+                       machine, RegionKind::OnDie));
     CHECK(bus_register(&machine->bus, INTERRUPTS_BASE, INTERRUPTS_SIZE, machine_interrupts_read,
                        machine_interrupts_write, machine, RegionKind::OnDie));
     CHECK(bus_register(&machine->bus, DMA_BASE, DMA_SIZE, machine_dma_read, machine_dma_write,

@@ -88,6 +88,8 @@ struct Machine {
     u32 device_hblank_ticks; // hblank events owed to the batched devices
     MachineProfile* profile;
     TraceDev* trace_dev; // null unless `--trace-dev` is active
+    void (*debug_trace)(void* ctx, char const* region, u32 offset, bool write, u32 value);
+    void* debug_trace_ctx;
     u32 watch_pc[MACHINE_WATCH_COUNT];
     iz watch_count;
     u64 gpu_last_cycle;

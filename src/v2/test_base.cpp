@@ -3,6 +3,8 @@
 #include "debug_state.h"
 #include "disc.h"
 #include "machine.h"
+#include "agent_protocol.h"
+#include "mips_disasm.h"
 #include "rsp.h"
 #include "runner.h"
 
@@ -3063,6 +3065,85 @@ static void test_sockets() {
     os_socket_close(listener);
 }
 
+static void test_mips_disasm() {
+    char text[96] = {};
+    mips_disasm_word(0x80010000, 0x00000000, text, (iz)sizeof(text));
+    check(str_compare(str_from_cstr(text), "nop") == 0, "disasm nop");
+    mips_disasm_word(0x80010000, 0x27BDFFE0, text, (iz)sizeof(text));
+    check(str_contains(str_from_cstr(text), "addiu") &&
+              str_contains(str_from_cstr(text), "$sp"), "disasm addiu");
+    mips_disasm_word(0x80010000, 0x8C820000, text, (iz)sizeof(text));
+    check(str_contains(str_from_cstr(text), "lw") &&
+              str_contains(str_from_cstr(text), "$v0"), "disasm lw");
+    mips_disasm_word(0x80010000, 0x00851021, text, (iz)sizeof(text));
+    check(str_contains(str_from_cstr(text), "addu"), "disasm addu");
+    mips_disasm_word(0x80010000, 0x03E00008, text, (iz)sizeof(text));
+    check(str_contains(str_from_cstr(text), "jr") &&
+              str_contains(str_from_cstr(text), "$ra"), "disasm jr");
+    mips_disasm_word(0x80010000, 0x08004000, text, (iz)sizeof(text));
+    check(str_contains(str_from_cstr(text), "j 0x80010000"), "disasm j");
+    mips_disasm_word(0x80010000, 0x11000002, text, (iz)sizeof(text));
+    check(str_contains(str_from_cstr(text), "beq") &&
+              str_contains(str_from_cstr(text), "0x8001000C"), "disasm beq target");
+    mips_disasm_word(0x80010000, 0x24040005, text, (iz)sizeof(text));
+    check(str_contains(str_from_cstr(text), "li") &&
+              str_contains(str_from_cstr(text), "$a0"), "disasm li");
+    mips_disasm_word(0x80010000, 0x012A4021, text, (iz)sizeof(text));
+    check(str_contains(str_from_cstr(text), "addu"), "disasm addu registers");
+    mips_disasm_word(0x80010000, 0xFFFFFFFF, text, (iz)sizeof(text));
+    check(str_contains(str_from_cstr(text), ".word"), "disasm unknown");
+}
+
+static void test_agent_protocol() {
+    char line[] = "fields spu.voice[3].pitch_reg --depth 2";
+    char* tokens[16] = {};
+    u32 count = agent_tokenize(line, tokens, 16);
+    check(count == 4, "agent token count");
+    check(str_compare(str_from_cstr(tokens[0]), "fields") == 0, "agent token command");
+    check(str_compare(str_from_cstr(tokens[1]), "spu.voice[3].pitch_reg") == 0,
+          "agent token path");
+
+    char quoted[] = "screenshot --file \"C:\\shots\\a b.png\"";
+    char* quoted_tokens[8] = {};
+    count = agent_tokenize(quoted, quoted_tokens, 8);
+    check(count == 3, "agent quoted token count");
+    check(str_compare(str_from_cstr(quoted_tokens[2]), "C:\\shots\\a b.png") == 0,
+          "agent quoted token value");
+
+    char json[512] = {};
+    iz len = agent_json_string(json, (iz)sizeof(json), "C:\\shots\\a \"b\".png");
+    check(len > 0, "agent json string length");
+    check(str_contains(str_from_cstr(json), "C:\\\\shots\\\\a \\\"b\\\".png"),
+          "agent json string escapes");
+    check(str_compare(str_from_cstr(json), "\"C:\\\\shots\\\\a \\\"b\\\".png\"") == 0,
+          "agent json string quoted");
+
+    len = agent_ok_json(json, (iz)sizeof(json));
+    check(str_contains({json, len}, "\"ok\":true") &&
+              str_contains({json, len}, "\"proto\":1"), "agent ok envelope");
+
+    len = agent_error_json(json, (iz)sizeof(json), "bad_request", "missing address",
+                           "use read ADDR");
+    check(str_contains({json, len}, "\"ok\":false") &&
+              str_contains({json, len}, "\"code\":\"bad_request\"") &&
+              str_contains({json, len}, "\"hint\":\"use read ADDR\""),
+          "agent error envelope");
+
+    char help[4096] = {};
+    len = agent_help_json(help, (iz)sizeof(help));
+    check(len > 0 && str_contains({help, len}, "\"name\":\"state\"") &&
+              str_contains({help, len}, "\"usage\":\"run-to ADDR") &&
+              str_contains({help, len}, "\"example\":\"screenshot --file shot.png\""),
+          "agent help table");
+
+    len = agent_schema_json(help, (iz)sizeof(help));
+    check(len > 0 && str_contains({help, len}, "\"stop_reasons\"") &&
+              str_contains({help, len}, "\"frame_limit\"") &&
+              str_contains({help, len}, "\"error_codes\"") &&
+              str_contains({help, len}, "\"inline_read\":4096"),
+          "agent schema contract");
+}
+
 static void test_debug_server_layout() {
     Arena* arena = arena_create(64 << 20);
     Machine* machine = machine_create(arena, MachineConfig{});
@@ -3910,6 +3991,8 @@ int main() {
     test_trace_dev();
     test_rsp_codec();
     test_sockets();
+    test_mips_disasm();
+    test_agent_protocol();
     test_debug_server_layout();
     test_debug_state_regions();
     test_debug_state_mirrors();

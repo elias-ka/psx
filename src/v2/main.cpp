@@ -32,6 +32,7 @@ struct Options {
     Str tag_dump;
     u32 trace_field = 0;
     Str debug_server;
+    bool debug_json = false;
     bool debug_wait = false;
     bool break_at_entry = false;
 };
@@ -69,7 +70,8 @@ static int parse_args(int argc, char** argv, Options* options) {
                          "[--filter nearest|bilinear] "
                          "[--trace-gpu PATH] [--tag-dump PATH] [--trace-field N] "
                          "[--trace-dev PATH] "
-                         "[--debug-server [ADDR:]PORT] [--debug-wait] [--break-at-entry] "
+                         "[--debug-server [ADDR:]PORT] [--debug-json [ADDR:]PORT] "
+                         "[--debug-wait] [--break-at-entry] "
                          "[--cd PATH] [--exe PATH] [--region MODE] [BIOS path]",
                          argv[0]);
             std::println("  --headless     run without a window");
@@ -90,6 +92,7 @@ static int parse_args(int argc, char** argv, Options* options) {
             std::println("  --trace-dev PATH  log device register accesses and hot PCs for one field");
             std::println("  --trace-field N   field to dump (default 0)");
             std::println("  --debug-server [ADDR:]PORT  listen for a GDB/LLDB remote client");
+            std::println("  --debug-json [ADDR:]PORT    listen for the psx2_dbg agent client");
             std::println("  --debug-wait   hold the machine until the first debugger connects");
             std::println("  --break-at-entry  stop at the loaded PS-EXE/disc entry");
             std::println("  --exe PATH     load a PS-EXE instead of the shell (boots the BIOS "
@@ -147,7 +150,22 @@ static int parse_args(int argc, char** argv, Options* options) {
                 std::println(stderr, "--debug-server requires [ADDR:]PORT");
                 return -1;
             }
+            if (options->debug_server.len > 0) {
+                std::println(stderr, "only one debug endpoint can be enabled per run");
+                return -1;
+            }
             options->debug_server = str_from_cstr(argv[++i]);
+        } else if (arg == "--debug-json") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--debug-json requires [ADDR:]PORT");
+                return -1;
+            }
+            if (options->debug_server.len > 0) {
+                std::println(stderr, "only one debug endpoint can be enabled per run");
+                return -1;
+            }
+            options->debug_server = str_from_cstr(argv[++i]);
+            options->debug_json = true;
         } else if (arg == "--debug-wait") {
             options->debug_wait = true;
         } else if (arg == "--break-at-entry") {
@@ -601,6 +619,7 @@ int main(int argc, char** argv) {
         debug_config.address = options.debug_server;
         debug_config.wait = options.debug_wait;
         debug_config.break_at_entry = options.break_at_entry;
+        debug_config.json = options.debug_json;
         debug = debug_server_create(persistent, machine, debug_config);
         if (!debug_server_start(debug)) {
             return 1;

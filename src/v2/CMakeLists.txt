@@ -13,6 +13,8 @@ else()
 endif()
 
 add_library(psx2_base STATIC
+    "agent_protocol.h"
+    "agent_protocol.cpp"
     "base.h"
     "base.cpp"
     "block_cache.h"
@@ -46,6 +48,8 @@ add_library(psx2_base STATIC
     "interrupts.cpp"
     "machine.h"
     "machine.cpp"
+    "mips_disasm.h"
+    "mips_disasm.cpp"
     "memory_card.h"
     "memory_card.cpp"
     "pad.h"
@@ -60,6 +64,7 @@ add_library(psx2_base STATIC
     "sio0.cpp"
     "spu.h"
     "spu.cpp"
+    "stb_image_write_impl.cpp"
     "timers.h"
     "timers.cpp"
     "test_harness.h"
@@ -74,6 +79,7 @@ add_library(psx2_base STATIC
 
 target_compile_features(psx2_base PUBLIC cxx_std_23)
 target_include_directories(psx2_base PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(psx2_base PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
 if(MSVC)
     target_compile_definitions(psx2_base PUBLIC _CRT_SECURE_NO_WARNINGS)
 endif()
@@ -127,6 +133,12 @@ add_executable(psx2
 
 target_link_libraries(psx2 PRIVATE psx2_base SDL3::SDL3)
 psx2_set_compile_options(psx2)
+
+add_executable(psx2_dbg
+    "debug_client.cpp"
+)
+target_link_libraries(psx2_dbg PRIVATE psx2_base)
+psx2_set_compile_options(psx2_dbg)
 
 if(BUILD_TESTING)
     add_executable(psx2_test
@@ -237,6 +249,7 @@ endif()
 # PCH instead of reusing this one.
 foreach(psx2_target
         psx2
+        psx2_dbg
         psx2_test
         psx2_test_cpu
         psx2_test_peterlemon
