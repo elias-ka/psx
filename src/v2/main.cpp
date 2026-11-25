@@ -15,6 +15,8 @@ struct Options {
     Str bios;
     Str exe;
     Str cd;
+    ConsoleRegion region = ConsoleRegion::America;
+    bool region_set = false;
     u32 scale = 0; // 0 = largest whole multiple that fits the desktop
     bool headless = false;
     bool no_audio = false;
@@ -63,7 +65,7 @@ static int parse_args(int argc, char** argv, Options* options) {
                          "[--filter nearest|bilinear] "
                          "[--trace-gpu PATH] [--tag-dump PATH] [--trace-field N] "
                          "[--trace-dev PATH] "
-                         "[--cd PATH] [--exe PATH] [BIOS path]",
+                         "[--cd PATH] [--exe PATH] [--region MODE] [BIOS path]",
                          argv[0]);
             std::println("  --headless     run without a window");
             std::println("  --no-audio     run without opening an audio device");
@@ -75,6 +77,8 @@ static int parse_args(int argc, char** argv, Options* options) {
                          "1-8 explicit (default 0)");
             std::println("  --filter MODE  texture filtering: bilinear (default) or nearest");
             std::println("  --cd PATH      mount a disc image (.cue, .bin, or .iso)");
+            std::println("  --region MODE  console region: auto, america, europe, or japan "
+                         "(default auto)");
             std::println("  --trace-cd     log CD-ROM commands, responses, and sectors");
             std::println("  --trace-gpu PATH  log GP0 commands and tag written pixels");
             std::println("  --tag-dump PATH   dump the pixel tags and VRAM of one field");
@@ -153,6 +157,28 @@ static int parse_args(int argc, char** argv, Options* options) {
                 return -1;
             }
             options->cd = str_from_cstr(argv[++i]);
+        } else if (arg == "--region") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--region requires a mode (auto, america, europe, or japan)");
+                return -1;
+            }
+            std::string_view mode = argv[++i];
+            if (mode == "auto") {
+                options->region_set = false;
+            } else if (mode == "america") {
+                options->region = ConsoleRegion::America;
+                options->region_set = true;
+            } else if (mode == "europe") {
+                options->region = ConsoleRegion::Europe;
+                options->region_set = true;
+            } else if (mode == "japan") {
+                options->region = ConsoleRegion::Japan;
+                options->region_set = true;
+            } else {
+                std::println(stderr,
+                             "invalid --region mode, expected auto, america, europe, or japan");
+                return -1;
+            }
         } else if (arg.starts_with("--")) {
             std::println(stderr, "unknown option: {}", arg);
             return -1;
@@ -192,7 +218,8 @@ static bool apply_sideload(Machine* machine, Str exe_data) {
         std::println(stderr, "invalid PS-EXE");
         return false;
     }
-    std::println("sideloaded EXE at entry {:08x}", exe.entry);
+    bool pal = (machine->gpu.status & (1u << 20)) != 0;
+    std::println("sideloaded EXE at entry {:08x} (video {})", exe.entry, pal ? "PAL" : "NTSC");
     std::fflush(stdout);
     return true;
 }
@@ -299,6 +326,7 @@ struct WindowWorker {
     TagDump* tag_dump;
     Tty tty{};
     u64 boot_budget = HARNESS_DEFAULT_BUDGET;
+    u64 fields = 0;
     bool precise = false;
     bool ok = true;
 };
@@ -333,6 +361,7 @@ static int window_worker(void* data) {
         } while (!machine->gpu.frame_ready);
 
         machine->gpu.frame_ready = false;
+        worker->fields++;
         flush_tty(&worker->tty);
         maybe_dump_tags(machine, worker->tag_dump);
         frontend_capture(frontend);
@@ -413,9 +442,14 @@ static int run(Machine* machine, bool headless, bool no_audio, bool audio_stats,
     if (audio_stats) {
         f64 wall = (f64)(emulation_end - emulation_start) / 1'000'000'000.0;
         f64 emulated = (f64)machine->cpu.cycles_total / (f64)GPU_CPU_CLOCK_HZ;
-        std::println("emulation: wall={:.2f}s emulated={:.2f}s cpu_rate={:.2f}x clock={}", wall,
-                     emulated, wall > 0.0 ? emulated / wall : 0.0,
-                     machine->spu_clock == SpuClock::Host ? "host" : "cycle");
+        f64 field_ms = (f64)gpu_field_duration_ns(&machine->gpu) / 1'000'000.0;
+        bool pal = (machine->gpu.status & (1u << 20)) != 0;
+        std::println("emulation: wall={:.2f}s emulated={:.2f}s cpu_rate={:.2f}x clock={} "
+                     "video={} field_ms={:.2f} frames={} fps={:.1f}",
+                     wall, emulated, wall > 0.0 ? emulated / wall : 0.0,
+                     machine->spu_clock == SpuClock::Host ? "host" : "cycle",
+                     pal ? "PAL" : "NTSC", field_ms, worker.fields,
+                     wall > 0.0 ? (f64)worker.fields / wall : 0.0);
     }
     host_input->frontend = nullptr;
     return worker.ok ? 0 : 1;
@@ -463,16 +497,53 @@ int main(int argc, char** argv) {
 
     HostInput host_input{};
 
+    // Read the host EXE first: its header marker can name the console region.
+    Str exe_data;
+    if (options.exe.len > 0 && !read_exe(persistent, options.exe, &exe_data)) {
+        return 1;
+    }
+
     Disc disc{};
     DEFER(disc_unload(&disc));
+    // The BIOS names the console's region; it supplies the disc default so a
+    // license-less image still reports the right one.
+    ConsoleRegion bios_region = region_from_bios(bios_data, ConsoleRegion::America);
     if (options.cd.len > 0) {
         Str error;
-        if (!disc_load(&disc, options.cd, DiscRegion::America, &error)) {
+        ConsoleRegion default_region = options.region_set ? options.region : bios_region;
+        if (!disc_load(&disc, options.cd, default_region, &error)) {
             std::println(stderr, "could not load disc {}: {}", options.cd, error);
             return 1;
         }
         std::println("mounted disc: {}", options.cd);
     }
+
+    // A disc boot executable is read here too, so its header can name the
+    // region before the machine is created.
+    Str boot_data;
+    Str boot_name;
+    bool have_boot = false;
+    if (options.exe.len == 0 && disc.present) {
+        Str boot_error;
+        if (!disc_boot_exe(&disc, persistent, &boot_data, &boot_name, &boot_error)) {
+            std::println(stderr, "disc boot: {}", boot_error);
+            return 1;
+        }
+        have_boot = true;
+        std::println("disc boot: {}", boot_name);
+    }
+
+    // Explicit selection, then the program header, then the disc license, then
+    // the BIOS version string.
+    ConsoleRegion region = options.region_set ? options.region
+                                              : (disc.present ? disc.region : bios_region);
+    if (!options.region_set) {
+        Str program = options.exe.len > 0 ? exe_data : (have_boot ? boot_data : Str{});
+        if (program.len > 0) {
+            region = region_from_exe(program, region);
+        }
+    }
+    std::println("console region: {}", region_name(region));
 
     MachineConfig config{};
     config.bios = (u8 const*)bios_data.data;
@@ -480,6 +551,7 @@ int main(int argc, char** argv) {
     config.pad_input = host_pad_buttons;
     config.pad_input_ctx = &host_input;
     config.disc = disc.present ? &disc : nullptr;
+    config.region = region;
     config.audio_sink = &host_input.sink;
     config.trace_cd = options.trace_cd;
     Machine* machine = machine_create(persistent, config);
@@ -523,9 +595,7 @@ int main(int argc, char** argv) {
 
     Sideload sideload{};
     if (options.exe.len > 0) {
-        if (!read_exe(persistent, options.exe, &sideload.exe_data)) {
-            return 1;
-        }
+        sideload.exe_data = exe_data;
         // A supplied BIOS boots first so the program starts with a kernel; the
         // EXE is loaded when the boot reaches the sideload hook.
         sideload.pending = bios_data.len > 0;
@@ -536,18 +606,10 @@ int main(int argc, char** argv) {
                 return 1;
             }
         }
-    } else if (disc.present) {
+    } else if (have_boot) {
         // No host EXE: take the executable named by the disc's SYSTEM.CNF at the
         // same hook. The BIOS still runs, so the SCE logo and kernel are real.
-        Str boot_data;
-        Str boot_name;
-        Str boot_error;
-        if (!disc_boot_exe(&disc, persistent, &boot_data, &boot_name, &boot_error)) {
-            std::println(stderr, "disc boot: {}", boot_error);
-            return 1;
-        }
         sideload.exe_data = boot_data;
-        std::println("disc boot: {}", boot_name);
         sideload.pending = bios_data.len > 0;
         if (sideload.pending) {
             std::println("disc boots after BIOS");

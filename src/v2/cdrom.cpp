@@ -218,22 +218,25 @@ void cdrom_reset(Cdrom* cdrom) {
     CHECK(cdrom);
     Disc disc = cdrom->disc;
     bool trace = cdrom->trace;
+    ConsoleRegion region = cdrom->region;
 
     mem_zero(cdrom, (iz)sizeof(*cdrom));
     cdrom->disc = disc;
     cdrom->trace = trace;
+    cdrom->region = region;
     cdrom->stat = 0;
     cdrom->last_data_lba = 0xFFFFFFFFu;
     cdrom->atv[0] = 0x80;
     cdrom->atv[2] = 0x80;
 }
 
-void cdrom_init(Cdrom* cdrom, Disc const* disc) {
+void cdrom_init(Cdrom* cdrom, Disc const* disc, ConsoleRegion region) {
     CHECK(cdrom);
     mem_zero(cdrom, (iz)sizeof(*cdrom));
     if (disc && disc->present) {
         cdrom->disc = *disc;
     }
+    cdrom->region = region;
     cdrom_reset(cdrom);
 }
 
@@ -253,7 +256,7 @@ u32 cdrom_read_word(Cdrom* cdrom) {
 
 // Command execution and sector delivery are added by the following tasks.
 static void cdrom_region_string(Cdrom const* cdrom, u8 const** text, u8* length) {
-    switch (cdrom->disc.region) {
+    switch (cdrom->region) {
     case DiscRegion::Europe:
         *text = (u8 const*)"for Europe";
         *length = 10;
@@ -578,9 +581,9 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
     case CDROM_CMD_GETID: {
         u8 ack_stat = cdrom->stat;
         u8 response[8] = {0x02, 0x00, 0x20, 0x00, 'S', 'C', 'E', 'A'};
-        if (cdrom->disc.region == DiscRegion::Europe) {
+        if (cdrom->region == ConsoleRegion::Europe) {
             response[7] = 'E';
-        } else if (cdrom->disc.region == DiscRegion::Japan) {
+        } else if (cdrom->region == ConsoleRegion::Japan) {
             response[7] = 'I';
         }
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &ack_stat, 1);

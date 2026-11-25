@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base.h"
+#include "region.h"
 
 // Disc media model. The image bytes are read-only file mappings; see
 // disc.cpp for the cue and ISO paths.
@@ -22,11 +23,7 @@ enum : u32 {
 
 inline constexpr iz DISC_TITLE_SIZE = 128;
 
-enum class DiscRegion : u8 {
-    America,
-    Europe,
-    Japan,
-};
+using DiscRegion = ConsoleRegion;
 
 enum class DiscTrackMode : u8 {
     Audio = 0,

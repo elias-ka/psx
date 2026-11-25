@@ -206,6 +206,7 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
 
     Machine* machine = push_struct(persistent, Machine);
     machine->persistent = persistent;
+    machine->region = config.region;
 
     u8* ram = push_array(persistent, u8, BUS_RAM_SIZE);
     u8* bios_ram = push_array(persistent, u8, BUS_BIOS_SIZE);
@@ -256,7 +257,7 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     machine->sio0.port[0].pad.buttons = PAD_BUTTONS_RELEASED;
     machine->sio0.port[0].card.data = card_data;
     machine->sio0.port[0].card.flag = 0x08;
-    cdrom_init(&machine->cdrom, config.disc);
+    cdrom_init(&machine->cdrom, config.disc, config.region);
     machine->cdrom.trace = config.trace_cd;
     spu_init(&machine->spu, spu_ram, config.audio_sink);
     machine->spu.cd_source.frame = machine_cd_audio;

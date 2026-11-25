@@ -80,6 +80,9 @@ struct CdromResponse {
 
 struct Cdrom {
     Disc disc;
+    // The console region the drive reports through GetID and Test 22h. It is
+    // configuration, not drive state, so cdrom_reset preserves it.
+    ConsoleRegion region;
 
     u8 bank;
     u8 command;
@@ -133,7 +136,7 @@ struct Cdrom {
     bool trace;
 };
 
-void cdrom_init(Cdrom* cdrom, Disc const* disc);
+void cdrom_init(Cdrom* cdrom, Disc const* disc, ConsoleRegion region);
 void cdrom_reset(Cdrom* cdrom);
 u32 cdrom_read(Cdrom* cdrom, u32 offset, u32 width);
 void cdrom_write(Cdrom* cdrom, u32 offset, u32 value, u32 width);

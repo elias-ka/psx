@@ -42,6 +42,7 @@ struct MachineConfig {
     PadInputFn pad_input = nullptr;
     void* pad_input_ctx = nullptr;
     Disc const* disc = nullptr;
+    ConsoleRegion region = ConsoleRegion::America;
     SpuAudioSink* audio_sink = nullptr;
     bool trace_cd = false;
 };
@@ -67,6 +68,9 @@ enum class SpuClock : u8 {
 
 struct Machine {
     Arena* persistent;
+    // Which console the machine presents to software. Configuration, not device
+    // state, so machine_reset leaves it alone.
+    ConsoleRegion region;
     Bus bus;
     Cpu cpu;
     CodeCache cache;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base.h"
+#include "region.h"
 
 #include <cstdio>
 
@@ -151,6 +152,9 @@ struct GpuDisplayArea {
 
 void gpu_init(Gpu* gpu, u16* vram);
 void gpu_reset(Gpu* gpu);
+// Applies the console region's video standard through the GP1(08) mode bits.
+// A Europe console selects PAL; America and Japan select NTSC.
+void gpu_apply_region(Gpu* gpu, ConsoleRegion region);
 u32 gpu_read(Gpu* gpu, u32 offset, u32 width);
 void gpu_write(Gpu* gpu, u32 offset, u32 value, u32 width);
 bool gpu_step(Gpu* gpu, u32 cpu_cycles);

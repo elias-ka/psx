@@ -722,6 +722,43 @@ static void gp1_read_info(Gpu* gpu, u32 word) {
     gpu->info_valid = true;
 }
 
+// Latches GP1(08) display mode and mirrors it into GPUSTAT bits 16-22. Shared
+// by the command handler and the console-region startup so the two cannot
+// drift. ps1_docs/gpu/display-control-commands-gp1.md
+static void gpu_apply_display_mode(Gpu* gpu, u32 mode) {
+    gpu->display_mode = mode;
+    u32 bits = 0;
+    if ((mode & 0x40) != 0) {
+        bits |= 1u << 16;
+    }
+    bits |= (mode & 3u) << 17;
+    if ((mode & 0x04) != 0) {
+        bits |= 1u << 19;
+    }
+    if ((mode & 0x08) != 0) {
+        bits |= 1u << 20;
+    }
+    if ((mode & 0x10) != 0) {
+        bits |= 1u << 21;
+    }
+    if ((mode & 0x20) != 0) {
+        bits |= 1u << 22;
+    }
+    gpu->status = (gpu->status & ~0x007F0000u) | bits;
+}
+
+// A Europe console powers up in PAL; the BIOS would normally set it before the
+// shell. The field length is recomputed at the next field wrap, matching a
+// GP1(08) write. ps1_docs/gpu/timings.md
+void gpu_apply_region(Gpu* gpu, ConsoleRegion region) {
+    CHECK(gpu);
+    u32 mode = gpu->display_mode & ~0x08u;
+    if (region == ConsoleRegion::Europe) {
+        mode |= 0x08u;
+    }
+    gpu_apply_display_mode(gpu, mode);
+}
+
 static void gp1_write_command(Gpu* gpu, u32 command, u32 param) {
     switch (command) {
     case 0x00:
@@ -765,26 +802,7 @@ static void gp1_write_command(Gpu* gpu, u32 command, u32 param) {
         gpu->display_v_end = (param >> 10) & 0x3FF;
         break;
     case 0x08: {
-        u32 mode = param & 0xFF;
-        gpu->display_mode = mode;
-        u32 bits = 0;
-        if ((mode & 0x40) != 0) {
-            bits |= 1u << 16;
-        }
-        bits |= (mode & 3u) << 17;
-        if ((mode & 0x04) != 0) {
-            bits |= 1u << 19;
-        }
-        if ((mode & 0x08) != 0) {
-            bits |= 1u << 20;
-        }
-        if ((mode & 0x10) != 0) {
-            bits |= 1u << 21;
-        }
-        if ((mode & 0x20) != 0) {
-            bits |= 1u << 22;
-        }
-        gpu->status = (gpu->status & ~0x007F0000u) | bits;
+        gpu_apply_display_mode(gpu, param & 0xFF);
         break;
     }
     default:

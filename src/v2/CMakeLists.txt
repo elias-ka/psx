@@ -46,6 +46,8 @@ add_library(psx2_base STATIC
     "pch.h"
     "raster.h"
     "raster.cpp"
+    "region.h"
+    "region.cpp"
     "runner.h"
     "runner.cpp"
     "sio0.h"

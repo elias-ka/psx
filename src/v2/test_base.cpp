@@ -1526,6 +1526,85 @@ static void test_disc_position_region() {
     arena_destroy(arena);
 }
 
+static void test_region_from_exe() {
+    u8 header[0x800] = {};
+    Str data((char const*)header, (iz)sizeof(header));
+
+    check(region_from_exe(data, ConsoleRegion::America) == ConsoleRegion::America,
+          "zero-filled exe header falls back to America");
+    check(region_from_exe(data, ConsoleRegion::Japan) == ConsoleRegion::Japan,
+          "zero-filled exe header keeps the fallback");
+
+    Str europe = "Sony Computer Entertainment Inc. for Europe area";
+    mem_copy(header + 0x4C, europe.data, europe.len);
+    check(region_from_exe(data, ConsoleRegion::America) == ConsoleRegion::Europe,
+          "european exe marker");
+
+    mem_set(header + 0x4C, 0, (iz)sizeof(header) - 0x4C);
+    Str japan = "Sony Computer Entertainment Inc. for Japan area";
+    mem_copy(header + 0x4C, japan.data, japan.len);
+    check(region_from_exe(data, ConsoleRegion::America) == ConsoleRegion::Japan,
+          "japanese exe marker");
+
+    mem_set(header + 0x4C, 0, (iz)sizeof(header) - 0x4C);
+    Str america = "Sony Computer Entertainment Inc. for North America area";
+    mem_copy(header + 0x4C, america.data, america.len);
+    check(region_from_exe(data, ConsoleRegion::Europe) == ConsoleRegion::America,
+          "american exe marker");
+
+    // The header text is ASCII; the scan compares case-insensitively.
+    mem_set(header + 0x4C, 0, (iz)sizeof(header) - 0x4C);
+    Str lower = "sony computer entertainment inc. for europe area";
+    mem_copy(header + 0x4C, lower.data, lower.len);
+    check(region_from_exe(data, ConsoleRegion::America) == ConsoleRegion::Europe,
+          "exe marker scan ignores case");
+}
+
+static void test_region_from_bios() {
+    Arena* arena = arena_create(8 << 20);
+    constexpr iz BIOS_SIZE = 512 * 1024;
+    u8* bios = push_array(arena, u8, BIOS_SIZE);
+    mem_zero(bios, BIOS_SIZE);
+    Str data((char const*)bios, BIOS_SIZE);
+
+    check(region_from_bios(data, ConsoleRegion::America) == ConsoleRegion::America,
+          "bios without a version string falls back");
+    check(region_from_bios(str_take_head(data, 0x7FF32), ConsoleRegion::Europe) ==
+              ConsoleRegion::Europe,
+          "short bios keeps the fallback");
+
+    Str europe = "System ROM Version 3.0 01/06/97 E";
+    mem_copy(bios + 0x7FF32, europe.data, europe.len);
+    check(region_from_bios(data, ConsoleRegion::America) == ConsoleRegion::Europe,
+          "european bios version");
+
+    mem_set(bios + 0x7FF32, 0, 0x40);
+    Str america = "System ROM Version 2.2 12/04/95 A";
+    mem_copy(bios + 0x7FF32, america.data, america.len);
+    check(region_from_bios(data, ConsoleRegion::Europe) == ConsoleRegion::America,
+          "american bios version");
+
+    mem_set(bios + 0x7FF32, 0, 0x40);
+    Str japan = "System ROM Version 2.2 12/04/95 J";
+    mem_copy(bios + 0x7FF32, japan.data, japan.len);
+    check(region_from_bios(data, ConsoleRegion::America) == ConsoleRegion::Japan,
+          "japanese bios version");
+
+    mem_set(bios + 0x7FF32, 0, 0x40);
+    Str no_letter = "System ROM Version 1.1 01/22/95";
+    mem_copy(bios + 0x7FF32, no_letter.data, no_letter.len);
+    check(region_from_bios(data, ConsoleRegion::Europe) == ConsoleRegion::Europe,
+          "letter-less bios version keeps the fallback");
+
+    mem_set(bios + 0x7FF32, 0, 0x40);
+    Str masked = "System ROM Version 4.4 03/24/00 ..XXX..";
+    mem_copy(bios + 0x7FF32, masked.data, masked.len);
+    check(region_from_bios(data, ConsoleRegion::Japan) == ConsoleRegion::Japan,
+          "masked bios version keeps the fallback");
+
+    arena_destroy(arena);
+}
+
 static void test_cdrom_registers() {
     Arena* arena = arena_create(64 << 20);
     Disc disc{};
@@ -1717,6 +1796,28 @@ static void test_cdrom_commands() {
         region[i] = (char)cdrom_result(machine);
     }
     check(memcmp(region, "for U/C", 7) == 0, "test 22h region string");
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    machine->cdrom.region = ConsoleRegion::Europe;
+    cdrom_send_param(machine, 0x22);
+    cdrom_send_command(machine, CDROM_CMD_TEST);
+    machine_step(machine);
+    for (u32 i = 0; i < 10; i++) {
+        region[i] = (char)cdrom_result(machine);
+    }
+    check(memcmp(region, "for Europe", 10) == 0, "test 22h european region string");
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    machine->cdrom.region = ConsoleRegion::Japan;
+    cdrom_send_param(machine, 0x22);
+    cdrom_send_command(machine, CDROM_CMD_TEST);
+    machine_step(machine);
+    for (u32 i = 0; i < 9; i++) {
+        region[i] = (char)cdrom_result(machine);
+    }
+    check(memcmp(region, "for Japan", 9) == 0, "test 22h japanese region string");
     cdrom_clear_cause(machine);
     machine_step(machine);
 
@@ -2181,6 +2282,7 @@ static void test_cdrom_getid() {
     disc.region = DiscRegion::America;
     MachineConfig config{};
     config.disc = &disc;
+    config.region = ConsoleRegion::America;
     Machine* machine = machine_create(arena, config);
 
     cdrom_send_command(machine, CDROM_CMD_GETID);
@@ -2201,7 +2303,8 @@ static void test_cdrom_getid() {
     cdrom_clear_cause(machine);
     machine_step(machine);
 
-    machine->cdrom.disc.region = DiscRegion::Europe;
+    machine->region = ConsoleRegion::Europe;
+    machine->cdrom.region = ConsoleRegion::Europe;
     cdrom_send_command(machine, CDROM_CMD_GETID);
     machine_step(machine);
     cdrom_clear_cause(machine);
@@ -2213,7 +2316,8 @@ static void test_cdrom_getid() {
     cdrom_clear_cause(machine);
     machine_step(machine);
 
-    machine->cdrom.disc.region = DiscRegion::Japan;
+    machine->region = ConsoleRegion::Japan;
+    machine->cdrom.region = ConsoleRegion::Japan;
     cdrom_send_command(machine, CDROM_CMD_GETID);
     machine_step(machine);
     cdrom_clear_cause(machine);
@@ -3033,6 +3137,8 @@ int main() {
     test_mdec_dma();
     test_disc_sector();
     test_disc_position_region();
+    test_region_from_exe();
+    test_region_from_bios();
     test_cdrom_registers();
     test_cdrom_causes();
     test_cdrom_inert();
