@@ -57,15 +57,15 @@
 
 ## 6. Integration check
 
-- [ ] 6.1 Build `psx2`, `psx2_dbg`, `psx2_test`, `psx2_test_cpu`, and
+- [x] 6.1 Build `psx2`, `psx2_dbg`, `psx2_test`, `psx2_test_cpu`, and
   `psx2_test_peterlemon`; verify `ctest --test-dir out/build/x64-windows -R psx2
   --output-on-failure` passes.
-- [ ] 6.2 Run `psx2_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt`
+- [x] 6.2 Run `psx2_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt`
   and verify every case passes.
 - [ ] 6.3 Boot Rayman (Europe) from the disc image on `roms/SCPH-102B.BIN` and
   verify the BIOS load completes past the card/pad init and reaches the game's
   first rendered frame; record the trace excerpt.
-- [ ] 6.4 Record the exact commands and responses in
+- [x] 6.4 Record the exact commands and responses in
   `openspec/changes/complete-cdrom/verification.md`.
 
 ## Workflow follow-up
