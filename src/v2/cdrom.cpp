@@ -5,6 +5,67 @@
 // CD-ROM decoder host interface. Register banks and bit layouts follow
 // ps1_docs/cdr/cdromdrive.md ("CDROM Controller I/O Ports").
 
+// Command metadata: parameter counts and pickup class. ps1_docs/cdr/cdromdrive.md,
+// command list and "Command Pickup". A null name marks an unimplemented command.
+enum : u8 {
+    CDROM_PICKUP_NORMAL = 0,
+    CDROM_PICKUP_INIT,
+};
+
+struct CdromCommandInfo {
+    char const* name;
+    u8 min_params;
+    u8 max_params;
+    u8 pickup;
+};
+
+static constexpr CdromCommandInfo CDROM_COMMANDS[0x1F] = {
+    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},              // 00h Sync
+    {"Nop", 0, 0, CDROM_PICKUP_NORMAL},                // 01h
+    {"Setloc", 3, 3, CDROM_PICKUP_NORMAL},             // 02h
+    {"Play", 0, 1, CDROM_PICKUP_NORMAL},               // 03h
+    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},              // 04h Forward
+    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},              // 05h Backward
+    {"ReadN", 0, 0, CDROM_PICKUP_NORMAL},              // 06h
+    {"MotorOn", 0, 0, CDROM_PICKUP_NORMAL},            // 07h
+    {"Stop", 0, 0, CDROM_PICKUP_NORMAL},               // 08h
+    {"Pause", 0, 0, CDROM_PICKUP_NORMAL},              // 09h
+    {"Init", 0, 0, CDROM_PICKUP_INIT},                 // 0Ah
+    {"Mute", 0, 0, CDROM_PICKUP_NORMAL},               // 0Bh
+    {"Demute", 0, 0, CDROM_PICKUP_NORMAL},             // 0Ch
+    {"Setfilter", 2, 2, CDROM_PICKUP_NORMAL},          // 0Dh
+    {"Setmode", 1, 1, CDROM_PICKUP_NORMAL},            // 0Eh
+    {"Getparam", 0, 0, CDROM_PICKUP_NORMAL},           // 0Fh
+    {"GetlocL", 0, 0, CDROM_PICKUP_NORMAL},            // 10h
+    {"GetlocP", 0, 0, CDROM_PICKUP_NORMAL},            // 11h
+    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},              // 12h ReadT
+    {"GetTN", 0, 0, CDROM_PICKUP_NORMAL},              // 13h
+    {"GetTD", 1, 1, CDROM_PICKUP_NORMAL},              // 14h
+    {"SeekL", 0, 0, CDROM_PICKUP_NORMAL},              // 15h
+    {"SeekP", 0, 0, CDROM_PICKUP_NORMAL},              // 16h
+    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},              // 17h SetClock
+    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},              // 18h GetClock
+    {"Test", 1, 16, CDROM_PICKUP_NORMAL},              // 19h
+    {"GetID", 0, 0, CDROM_PICKUP_NORMAL},              // 1Ah
+    {"ReadS", 0, 0, CDROM_PICKUP_NORMAL},              // 1Bh
+    {"Reset", 0, 0, CDROM_PICKUP_NORMAL},              // 1Ch
+    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},              // 1Dh GetQ
+    {"ReadTOC", 0, 0, CDROM_PICKUP_NORMAL},            // 1Eh
+};
+
+static CdromCommandInfo const& cdrom_command_info(u8 command) {
+    static constexpr CdromCommandInfo UNKNOWN = {nullptr, 0, 0, CDROM_PICKUP_NORMAL};
+    return command < 0x1F ? CDROM_COMMANDS[command] : UNKNOWN;
+}
+
+static u32 cdrom_pickup_cycles(Cdrom const* cdrom, CdromCommandInfo const& info) {
+    u32 cycles = info.pickup == CDROM_PICKUP_INIT ? CDROM_INIT_CYCLES : CDROM_COMMAND_CYCLES;
+    if (cdrom->disc.present) {
+        cycles += CDROM_DISC_PICKUP_EXTRA;
+    }
+    return cycles;
+}
+
 static u8 cdrom_hsts(Cdrom const* cdrom) {
     u8 value = (u8)(cdrom->bank & 3u);
     if (cdrom->param_count == 0) {
@@ -96,44 +157,86 @@ u32 cdrom_read(Cdrom* cdrom, u32 offset, u32 width) {
     return value;
 }
 
-[[maybe_unused]] static void cdrom_push_response(Cdrom* cdrom, u8 cause, u8 const* bytes,
-                                                 u8 count) {
-    if (cdrom->pending_count >= CDROM_RESPONSE_QUEUE) {
-        return;
-    }
+[[maybe_unused]] static void cdrom_store_response(CdromResponse* response, u8 cause, u8 const* bytes,
+                                                  u8 count) {
     if (count > CDROM_RESULT_SIZE) {
         count = CDROM_RESULT_SIZE;
     }
-    if (cdrom->trace) {
-        std::print(stderr, "[cd] response irq {}:", cause);
-        for (u8 i = 0; i < count; i++) {
-            std::print(stderr, " {:02x}", bytes[i]);
-        }
-        std::println(stderr);
-    }
-    CdromResponse* response = &cdrom->pending[cdrom->pending_count++];
     response->cause = cause;
     response->count = count;
     mem_copy(response->bytes, bytes, count);
 }
 
+[[maybe_unused]] static void cdrom_push_response(Cdrom* cdrom, u8 cause, u8 const* bytes,
+                                                 u8 count) {
+    if (cdrom->pending_count >= CDROM_RESPONSE_QUEUE) {
+        return;
+    }
+    if (cdrom->trace) {
+        std::print(stderr, "[cd] response irq {}:", cause);
+        for (u8 i = 0; i < count && i < CDROM_RESULT_SIZE; i++) {
+            std::print(stderr, " {:02x}", bytes[i]);
+        }
+        std::println(stderr);
+    }
+    cdrom_store_response(&cdrom->pending[cdrom->pending_count++], cause, bytes, count);
+}
+
+// Drive-generated causes wait in their own queue so they cannot displace a
+// command response. The oldest held cause is dropped when the queue is full.
+static void cdrom_push_drive_cause(Cdrom* cdrom, u8 cause, u8 const* bytes, u8 count) {
+    if (cdrom->trace) {
+        std::print(stderr, "[cd] drive cause irq {}:", cause);
+        for (u8 i = 0; i < count && i < CDROM_RESULT_SIZE; i++) {
+            std::print(stderr, " {:02x}", bytes[i]);
+        }
+        std::println(stderr);
+    }
+    if (cdrom->drive_pending_count >= CDROM_DRIVE_QUEUE) {
+        if (cdrom->trace) {
+            std::println(stderr, "[cd] drive cause queue full, dropping oldest");
+        }
+        mem_move(&cdrom->drive_pending[0], &cdrom->drive_pending[1],
+                 (iz)sizeof(CdromResponse) * (CDROM_DRIVE_QUEUE - 1));
+        cdrom->drive_pending_count = CDROM_DRIVE_QUEUE - 1;
+    }
+    cdrom_store_response(&cdrom->drive_pending[cdrom->drive_pending_count++], cause, bytes, count);
+}
+
 // A queued response becomes visible only when the previous cause is cleared.
+// Command responses win; drive causes wait for the spacing timer.
 static void cdrom_deliver_response(Cdrom* cdrom) {
-    if (cdrom->cause != CDROM_CAUSE_NONE || cdrom->pending_count == 0) {
+    if (cdrom->cause != CDROM_CAUSE_NONE || cdrom->promote_timer != 0) {
         return;
     }
 
-    CdromResponse response = cdrom->pending[0];
-    if (cdrom->pending_count > 1) {
-        mem_move(&cdrom->pending[0], &cdrom->pending[1],
-                 (iz)sizeof(CdromResponse) * (cdrom->pending_count - 1));
+    CdromResponse response;
+    if (cdrom->pending_count > 0) {
+        response = cdrom->pending[0];
+        if (cdrom->pending_count > 1) {
+            mem_move(&cdrom->pending[0], &cdrom->pending[1],
+                     (iz)sizeof(CdromResponse) * (cdrom->pending_count - 1));
+        }
+        cdrom->pending_count--;
+    } else if (cdrom->drive_pending_count > 0) {
+        if (cdrom->interrupt_spacing != 0) {
+            return;
+        }
+        response = cdrom->drive_pending[0];
+        if (cdrom->drive_pending_count > 1) {
+            mem_move(&cdrom->drive_pending[0], &cdrom->drive_pending[1],
+                     (iz)sizeof(CdromResponse) * (cdrom->drive_pending_count - 1));
+        }
+        cdrom->drive_pending_count--;
+    } else {
+        return;
     }
-    cdrom->pending_count--;
 
     cdrom->result_count = response.count;
     cdrom->result_read = 0;
     mem_copy(cdrom->result, response.bytes, response.count);
     cdrom->cause = response.cause;
+    cdrom->interrupt_spacing = CDROM_INTERRUPT_SPACING;
 
     // The Init completion is now visible, so a further Init may run again.
     if (response.cause == CDROM_CAUSE_COMPLETE) {
@@ -166,6 +269,38 @@ static void cdrom_write_hchpctl(Cdrom* cdrom, u8 value) {
     }
 }
 
+static void cdrom_begin_command(Cdrom* cdrom, u8 command) {
+    CdromCommandInfo const& info = cdrom_command_info(command);
+    u32 pickup = cdrom_pickup_cycles(cdrom, info);
+
+    if (cdrom->busy) {
+        // A second command while one is latched: keep the one that needs more
+        // parameters, otherwise the latched command stays and reports the
+        // incorrect-parameter error. Reference emulators use the same rule.
+        CdromCommandInfo const& pending = cdrom_command_info(cdrom->command);
+        bool const replace = info.name == nullptr || pending.name == nullptr ||
+                             info.min_params >= pending.min_params;
+        if (!replace) {
+            if (cdrom->trace) {
+                std::println(stderr, "[cd] drop command {:02x} while {:02x} is pending", command,
+                             cdrom->command);
+            }
+            cdrom->param_count = 0;
+            return;
+        }
+        // The replacement inherits the pickup time the previous command spent.
+        u32 const elapsed = cdrom->command_pickup > cdrom->command_timer
+                                ? cdrom->command_pickup - cdrom->command_timer
+                                : 0;
+        pickup = pickup > elapsed ? pickup - elapsed : 1;
+    }
+
+    cdrom->command = command;
+    cdrom->busy = true;
+    cdrom->command_pickup = pickup;
+    cdrom->command_timer = pickup;
+}
+
 void cdrom_write(Cdrom* cdrom, u32 offset, u32 value, u32 width) {
     DCHECK(cdrom);
     (void)width;
@@ -181,10 +316,7 @@ void cdrom_write(Cdrom* cdrom, u32 offset, u32 value, u32 width) {
         break;
     case 1:
         if (cdrom->bank == 0) { // COMMAND
-            cdrom->command = (u8)data;
-            cdrom->busy = true;
-            cdrom->command_timer =
-                data == CDROM_CMD_INIT ? CDROM_INIT_CYCLES : CDROM_COMMAND_CYCLES;
+            cdrom_begin_command(cdrom, (u8)data);
         } else if (cdrom->bank == 3) { // ATV2 (R->R)
             cdrom->atv[2] = (u8)data;
         }
@@ -301,6 +433,14 @@ static void cdrom_seek_complete(Cdrom* cdrom) {
 }
 
 static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) {
+    CdromCommandInfo const& info = cdrom_command_info(command);
+    if (info.name == nullptr || count < info.min_params || count > info.max_params) {
+        // Unimplemented commands report 40h; a known command with the wrong
+        // parameter count reports 20h.
+        cdrom_error(cdrom, cdrom->stat, info.name == nullptr ? 0x40 : 0x20);
+        return;
+    }
+
     switch (command) {
     case CDROM_CMD_NOP: {
         u8 stat = cdrom->stat;
@@ -308,10 +448,6 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         break;
     }
     case CDROM_CMD_SETLOC: {
-        if (count != 3) {
-            cdrom_error(cdrom, cdrom->stat, 0x20);
-            break;
-        }
         DiscMsf msf{params[0], params[1], params[2]};
         u32 lba = 0;
         if (!disc_msf_to_lba(msf, &lba)) {
@@ -432,7 +568,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         break;
     }
     case CDROM_CMD_GETTD: {
-        if (count != 1 || !disc_bcd_valid(params[0])) {
+        if (!disc_bcd_valid(params[0])) {
             cdrom_error(cdrom, cdrom->stat, 0x10);
             break;
         }
@@ -577,20 +713,12 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         break;
     }
     case CDROM_CMD_SETMODE: {
-        if (count != 1) {
-            cdrom_error(cdrom, cdrom->stat, 0x20);
-            break;
-        }
         cdrom->mode = params[0];
         u8 stat = cdrom->stat;
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
         break;
     }
     case CDROM_CMD_SETFILTER: {
-        if (count != 2) {
-            cdrom_error(cdrom, cdrom->stat, 0x20);
-            break;
-        }
         cdrom->filter_file = params[0];
         cdrom->filter_channel = params[1];
         u8 stat = cdrom->stat;
@@ -616,7 +744,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         break;
     }
     case CDROM_CMD_TEST: {
-        u8 subfunction = count > 0 ? params[0] : 0xFF;
+        u8 subfunction = params[0];
         if (subfunction == 0x20) {
             u8 response[4] = {0x95, 0x07, 0x24, 0xC1};
             cdrom_push_response(cdrom, CDROM_CAUSE_ACK, response, 4);
@@ -673,6 +801,11 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
             return true;
         }
     }
+    for (u8 i = 0; i < cdrom->drive_pending_count; i++) {
+        if (cdrom->drive_pending[i].cause == CDROM_CAUSE_DATA) {
+            return true;
+        }
+    }
     return false;
 }
 
@@ -684,7 +817,7 @@ static void cdrom_deliver_sector(Cdrom* cdrom) {
         cdrom->reading = false;
         cdrom->stat &= (u8)~CDROM_STAT_READING;
         u8 stat = cdrom->stat;
-        cdrom_push_response(cdrom, CDROM_CAUSE_END, &stat, 1);
+        cdrom_push_drive_cause(cdrom, CDROM_CAUSE_END, &stat, 1);
         return;
     }
 
@@ -693,7 +826,7 @@ static void cdrom_deliver_sector(Cdrom* cdrom) {
         cdrom->reading = false;
         cdrom->stat &= (u8)~CDROM_STAT_READING;
         u8 stat = cdrom->stat;
-        cdrom_push_response(cdrom, CDROM_CAUSE_END, &stat, 1);
+        cdrom_push_drive_cause(cdrom, CDROM_CAUSE_END, &stat, 1);
         return;
     }
 
@@ -737,7 +870,7 @@ static void cdrom_deliver_sector(Cdrom* cdrom) {
         return;
     }
     u8 stat = cdrom->stat;
-    cdrom_push_response(cdrom, CDROM_CAUSE_DATA, &stat, 1);
+    cdrom_push_drive_cause(cdrom, CDROM_CAUSE_DATA, &stat, 1);
 }
 
 static s16 cdda_clamp(s32 value) {
@@ -750,7 +883,7 @@ static void cdrom_end_playback(Cdrom* cdrom) {
     cdrom->stat &= (u8)~CDROM_STAT_PLAYING;
     if ((cdrom->mode & 0x02u) != 0) {
         u8 stat = cdrom->stat;
-        cdrom_push_response(cdrom, CDROM_CAUSE_END, &stat, 1);
+        cdrom_push_drive_cause(cdrom, CDROM_CAUSE_END, &stat, 1);
     }
 }
 
@@ -860,8 +993,14 @@ void cdrom_step(Cdrom* cdrom, u32 cycles) {
             cdrom->command_timer = 0;
         }
     }
-    if (cdrom->cause == CDROM_CAUSE_NONE && cdrom->pending_count > 0 &&
-        cdrom->promote_timer == 0) {
+    if (cdrom->interrupt_spacing > 0) {
+        if (cdrom->interrupt_spacing > cycles) {
+            cdrom->interrupt_spacing -= cycles;
+        } else {
+            cdrom->interrupt_spacing = 0;
+        }
+    }
+    if (cdrom->cause == CDROM_CAUSE_NONE && cdrom->promote_timer == 0) {
         cdrom_deliver_response(cdrom);
     }
 
@@ -874,6 +1013,7 @@ void cdrom_step(Cdrom* cdrom, u32 cycles) {
         mem_copy(params, cdrom->param, count);
         cdrom->param_count = 0;
         cdrom->busy = false;
+        cdrom->command_pickup = 0;
         if (cdrom->trace) {
             cdrom_trace_command(command, params, count);
         }

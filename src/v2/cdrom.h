@@ -14,6 +14,7 @@ enum : u32 {
     CDROM_RESULT_SIZE = 16,
     CDROM_DATA_SIZE = DISC_DATA_WINDOW_SIZE,
     CDROM_RESPONSE_QUEUE = 8,
+    CDROM_DRIVE_QUEUE = 4,
     CDROM_SECTOR_CYCLES = 451584, // 33.8688 MHz / 75 sectors per second
     CDROM_SEEK_CYCLES = 30000,
     CDROM_PROMOTE_CYCLES = 2000,
@@ -21,6 +22,12 @@ enum : u32 {
     // "Command Pickup" and the Init timing table.
     CDROM_COMMAND_CYCLES = 50401, // ~1.5 ms
     CDROM_INIT_CYCLES = 81102,    // ~2.4 ms
+    // Reference emulators measure a pickup about 1.67x longer with a disc
+    // mounted; ps1_docs does not fix the difference.
+    CDROM_DISC_PICKUP_EXTRA = 33600,
+    // A drive-generated cause waits this long after the previous response; the
+    // exact value comes from reference emulator measurements.
+    CDROM_INTERRUPT_SPACING = 1000,
 };
 
 enum : u8 {
@@ -93,6 +100,9 @@ struct Cdrom {
     u8 command;
     bool busy;
     u32 command_timer;
+    // Total pickup for the latched command, so a replacement can inherit the
+    // part that has already elapsed.
+    u32 command_pickup;
     u8 param[CDROM_PARAM_SIZE];
     u8 param_count;
 
@@ -103,7 +113,12 @@ struct Cdrom {
     u8 cause;
     CdromResponse pending[CDROM_RESPONSE_QUEUE];
     u8 pending_count;
+    // Drive-generated causes (data ready, end, error) wait separately so they
+    // cannot displace a command response.
+    CdromResponse drive_pending[CDROM_DRIVE_QUEUE];
+    u8 drive_pending_count;
     u32 promote_timer;
+    u32 interrupt_spacing;
 
     u8 hintmsk;
     u8 hchpctl;
