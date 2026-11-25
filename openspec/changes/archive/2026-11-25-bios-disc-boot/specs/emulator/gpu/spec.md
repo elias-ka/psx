@@ -31,6 +31,22 @@ per field and SHALL NOT repeat within the same field.
 
 ## MODIFIED Requirements
 
+### Requirement: Frontend presents on frame boundaries
+
+The frontend SHALL present one frame per frame boundary and SHALL NOT wait for
+a VBlank request to present. An out-of-range `Y2` SHALL NOT stop the frontend
+from presenting the current VRAM contents.
+
+#### Scenario: Out-of-range Y2 still presents
+
+- **WHEN** `Y2` is outside the field length and the scanline wraps
+- **THEN** the frontend presents the current display frame
+
+#### Scenario: VBlank suppression is independent
+
+- **WHEN** `Y2` is outside the field length
+- **THEN** IRQ0 is still requested while frames continue to present
+
 ### Requirement: GPUSTAT bit 31 follows the scanline field state
 
 The GPU SHALL report GPUSTAT bit 31 from the active scanline: alternating per
