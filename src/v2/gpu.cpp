@@ -191,8 +191,11 @@ static u32 gpu_field_lines_for(Gpu const* gpu, bool long_field) {
 static bool gpu_in_vblank(Gpu const* gpu) {
     u32 y1 = gpu->display_v_start;
     u32 y2 = gpu->display_v_end;
+    // A Y2 past the field end suppresses the hardware VBlank IRQ, but software
+    // that programs an out-of-field display area still needs the field-boundary
+    // interrupt to advance its VSync counter. Clamp instead of suppressing.
     if (y2 >= gpu->field_lines) {
-        return false;
+        y2 = gpu->field_lines - 1;
     }
     if (y1 < y2) {
         return gpu->scanline >= y2 || gpu->scanline < y1;
@@ -212,7 +215,12 @@ static void gpu_update_field_status(Gpu* gpu) {
         bit31 = gpu->long_field && displayed ? 1u : 0u;
         bit13 = gpu->long_field ? 1u : 0u;
     } else {
-        bit31 = displayed ? (gpu->scanline & 1u) : 0u;
+        // The scanout row advances with every line from the top of the active
+        // picture, not only inside Y1..Y2. Software polls this bit to detect a
+        // new line even when it programs an out-of-field display area.
+        // ps1_docs/gpu/status-register.md, bit 31.
+        u32 visible_lines = (gpu->status & (1u << 20)) != 0 ? 256u : 240u;
+        bit31 = gpu->scanline < visible_lines ? (gpu->scanline & 1u) : 0u;
         bit13 = 1;
     }
 

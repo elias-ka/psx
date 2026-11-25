@@ -17,6 +17,10 @@ enum : u32 {
     CDROM_SECTOR_CYCLES = 451584, // 33.8688 MHz / 75 sectors per second
     CDROM_SEEK_CYCLES = 30000,
     CDROM_PROMOTE_CYCLES = 2000,
+    // Command pickup is not instantaneous. ps1_docs/cdr/cdromdrive.md,
+    // "Command Pickup" and the Init timing table.
+    CDROM_COMMAND_CYCLES = 50401, // ~1.5 ms
+    CDROM_INIT_CYCLES = 81102,    // ~2.4 ms
 };
 
 enum : u8 {
@@ -46,6 +50,7 @@ enum : u8 {
     CDROM_CMD_GETID = 0x1A,
     CDROM_CMD_READS = 0x1B,
     CDROM_CMD_RESET = 0x1C,
+    CDROM_CMD_READTOC = 0x1E,
 };
 
 // ps1_docs/cdr/cdromdrive.md, HINTSTS bits 0-2.
@@ -87,6 +92,7 @@ struct Cdrom {
     u8 bank;
     u8 command;
     bool busy;
+    u32 command_timer;
     u8 param[CDROM_PARAM_SIZE];
     u8 param_count;
 

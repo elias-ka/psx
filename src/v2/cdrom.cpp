@@ -183,6 +183,8 @@ void cdrom_write(Cdrom* cdrom, u32 offset, u32 value, u32 width) {
         if (cdrom->bank == 0) { // COMMAND
             cdrom->command = (u8)data;
             cdrom->busy = true;
+            cdrom->command_timer =
+                data == CDROM_CMD_INIT ? CDROM_INIT_CYCLES : CDROM_COMMAND_CYCLES;
         } else if (cdrom->bank == 3) { // ATV2 (R->R)
             cdrom->atv[2] = (u8)data;
         }
@@ -557,6 +559,23 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
         break;
     }
+    case CDROM_CMD_READTOC: {
+        // Reread the current session's TOC without a reset. The command returns
+        // only status; GetTN/GetTD supply the table itself.
+        // ps1_docs/cdr/cdromdrive.md, ReadTOC.
+        cdrom->reading = false;
+        cdrom->playing = false;
+        cdrom->seeking = false;
+        cdrom->read_after_seek = false;
+        cdrom->sector_timer = 0;
+        cdrom->stat =
+            (u8)((cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
+                 CDROM_STAT_MOTOR);
+        u8 stat = cdrom->stat;
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
+        cdrom_push_response(cdrom, CDROM_CAUSE_COMPLETE, &stat, 1);
+        break;
+    }
     case CDROM_CMD_SETMODE: {
         if (count != 1) {
             cdrom_error(cdrom, cdrom->stat, 0x20);
@@ -801,6 +820,7 @@ static char const* cdrom_command_name(u8 command) {
     case CDROM_CMD_GETID: return "GetID";
     case CDROM_CMD_READS: return "ReadS";
     case CDROM_CMD_RESET: return "Reset";
+    case CDROM_CMD_READTOC: return "ReadTOC";
     default: return "unknown";
     }
 }
@@ -833,6 +853,13 @@ void cdrom_step(Cdrom* cdrom, u32 cycles) {
             cdrom->promote_timer = 0;
         }
     }
+    if (cdrom->command_timer > 0) {
+        if (cdrom->command_timer > cycles) {
+            cdrom->command_timer -= cycles;
+        } else {
+            cdrom->command_timer = 0;
+        }
+    }
     if (cdrom->cause == CDROM_CAUSE_NONE && cdrom->pending_count > 0 &&
         cdrom->promote_timer == 0) {
         cdrom_deliver_response(cdrom);
@@ -840,7 +867,7 @@ void cdrom_step(Cdrom* cdrom, u32 cycles) {
 
     // The HC05 takes a command only when no cause is visible; a command
     // written in the meantime waits. ps1_docs/cdr/cdromdrive-overview.md
-    if (cdrom->busy && cdrom->cause == CDROM_CAUSE_NONE) {
+    if (cdrom->busy && cdrom->cause == CDROM_CAUSE_NONE && cdrom->command_timer == 0) {
         u8 command = cdrom->command;
         u8 count = cdrom->param_count;
         u8 params[CDROM_PARAM_SIZE];
