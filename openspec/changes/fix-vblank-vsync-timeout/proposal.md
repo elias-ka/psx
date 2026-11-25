@@ -2,23 +2,20 @@
 
 ## Why
 
-Rayman (Europe) on a headless NTSC BIOS (`SCPH1001.BIN`) reaches the game but
-then spams `VSync: timeout`. Debugging with `psx2_dbg` shows the BIOS VSync
-counter at `0x80079D9C` never advances, the BIOS VBlank handler at `0x8005A5BC`
-never runs, and the pad/card interrupt path repeatedly acknowledges IRQ0 while
-IRQ7 is being re-requested.
+Rayman (Europe) on a headless NTSC BIOS (`SCPH1001.BIN`) reaches the game and
+then spams `VSync: timeout`. Debugging with `psx2_dbg` found two separate
+defects. This change fixes the first: an `I_STAT` acknowledge could complete an
+SIO0 transfer and re-raise IRQ7 from inside the interrupt-controller write.
 
-The immediate defect is in the SIO0/interrupt-controller interaction:
-`machine_interrupts_write` calls `sio0_complete_at_ack` when software
-acknowledges IRQ7. That completes an in-flight transfer and raises IRQ7 again
-from inside the `I_STAT` acknowledge. The SIO0 specification already requires
-that acknowledging the interrupt controller does not change device state. The
-re-requested pad interrupt keeps the pad/card handler active and the BIOS VBlank
-handler never maintains the kernel VSync counter.
+`machine_interrupts_write` called `sio0_complete_at_ack` when software
+acknowledged IRQ7. That completed an in-flight transfer and raised IRQ7 again
+from the acknowledge, violating the SIO0 contract that acknowledging the
+interrupt controller does not change device state. The SIO0 transfer already
+has its own deferred completion in `sio0_step`.
 
-The PAL BIOS (`SCPH5502.BIN`) fails earlier with a Reserved Instruction at
-`0x8005A2F4` and then hangs in A0(40h) `SystemErrorUnresolvedException`. That is
-a separate boot defect and is explicitly out of scope here.
+The remaining VBlank event-dispatch defect is captured separately in
+`fix-vblank-event-dispatch`; this change intentionally does not claim to fix
+the `VSync: timeout` symptom by itself.
 
 ## What Changes
 
@@ -27,14 +24,11 @@ a separate boot defect and is explicitly out of scope here.
 - Make SIO0 transfer completion and IRQ7 edges device-timed: a transfer
   completes through `sio0_step` after its deferred delay, and an `I_STAT`
   acknowledge never completes a transfer or raises IRQ7 by itself.
-- Adjust the SIO0 deferred response delay only if needed to keep the firmware's
-  response observable after its stale-interrupt acknowledge and before its
-  `/ACK` timeout.
-- Add bounded IRQ/SIO0 trace evidence to the existing debug trace so the
-  no-re-raise behavior and IRQ0 delivery can be verified with `psx2_dbg`.
-- Validate that a Rayman (Europe) boot no longer emits `VSync: timeout`, that
-  the BIOS VBlank handler increments the kernel VSync counter once per field,
-  and that existing CPU/GPU/SPU test ROMs still pass.
+- Add `trace device --limit N` and cycle stamps so a filtered IRQ/SIO0 trace
+  fits the 16 KiB response cap and the acknowledge/completion timing is
+  visible.
+- Verify the SIO0 pad poll still completes with the deferred delay and that
+  existing CPU/GPU/SPU test ROMs still pass.
 
 ## Capabilities
 
@@ -55,11 +49,11 @@ None.
 
 - `src/v2/machine.cpp`: remove the `sio0_complete_at_ack` call and IRQ7
   re-raise from `machine_interrupts_write`.
-- `src/v2/sio0.cpp` / `src/v2/sio0.h`: remove or retire
-  `sio0_complete_at_ack`; keep completion in `sio0_step`; tune the deferred
-  delay only if the firmware window requires it.
-- `src/v2/debug_server.cpp` / `docs/agent-debugging.md`: document the bounded
-  IRQ/SIO0 trace used for validation.
+- `src/v2/sio0.cpp` / `src/v2/sio0.h`: remove `sio0_complete_at_ack`; keep
+  completion in `sio0_step`.
+- `src/v2/debug_server.cpp` / `src/v2/agent_protocol.cpp` /
+  `docs/agent-debugging.md`: bounded device trace and cycle stamps.
 - `psx2_test` and the CPU/PeterLemon/GPU/SPU ROM suites: regression coverage.
-- Out of scope: the SCPH5502 Reserved Instruction / A0(40h) boot failure, GPU
-  VBlank timing, LLDB behavior, and any game-specific boot shim.
+- Out of scope: VBlank event dispatch and the `VSync: timeout` symptom
+  (`fix-vblank-event-dispatch`), the SCPH5502 Reserved Instruction / A0(40h)
+  boot failure, GPU VBlank timing, LLDB behavior, and game-specific shims.

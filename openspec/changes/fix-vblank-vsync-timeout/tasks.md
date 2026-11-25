@@ -15,24 +15,23 @@
 ## 3. Keep the deferred response inside the firmware window
 
 - [x] 3.1 Measure the BIOS acknowledge and SIO0 completion times with the trace; verify the received byte and `/ACK` remain visible after the stale-interrupt acknowledge and before the `/ACK` timeout.
-- [x] 3.2 If the window is missed, adjust `SIO0_TRANSFER_CYCLES` or add an SIO0-owned stale-ack timer; verify the pad driver completes a poll without a timeout and document the chosen timing in `design.md`.
+- [x] 3.2 If the window is missed, adjust `SIO0_TRANSFER_CYCLES` or add an SIO0-owned stale-ack timer; no adjustment was needed because the measured poll completed with the existing delay.
 - [x] 3.3 Verify an `I_STAT` bit-7 acknowledge leaves `transfer_active` true until the deferred completion; verify with a trace or a live `fields sio0` query.
 
-## 4. Validate the VBlank/VSync path
+## 4. Verify the SIO0 poll and isolate the remaining VBlank failure
 
-- [ ] 4.1 Boot Rayman (Europe) on `SCPH1001.BIN` through the real disc path and verify no `VSync: timeout` appears after the game starts, and `read 0x80079D9C 4` advances once per field.
-- [ ] 4.2 Break at the BIOS VBlank handler increment (`0x8005A5E0`) and verify it is reached each field while the game is running.
-- [x] 4.3 If the IRQ storm is gone but the VBlank handler still does not run, stop this change and capture a separate follow-up for VBlank event delivery; record the evidence in a change note.
+- [x] 4.1 Break at the pad poll's `I_STAT` read (`0x45E4`) and verify `I_STAT=0x81`, `sio0.irq=1`, `sio0.ack_level=1`, and pad phase 1; this confirms the SIO0 poll completes without the acknowledge hook.
+- [x] 4.2 Confirm the remaining failure is VBlank event dispatch: the BIOS VBlank handler `0x8005A5E0` is not reached, the counter at `0x80079D9C` stays zero, and the guest waits in the BIOS pad-init loop at `0xBFC09188..0xBFC091B0`; record the evidence in `follow-up.md` and `fix-vblank-event-dispatch`.
 
 ## 5. Regression and documentation
 
 - [x] 5.1 Build `psx2`, `psx2_dbg`, `psx2_test`, `psx2_test_cpu`, and `psx2_test_peterlemon`; verify `ctest --test-dir out/build/x64-windows -R psx2 --output-on-failure` passes.
 - [x] 5.2 Run `psx2_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt`; verify all cases pass.
-- [ ] 5.3 Verify the pad driver and controller protocol still work: run the BIOS/controller ROM or a headless Rayman boot and confirm the pad poll completes without an SIO0 timeout.
-- [x] 5.4 Document the bounded `trace device --limit` usage in `docs/agent-debugging.md`; verify the documented command runs as written.
-- [ ] 5.5 Record the exact Rayman commands and responses in `openspec/changes/fix-vblank-vsync-timeout/verification.md`; verify the recorded `trace device` output shows no IRQ7 re-raise from the acknowledge and a non-zero VSync counter.
+- [x] 5.3 Document the bounded `trace device --limit` usage and cycle stamps in `docs/agent-debugging.md`; verify the documented command runs as written.
+- [x] 5.4 Record the SIO0 acknowledge/completion trace and the remaining VBlank evidence in `verification.md`; verify the SIO0 trace shows the transfer completing after the acknowledge and the follow-up records the zero VSync counter.
 
 ## Workflow follow-up
 
-- Archive the change after the project's review requirements are satisfied.
+- Archive this SIO0 acknowledge change after review.
+- Continue the VBlank failure in `fix-vblank-event-dispatch`.
 - Sync the updated `emulator/interrupts` and `emulator/sio0` specs during archive.

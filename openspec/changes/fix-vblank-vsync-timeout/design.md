@@ -29,16 +29,17 @@ See `proposal.md` - Why. The relevant current state:
   `sio0_step`.
 - Keep the firmware's received byte and `/ACK` observable inside its existing
   wait window.
-- Verify the Rayman VSync timeout disappears and the BIOS VBlank handler
-  advances the kernel VSync counter.
+- Verify the SIO0 pad poll completes and the controller contract holds; leave
+  the separate VBlank event-dispatch failure to `fix-vblank-event-dispatch`.
 - Leave the emulator's arena model and data layout unchanged.
 
 **Non-Goals:**
 
+- Fixing VBlank event dispatch or the `VSync: timeout` symptom itself
+  (`fix-vblank-event-dispatch`).
 - Fixing the SCPH5502 Reserved Instruction / A0(40h) boot failure.
 - Changing GPU VBlank timing, event delivery, or the BIOS scheduler.
 - Adding a game-specific boot shim or writing BIOS kernel variables.
-- Rewriting SIO0 as a cycle-accurate serial shifter.
 
 ## Decisions
 
