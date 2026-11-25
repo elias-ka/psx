@@ -1,85 +1,104 @@
 # Design
 
-## Context
+## Outcome
 
-See `proposal.md` - Why. Current evidence from the PAL BIOS:
+The PAL fault comes from the ROM image, not from the emulator. `roms/SCPH5502.BIN`
+is the known-bad SCPH-5502 dump:
 
-- `SCPH5502.BIN` hangs after `KERNEL SETUP!`; a BIOS-only boot also hangs, so
-  this is not Rayman-specific.
-- The boot copies roughly 333 KiB from `0xBFC2E8FD` to `0x800468FD` using a
-  byte `lbu`/`sb` loop. The copy is slow but progresses.
-- At about 95M cycles the PC reaches the low-RAM A0 dispatcher and then
-  `0x8005A2F4`, which is data in the relocated kernel.
-- CP0 reads `CAUSE=0x28` (Reserved Instruction) and `EPC=0x8005A2F4`.
-- The A0 table entry at `0x300` is `0xBFC0D8E0`, the A0(0x40) stub, so A0(40h)
-  self-jumps and hangs.
-- `SCPH1001.BIN` gets past this point, so the difference is PAL-BIOS-specific.
+| Image | MD5 | CRC32 | Status |
+| --- | --- | --- | --- |
+| `roms/SCPH5502.BIN` | `e56ec1b027e2fe8a49217d9678f7f6bb` | `4d9e7c86` | bad dump, TOSEC `ps-30e [b]` |
+| Genuine SCPH-5502 | `32736f17079d0b2b7024407c39bd3050` | `d786f0b9` | reference image |
 
-## Goals / Non-Goals
+TOSEC records the bad image as
+`Sony PlayStation SCPH-5502 & SCPH-5552 BIOS v3.0 (1997-01-06)(Sony)[b].bin`, and
+`psx-bios-package` lists `e56ec1b0...` in its `CORRUPT_ROMS` map against the
+reference hash.
 
-**Goals:**
+The boot half of the bad image is intact, which is why it prints
+`PS-X Realtime Kernel Ver.2.5` and `KERNEL SETUP!` and performs the shell copy.
+The shell half is overwritten with unrelated 16-bit DOS code, so the first shell
+call lands in that garbage, raises a reserved instruction, and reaches the A0(40h)
+self-jump.
 
-- Identify whether the first fault is caused by incorrect relocation, a bad
-  function pointer/jump, or CPU exception/instruction-fetch behavior.
-- Record the faulting word, its BIOS source, the caller/return path, and the A0
-  table state before the fault.
-- Fix the confirmed emulator behavior so `SCPH5502.BIN` reaches at least the
-  shell and Rayman PAL progresses.
-- Keep exception reporting faithful: EPC and BD must describe the executed
-  instruction, not the A0 handler.
+No emulator change is required: the CPU executes exactly what the ROM supplies,
+and the EPC/`CAUSE` values were already correct.
 
-**Non-Goals:**
+Evidence is recorded in `verification.md`. A genuine PAL BIOS (`SCPH-102B.BIN`,
+MD5 `de93caec13d1a141a40a79f5c86168d6`) boots the shell, reads `SYSTEM.CNF`,
+loads `SLES_000.49`, and starts Rayman, so the PAL path itself is sound.
 
-- Patching BIOS memory, skipping the RI exception, or special-casing
-  `SCPH5502.BIN`.
-- The NTSC card-init/VBlank investigations, GPU timing, or LLDB behavior.
-- Cycle-accurate BIOS relocation timing.
+## What the boot actually does
+
+- The boot code at `0xBFC06FF0` copies the shell image with `jal 0xBFC02B50`
+  (`memcpy`, byte `lbu`/`sb` loop): destination `0x80030000`, source
+  `0xBFC18000`, length `0x67FF0` (`lui`/`ori` immediates at `0xBFC06FFC`..
+  `0xBFC07010`).
+- The copy is a plain linear image, which is why
+  `0x800468FD..0x80098000` equals `0xBFC2E8FD..0xBFC7FFF0` byte for byte. The
+  earlier "333 KiB at `0xBFC2E8FD`" observation is the tail of this one copy, not
+  a separate relocation with a different base; the delta is `0x80018000` in both
+  cases.
+- After the copy the boot code flushes the cache (`0xBFC01920` mirrored-entry
+  trick, `0xFFFE0130` cache control `0x1E988`) and calls `0x80030000` with
+  `jalr` at `0xBFC07024`.
+- The shell stub calls its kernel entries. In `SCPH5502.BIN` that is
+  `jal 0x8005A2F0` at `0x80030008`; the same stub calls `0x80068D00` in
+  `SCPH-102B.BIN` and `0x8005A8D0` in `SCPH1001.BIN`, and both of those land in
+  MIPS code.
+
+## Corrupt region
+
+`0x8005A2F0` maps to ROM `0xBFC422F0`. That ROM offset holds 16-bit x86 code
+(`89 46 FC`, `83 3E DE 53 00`, `CD 2F`, `C8/ENTER`, `C9/LEAVE`, `CB/RETF`, far
+calls), not MIPS. Measuring the fraction of words with a plausible MIPS opcode
+per 4 KiB shows the damage:
+
+- Boot region `0x0..0x18000`: about 99% plausible.
+- Shell image `0x18000..0x40000`: about 99% plausible.
+- Shell image `0x40000..0x80000`: about 12-70% plausible, i.e. overwritten.
+
+So the dump is a partially corrupted image, not a revision difference.
 
 ## Decisions
 
-### Reproduce and snapshot the first fault
+### Treat the fault as data, not as a CPU defect
 
-Boot `SCPH5502.BIN` with `--debug-json 0 --debug-wait`, run in bounded chunks,
-and stop at the first `0x8005A2F4` execution or the A0 dispatcher. Read CP0,
-the A0 table, the stack/return addresses, and the guard words around the fault.
+The faulting word `0x0053DE3E` at `0x8005A2F4` is an undefined SPECIAL function.
+The preceding word at `0x8005A2F0` is a valid `lb`, so the PC genuinely falls
+through into the garbage. `CAUSE=0x28` (RI) and `EPC=0x8005A2F4` describe the
+executed instruction correctly.
 
-Alternative: infer the fault from the final A0 hang. Rejected - the A0(40h)
-path is intentional and hides the original fault.
+Alternative: change exception entry so EPC names a caller or return address.
+Rejected - it would hide the real fault and contradicts the CPU spec.
 
-### Distinguish relocation corruption from a bad jump
+### Compare against a genuine same-region BIOS
 
-Compare `0x800468FD..0x80098000` with the BIOS source range
-`0xBFC2E8FD..0xBFC80000`. If the bytes match, the copy is correct and the
-defect is in the jump/pointer or CPU execution. If they differ, fix the
-BIOS-to-RAM copy or bus path.
+`SCPH-102B.BIN` (PAL, System ROM 4.5) is used as the working reference. It boots,
+reaches the shell, and starts Rayman, which shows the PAL boot path and the shell
+copy are implemented correctly.
 
-### Keep the fix at the observed behavior
+Alternative: patch the bad image or special-case its hash. Rejected - the
+emulator must not patch ROM or BIOS memory.
 
-If the trace shows a CPU instruction or exception-entry bug, fix that in the
-CPU. If it shows a corrupted function pointer from a device or memory access,
-fix that path. Do not write the A0 table, the VSync counter, or card status
-words.
+### Keep the follow-on bug separate
 
-### Bounded tracing
-
-Use the existing `trace hits`, breakpoints, and device traces. The PAL boot is
-long; run in bounded chunks and snapshot the exact fault rather than tracing the
-whole boot.
+With a genuine PAL BIOS, Rayman reaches the game and then prints the existing
+`VSync: timeout` loop. That is the already-captured
+`fix-vblank-event-dispatch` / `fix-card-pad-init` work, not a PAL BIOS issue, and
+is not changed here.
 
 ## Risks / Trade-offs
 
-- **The fault is guest/BIOS behavior** -> Record the compatibility limitation
-  and pause rather than adding a BIOS shim.
-- **The relocated copy is correct but the jump target is data on real hardware
-  too** -> Re-check the BIOS version/region and the A0 table patch path before
-  changing the CPU.
-- **A CPU fix changes exception timing** -> Rerun the CPU/PeterLemon/GPU/SPU
-  suites and the SCPH1001 boot.
-- **Long PAL boot** -> Use bounded chunks and snapshots; avoid full trace
-  capture across the 95M-cycle copy.
+- **Bad dump is the only copy available** -> The PAL end-to-end gate cannot pass
+  until a reference `32736f17...` image is supplied. The change records the
+  evidence so the failure is not mistaken for an emulator defect.
+- **Hash checks are host-side** -> Do not add the corruption evidence to the
+  emulator core or to per-access paths.
+- **Region behaviour differs between 5502 and 102B** -> Verify with `SCPH-102B`
+  rather than assuming the shell layout matches `SCPH1001`.
 
 ## Open Questions
 
-The first fault's cause is unresolved by design and is the first implementation
-task. The task breakdown covers both relocation corruption and CPU/exception
-fault paths.
+None for this change. Rayman's `VSync: timeout` under a genuine PAL BIOS is
+tracked by `fix-vblank-event-dispatch`.
