@@ -2,9 +2,9 @@
 
 ## 1. Trace the card/pad init loop
 
-- [ ] 1.1 Break at `0xBFC09144` and `0xBFC09188`, read `ra`/arguments, and identify the calling BIOS function and the status word the loop expects.
-- [ ] 1.2 Trace SIO0 writes/status reads for address `81h` on both ports; verify the inserted card and empty slot produce the documented `/ACK` behavior and inspect the memory-card phase state.
-- [ ] 1.3 Identify the root cause and record it in `design.md` or a change note; verify the conclusion is supported by the trace and `ps1_docs/kernelbios/memory-card-functions.md` plus `ps1_docs/sio/controllersandmemorycards/memory-card-read-write-commands.md`.
+- [x] 1.1 Break at `0xBFC09144` and `0xBFC09188`, read `ra`/arguments, and identify the calling BIOS function and the status word the loop expects.
+- [x] 1.2 Trace SIO0 writes/status reads for address `81h` on both ports; verify the inserted card and empty slot produce the documented `/ACK` behavior and inspect the memory-card phase state.
+- [x] 1.3 Identify the root cause and record it in `design.md` or a change note; verify the conclusion is supported by the trace and `ps1_docs/kernelbios/memory-card-functions.md` plus `ps1_docs/sio/controllersandmemorycards/memory-card-read-write-commands.md`.
 
 ## 2. Fix the initialization
 
