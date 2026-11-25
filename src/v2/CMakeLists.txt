@@ -99,6 +99,19 @@ psx2_set_compile_options(psx2_base)
 # and platform headers so editing a device header does not rebuild every TU.
 target_precompile_headers(psx2_base PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/pch.h")
 
+# Developer check, not part of the default build: regenerate the debug state
+# schema into a temporary file and compare it with the committed output.
+find_program(PSX_DEBUG_PYTHON NAMES python python3)
+find_program(PSX_DEBUG_CLANGXX NAMES clang++)
+if(PSX_DEBUG_PYTHON AND PSX_DEBUG_CLANGXX)
+    add_custom_target(psx2_debug_state_check
+        COMMAND "${PSX_DEBUG_PYTHON}" "${CMAKE_SOURCE_DIR}/tools/gen_debug_state.py"
+                --check --clang "${PSX_DEBUG_CLANGXX}"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        COMMENT "Checking generated debug state schema"
+    )
+endif()
+
 add_executable(psx2
     "main.cpp"
     "frontend_sdl.h"

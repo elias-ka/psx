@@ -3495,6 +3495,77 @@ static void test_debug_state_snapshots() {
     arena_destroy(arena);
 }
 
+static void test_debug_state_integration() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    DebugState* state = debug_state_create(arena, machine);
+
+    machine->device_cycles = 11;
+    machine->bus.bios_cycles = 33;
+    machine->cache.block_count = 9;
+    machine->cpu.pc = 0x00100000;
+    machine->gpu.status = 0x12345678;
+    machine->timers.channel[0].counter = 0x1111;
+    machine->dma.channel[0].madr = 0x1F800000;
+    machine->interrupts.mask = 0x00000003;
+    machine->spu.voice[0].pitch_reg = 0x2222;
+    machine->cdrom.position_lba = 0x3333;
+    machine->mdec.output_bytes = 0x4444;
+    machine->sio0.port[0].pad.buttons = 0xFFFE;
+    machine->cdrom.disc.track_count = 1;
+    machine->cpu.gte.flag = 0x5555;
+    debug_state_invalidate(state);
+
+    DebugFieldView view = {};
+    struct Check {
+        Str path;
+        u64 expected;
+        u32 size;
+    } checks[] = {
+        {"machine.device_cycles", 11, 4},
+        {"bus.bios_cycles", 33, 1},
+        {"cache.block_count", 9, 4},
+        {"cpu.pc", 0x00100000, 4},
+        {"gpu.status", 0x12345678, 4},
+        {"timers.channel[0].counter", 0x1111, 2},
+        {"dma.channel[0].madr", 0x1F800000, 4},
+        {"interrupts.mask", 0x00000003, 4},
+        {"spu.voice[0].pitch_reg", 0x2222, 2},
+        {"cdrom.position_lba", 0x3333, 4},
+        {"mdec.output_bytes", 0x4444, 8},
+        {"sio0.port[0].pad.buttons", 0xFFFE, 2},
+        {"disc.track_count", 1, 8},
+        {"gte.flag", 0x5555, 4},
+    };
+    for (Check const& check_item : checks) {
+        check(debug_state_get(state, check_item.path, &view), "integration field path");
+        check(view.data != nullptr && view.size == check_item.size, "integration field size");
+        u64 value = 0;
+        std::memcpy(&value, view.data, view.size);
+        check(value == check_item.expected, "integration field value");
+    }
+
+    bus_write32(&machine->bus, 0x00100000, 0);
+    machine->cpu.pc = 0x00100000;
+    machine->cpu.next_pc = 0x00100004;
+    machine->cpu.current_pc = 0x00100000;
+    machine->cpu.delay_next = false;
+    machine->cpu.in_delay_slot = false;
+    machine->cpu.pending_load.valid = false;
+    machine->cpu.exception_taken = false;
+    machine_step(machine);
+    debug_state_invalidate(state);
+
+    check(debug_state_get(state, "cpu.pc", &view), "stepped cpu pc path");
+    check(view.data && *(u32 const*)view.data == 0x00100004, "stepped cpu pc value");
+    check(debug_state_get(state, "cpu.cycles_total", &view), "stepped cycle path");
+    check(view.data && *(u64 const*)view.data > 0, "stepped cycle value");
+    check(debug_state_get(state, "spu.voice[0].pitch_reg", &view), "stepped spu path");
+    check(view.data && *(u16 const*)view.data == 0x2222, "stepped spu value");
+
+    arena_destroy(arena);
+}
+
 static void test_debug_state_passive() {
     Arena* arena = arena_create(64 << 20);
     Machine* machine = machine_create(arena, MachineConfig{});
@@ -3708,6 +3779,7 @@ int main() {
     test_debug_state_exclusions();
     test_debug_state_snapshots();
     test_debug_state_passive();
+    test_debug_state_integration();
     test_debug_state();
     std::println("psx2_base: ok");
     return 0;

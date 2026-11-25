@@ -24,10 +24,10 @@
 
 ## 4. Completeness, documentation, and integration
 
-- [ ] 4.1 Wire the generator `--check` into the developer checks and add a completeness test that fails when a struct field is added without regeneration or a pointer is missing from the exclusion manifest. Verify both failure modes intentionally.
-- [ ] 4.2 Write `docs/debug-state.md` with the region map, field-path syntax, categories, snapshot/diff workflow, pointer exclusion policy, and the generated-schema regeneration command. Verify every documented path and address against a test harness.
-- [ ] 4.3 Add a short integration harness that reads one field per subsystem through the public state API and compares it with the live struct. Verify it passes for a freshly created machine and after a stepped machine.
-- [ ] 4.4 Build and test with `cmake --build --preset x64-windows-rel --target psx2 psx2_test` and `ctest --test-dir out/build/x64-windows -R psx2 --output-on-failure`. Verify all pass and that a normal run without a debug client is unchanged.
+- [x] 4.1 Wire the generator `--check` into the developer checks and add a completeness test that fails when a struct field is added without regeneration or a pointer is missing from the exclusion manifest. Verify both failure modes intentionally.
+- [x] 4.2 Write `docs/debug-state.md` with the region map, field-path syntax, categories, snapshot/diff workflow, pointer exclusion policy, and the generated-schema regeneration command. Verify every documented path and address against a test harness.
+- [x] 4.3 Add a short integration harness that reads one field per subsystem through the public state API and compares it with the live struct. Verify it passes for a freshly created machine and after a stepped machine.
+- [x] 4.4 Build and test with `cmake --build --preset x64-windows-rel --target psx2 psx2_test` and `ctest --test-dir out/build/x64-windows -R psx2 --output-on-failure`. Verify all pass and that a normal run without a debug client is unchanged.
 
 ## Workflow follow-up
 
