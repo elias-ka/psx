@@ -29,7 +29,6 @@ card-model defect.
 
 ## Recommendation
 
-Stop forcing the card-init path on the NTSC BIOS. Capture a separate
-`fix-pal-bios-boot` change for the SCPH5502 Reserved Instruction / A0(40h)
-failure, which is the actual PAL path. Do not patch the BIOS status table or add
-a card/game shim.
+Stop forcing the card-init path on the NTSC BIOS. The PAL path is captured in
+`fix-pal-bios-boot` for the SCPH5502 Reserved Instruction / A0(40h) failure. Do
+not patch the BIOS status table or add a card/game shim.
