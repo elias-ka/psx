@@ -211,6 +211,24 @@ the lead-out SHALL post the end cause once.
 - **WHEN** reading reaches the lead-out
 - **THEN** the controller posts the end cause and stops advancing
 
+### Requirement: Read commands require CDDA for audio sectors
+
+`ReadN` and `ReadS` SHALL fail with error byte `40h` when the sector at the read
+position belongs to an audio track and `Setmode` has not enabled CDDA. With CDDA
+enabled the read SHALL proceed.
+
+#### Scenario: Audio sector without CDDA
+
+- **WHEN** a read is positioned on an audio track and `Setmode` has not enabled
+  CDDA
+- **THEN** the controller posts the error cause with error byte `40h` and
+  delivers no sectors
+
+#### Scenario: Audio sector with CDDA
+
+- **WHEN** a read is positioned on an audio track and `Setmode` has enabled CDDA
+- **THEN** the controller delivers the audio sectors through the data port
+
 ### Requirement: The data port exposes a 2048- or 2340-byte window
 
 After a data-ready cause, setting `BFRD` SHALL prepare the current sector and
@@ -260,9 +278,9 @@ a data-ready cause. All other sectors SHALL be delivered.
 ### Requirement: Init, Pause, and Stop control the drive state
 
 `Init` SHALL abort reading, set the mode to `20h`, start the motor, and complete.
-`Pause` SHALL stop reading while keeping the motor on. `Stop` SHALL stop reading
-and clear the motor bit. Each SHALL report the status before and after the
-transition.
+`Pause` SHALL stop reading while keeping the motor on, but SHALL fail while a
+seek is pending. `Stop` SHALL stop reading and clear the motor bit. Each SHALL
+report the status before and after the transition.
 
 #### Scenario: Init selects whole-sector size
 
@@ -279,27 +297,100 @@ transition.
 - **WHEN** `Stop` completes
 - **THEN** the status byte no longer reports the motor on
 
-### Requirement: GetID reports a licensed disc for the image region
+#### Scenario: Pause during an explicit seek
+
+- **WHEN** `Pause` is sent while a `SeekL` or `SeekP` seek is still in progress
+- **THEN** the controller posts the error cause with error byte `80h`, and the
+  seek keeps running to its target
+
+#### Scenario: Pause during an implicit read seek
+
+- **WHEN** `Pause` is sent while the implicit seek at the start of `ReadN`,
+  `ReadS`, or `Play` is still in progress
+- **THEN** the controller posts the error cause with error byte `80h`, and the
+  seek keeps running to its target
+
+#### Scenario: Pause after the seek completes
+
+- **WHEN** `Pause` is sent after the seek has finished
+- **THEN** the controller acknowledges and completes, the status byte no longer
+  reports reading, and the motor bit stays set
+
+### Requirement: MotorOn reflects the motor state
+
+Command `07h` SHALL start the drive motor and acknowledge and complete with the
+resulting status. When the motor is already on it SHALL fail with error byte
+`20h`. It SHALL NOT stop reading or playback. With no disc mounted the drive
+stays inert, per *An empty drive keeps the device inert*.
+
+#### Scenario: Motor already on
+
+- **WHEN** software sends command `07h` while the motor is spinning
+- **THEN** the controller posts the error cause with error byte `20h` and the
+  drive state is unchanged
+
+#### Scenario: MotorOn starts a stopped drive
+
+- **WHEN** software sends command `07h` after `Stop`
+- **THEN** the controller acknowledges and completes, and the status byte reports
+  the motor on
+
+#### Scenario: MotorOn does not pause reading
+
+- **WHEN** software sends command `07h` during an active read
+- **THEN** the read continues and the status byte still reports reading
+
+### Requirement: A repeated Init is dropped while one is completing
+
+While an `Init` completion response is still queued, a further `Init` SHALL be
+discarded without posting an acknowledge or an error, so the pending acknowledge
+and completion are unaffected.
+
+#### Scenario: Second Init before the completion is read
+
+- **WHEN** software sends `Init` twice before reading the first completion
+- **THEN** the controller posts exactly one acknowledge and one completion, and
+  the second command produces no response
+
+#### Scenario: Init after the completion is read
+
+- **WHEN** software sends `Init` again after the first completion has been read
+- **THEN** the controller acknowledges and completes as for a fresh `Init`
+
+### Requirement: GetID reports a licensed disc for the console region
 
 `GetID` SHALL acknowledge and then complete with a status byte, flags, disc type
-`20h`, an ATIP byte, and the four-byte SCEx string matching the disc's region.
+`20h`, an ATIP byte, and the four-byte SCEx string matching the console region:
+`SCEA` for America, `SCEE` for Europe, and `SCEI` for Japan. The console region
+SHALL win when it differs from the mounted disc's license area.
 
 #### Scenario: American image
 
-- **WHEN** `GetID` runs against a disc whose license area reports America
+- **WHEN** `GetID` runs on a machine whose region is America
 - **THEN** the completion response ends with `53h 43h 45h 41h` (`SCEA`)
 
 #### Scenario: European image
 
-- **WHEN** `GetID` runs against a disc whose license area reports Europe
+- **WHEN** `GetID` runs on a machine whose region is Europe
 - **THEN** the completion response ends with `53h 43h 45h 45h` (`SCEE`)
+
+#### Scenario: Japanese image
+
+- **WHEN** `GetID` runs on a machine whose region is Japan
+- **THEN** the completion response ends with `53h 43h 45h 49h` (`SCEI`)
+
+#### Scenario: Console and disc regions differ
+
+- **WHEN** `GetID` runs on an American machine with a European disc mounted
+- **THEN** the completion response reports `SCEA`
 
 ### Requirement: Test commands report controller identity
 
 Test subfunction `20h` SHALL return the controller date and version bytes,
 `21h` SHALL return the door and head switches, and `22h` SHALL return the
-region string. An unknown subfunction SHALL return the invalid-subfunction
-error.
+console region string: `for U/C` for America, `for Europe` for Europe, and
+`for Japan` for Japan. An unknown subfunction SHALL return the
+invalid-subfunction error.
 
 #### Scenario: Version
 
@@ -308,8 +399,18 @@ error.
 
 #### Scenario: Region string
 
-- **WHEN** software sends `Test 22h` and the disc region is America
+- **WHEN** software sends `Test 22h` on a machine whose region is America
 - **THEN** the acknowledge contains `for U/C`
+
+#### Scenario: European region string
+
+- **WHEN** software sends `Test 22h` on a machine whose region is Europe
+- **THEN** the acknowledge contains `for Europe`
+
+#### Scenario: Japanese region string
+
+- **WHEN** software sends `Test 22h` on a machine whose region is Japan
+- **THEN** the acknowledge contains `for Japan`
 
 #### Scenario: Unknown subfunction
 
@@ -431,3 +532,42 @@ SHALL restore it. Both commands SHALL acknowledge.
 #### Scenario: Demute restores the sound
 - **WHEN** `Demute` is sent after `Mute`
 - **THEN** the track's frames are supplied again
+
+### Requirement: Command pickup and the first response take time
+
+The controller SHALL keep `BUSYSTS` set for a command-pickup delay before
+posting the first response. The delay SHALL be about 1.5 ms for normal commands
+and about 2.4 ms for `Init`, matching the documented HC05 pickup and
+initialization times.
+
+#### Scenario: Normal command pickup
+
+- **WHEN** software writes a normal command
+- **THEN** `BUSYSTS` stays set for about 1.5 ms before the acknowledge cause appears
+
+#### Scenario: Init pickup
+
+- **WHEN** software writes `Init`
+- **THEN** `BUSYSTS` stays set for about 2.4 ms before the acknowledge cause appears
+
+### Requirement: ReadTOC acknowledges and completes
+
+On a vC1 or later controller, command `1Eh` (`ReadTOC`) SHALL stop any active
+read or playback and acknowledge with the status byte, then complete with the
+resulting status. The command SHALL NOT deliver TOC bytes; the table is read
+with `GetTN` and `GetTD`.
+
+#### Scenario: ReadTOC completes
+
+- **WHEN** software sends command `1Eh`
+- **THEN** the controller posts an acknowledge and then a completion, both carrying the status byte
+
+#### Scenario: ReadTOC stops active reading
+
+- **WHEN** `ReadTOC` is sent while a data read is active
+- **THEN** the read stops, the reading status bit clears, the motor stays on, and the command completes
+
+#### Scenario: ReadTOC does not deliver TOC data
+
+- **WHEN** the completion response has been read
+- **THEN** no data-ready cause or TOC byte stream follows from `ReadTOC` itself

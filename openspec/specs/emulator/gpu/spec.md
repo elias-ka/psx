@@ -369,13 +369,21 @@ occur once per field and SHALL NOT repeat for the rest of the same VBlank.
 - **WHEN** the display is disabled and the scanline reaches `Y2`
 - **THEN** interrupt source 0 is still requested
 
-### Requirement: Out-of-range Y2 suppresses VBlank IRQ0
+### Requirement: Out-of-range Y2 still requests the field-boundary IRQ0
 
-The GPU SHALL NOT request IRQ0 when `Y2` is outside the current field length.
+The GPU SHALL request IRQ0 once per field when `Y2` is outside the current field
+length, treating the field end as the VBlank start. The request SHALL occur once
+per field and SHALL NOT repeat within the same field.
 
 #### Scenario: Y2 past the last scanline
-- **WHEN** `Y2` is greater than or equal to the current field length
-- **THEN** no VBlank request is generated for that field
+
+- **WHEN** `Y2` is greater than or equal to the current field length and the scanline reaches the field end
+- **THEN** one VBlank request is generated for that field
+
+#### Scenario: No repeat within the field
+
+- **WHEN** `Y2` is out of range and the scanline remains in the wrapped VBlank window
+- **THEN** no further VBlank request is generated for that field
 
 ### Requirement: Field wrap marks a frame boundary
 
@@ -398,8 +406,8 @@ not on VBlank or IRQ0.
 ### Requirement: Frontend presents on frame boundaries
 
 The frontend SHALL present one frame per frame boundary and SHALL NOT wait for
-a VBlank request to present. A suppressed VBlank SHALL leave the window
-responsive and displaying the current VRAM contents.
+a VBlank request to present. An out-of-range `Y2` SHALL NOT stop the frontend
+from presenting the current VRAM contents.
 
 #### Scenario: Out-of-range Y2 still presents
 - **WHEN** `Y2` is outside the field length and the scanline wraps
@@ -407,21 +415,26 @@ responsive and displaying the current VRAM contents.
 
 #### Scenario: VBlank suppression is independent
 - **WHEN** `Y2` is outside the field length
-- **THEN** no IRQ0 is requested while frames continue to present
+- **THEN** IRQ0 is still requested while frames continue to present
 
 ### Requirement: GPUSTAT bit 31 follows the scanline field state
 
-The GPU SHALL report GPUSTAT bit 31 from the field state: zero during VBlank,
-alternating per displayed scanline in 240p, and set only during the long
-field's displayed lines in 480i.
+The GPU SHALL report GPUSTAT bit 31 from the active scanline: alternating per
+scanline across the visible picture in 240p, independent of the `Y1`..`Y2`
+display window, and set only during the long field's displayed lines in 480i.
+It SHALL read zero after the visible picture lines.
 
 #### Scenario: 240p field bit
-- **WHEN** consecutive displayed lines are scanned in 240p
+- **WHEN** consecutive scanlines are scanned in 240p
 - **THEN** GPUSTAT bit 31 alternates between zero and one
 
 #### Scenario: 240p VBlank bit
-- **WHEN** the scanline is in VBlank in 240p
+- **WHEN** the scanline is past the visible picture lines in 240p
 - **THEN** GPUSTAT bit 31 reads zero
+
+#### Scenario: Out-of-field display area
+- **WHEN** `Y2` is outside the field length or the software display window
+- **THEN** GPUSTAT bit 31 still alternates with the scanline across the visible picture
 
 #### Scenario: 480i long and short fields
 - **WHEN** the long field is in its displayed lines and the short field is active
@@ -835,3 +848,26 @@ suite are unaffected by the setting.
 
 - **WHEN** the game resets the GPU
 - **THEN** the configured filter mode is unchanged
+
+### Requirement: A Europe console starts the game in PAL mode
+
+When a game starts on a machine whose console region is Europe, the GPU SHALL
+enter PAL mode with the same state a `GP1(08)` write with bit 3 set produces:
+PAL scanline timing, 314-line non-interlaced fields, and GPUSTAT bits 17-22
+reflecting the PAL display mode. A later `GP1(08)` write SHALL replace that
+mode.
+
+#### Scenario: PAL field after startup
+
+- **WHEN** a game starts on a Europe machine
+- **THEN** from the next field boundary each field spans 314 lines and each line takes 2167.5 CPU cycles
+
+#### Scenario: GPUSTAT reports the PAL mode
+
+- **WHEN** software reads GPUSTAT after a game starts on a Europe machine
+- **THEN** bits 17-22 report the PAL display mode selected by bit 3
+
+#### Scenario: The game selects NTSC
+
+- **WHEN** the game writes `GP1(08)` with bit 3 clear
+- **THEN** subsequent fields span 263 lines and lines take 2152.5 CPU cycles
