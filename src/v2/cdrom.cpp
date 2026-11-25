@@ -206,7 +206,7 @@ static void cdrom_push_drive_cause(Cdrom* cdrom, u8 cause, u8 const* bytes, u8 c
 // A queued response becomes visible only when the previous cause is cleared.
 // Command responses win; drive causes wait for the spacing timer.
 static void cdrom_deliver_response(Cdrom* cdrom) {
-    if (cdrom->cause != CDROM_CAUSE_NONE || cdrom->promote_timer != 0) {
+    if (cdrom->cause != CDROM_CAUSE_NONE) {
         return;
     }
 

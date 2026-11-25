@@ -1548,6 +1548,7 @@ static void test_cdrom_causes() {
 
     bus_write8(&machine->bus, 0x1F801801, CDROM_CMD_INIT);
     machine->cdrom.command_timer = 0;
+    u8 const before_status = machine->cdrom.stat;
     machine_step(machine);
     check(machine->cdrom.cause == CDROM_CAUSE_ACK, "init acknowledges first");
     check(machine->cdrom.pending_count == 1, "completion waits in the queue");
@@ -1555,12 +1556,15 @@ static void test_cdrom_causes() {
 
     bus_write8(&machine->bus, 0x1F801800, 0);
     u8 ack_status = (u8)bus_read8(&machine->bus, 0x1F801801);
-    check(ack_status == machine->cdrom.stat, "acknowledge returns the status byte");
+    check(ack_status == before_status,
+          "init acknowledge reports the status before the transition");
 
     bus_write8(&machine->bus, 0x1F801800, 1);
     bus_write8(&machine->bus, 0x1F801803, 0x07);
     cdrom_promote(machine);
     check(machine->cdrom.cause == CDROM_CAUSE_COMPLETE, "completion is promoted");
+    check((u8)bus_read8(&machine->bus, 0x1F801801) == machine->cdrom.stat,
+          "init completion reports the status after the transition");
     machine_step(machine);
     check((bus_read16(&machine->bus, 0x1F801070) & irq2) != 0,
           "irq2 stays asserted for the completion");
@@ -1628,9 +1632,10 @@ static void test_cdrom_pickup_delay() {
 
     bus_write8(&machine->bus, 0x1F801800, 0);
     bus_write8(&machine->bus, 0x1F801801, CDROM_CMD_INIT);
-    check(machine->cdrom.command_timer == CDROM_INIT_CYCLES, "init pickup timer");
+    check(machine->cdrom.command_timer == CDROM_INIT_CYCLES + CDROM_DISC_PICKUP_EXTRA,
+          "init pickup timer includes the disc extra");
     check(machine->cdrom.cause == CDROM_CAUSE_NONE, "init is not acknowledged before pickup");
-    cdrom_step(&machine->cdrom, CDROM_INIT_CYCLES);
+    cdrom_step(&machine->cdrom, CDROM_INIT_CYCLES + CDROM_DISC_PICKUP_EXTRA);
     check(machine->cdrom.cause == CDROM_CAUSE_ACK, "init acknowledges after pickup");
 
     arena_destroy(arena);
