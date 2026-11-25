@@ -2991,6 +2991,304 @@ static void test_trace_dev() {
     std::remove(path);
 }
 
+static void test_debug_state_regions() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    DebugState* state = debug_state_create(arena, machine);
+
+    check(debug_state_region_count() == 20, "debug region count");
+    bool seen[(u32)DebugSubsystem::Count] = {};
+    u32 state_regions = 0;
+    u32 buffer_regions = 0;
+
+    for (u32 i = 0; i < debug_state_region_count(); i++) {
+        DebugRegionInfo const& region = debug_state_region(i);
+        check(region.name && region.name[0] != 0, "debug region name");
+        check(region.size > 0, "debug region size");
+        check((u64)region.base + region.size <= 0x100000000ull, "debug region range");
+
+        for (u32 j = 0; j < i; j++) {
+            DebugRegionInfo const& other = debug_state_region(j);
+            bool disjoint = (u64)region.base + region.size <= other.base ||
+                            (u64)other.base + other.size <= region.base;
+            check(disjoint, "debug regions do not overlap");
+        }
+
+        DebugRegionInfo const* found = nullptr;
+        u32 offset = 0;
+        check(debug_state_region_lookup(region.base, &found, &offset), "region base lookup");
+        check(found == &region && offset == 0, "region base identity");
+        check(debug_state_region_lookup(region.base + region.size - 1, &found, &offset),
+              "region last byte lookup");
+        check(found == &region && offset == region.size - 1, "region last byte identity");
+
+        if (region.is_buffer) {
+            buffer_regions++;
+        } else {
+            check((u32)region.subsystem < (u32)DebugSubsystem::Count,
+                  "state region has a subsystem");
+            check(!seen[(u32)region.subsystem], "state region is unique");
+            seen[(u32)region.subsystem] = true;
+            state_regions++;
+            DebugStructDesc const* desc =
+                debug_state_struct_for_subsystem(region.subsystem);
+            check(desc != nullptr, "state region has a descriptor");
+            check(desc->size == region.size, "descriptor and region sizes agree");
+            check(desc->size <= 0x10000, "state region fits its block");
+        }
+    }
+
+    check(state_regions == (u32)DebugSubsystem::Count, "every subsystem has a region");
+    check(buffer_regions == 6, "six buffer regions");
+    for (u32 i = 0; i < (u32)DebugSubsystem::Count; i++) {
+        check(seen[i], "subsystem region present");
+    }
+
+    u32 first_word = 0;
+    check(debug_state_read(state, DebugSubsystem::Gpu, 0, 4, &first_word),
+          "region table supports state reads");
+
+    arena_destroy(arena);
+}
+
+static void test_debug_state_mirrors() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    DebugState* state = debug_state_create(arena, machine);
+
+    machine->cpu.gpr[4] = 0xDEADBEEF;
+    machine->cpu.pending_load.reg = 7;
+    machine->cpu.pending_load.value = 0x12345678;
+    machine->bus.ram_mirror_size = 0x200000;
+    machine->bus.bios_mirror_enabled = true;
+    machine->cache.block_count = 77;
+    machine->cache.enabled = true;
+    machine->device_cycles = 99;
+    machine->device_hblank_ticks = 3;
+    machine->io_regs[96] = 0x5A;
+    machine->gpu.status = 0x14802000;
+    machine->gpu.draw_area_left = -5;
+    machine->gpu.gp0_params[2] = 0x12345678;
+    machine->timers.channel[0].counter = 0x1234;
+    machine->timers.channel[0].mode = 0x0045;
+    machine->dma.channel[2].madr = 0x1F801000;
+    machine->dma.control = 0x07654321;
+    machine->interrupts.status = 0x00000401;
+    machine->spu.regs[4] = 0xABCD;
+    machine->spu.voice[3].pitch_reg = 0x1234;
+    machine->spu.voice[3].sweep_left.step = -3;
+    machine->spu.control = 0xC000;
+    machine->cdrom.bank = 2;
+    machine->cdrom.pending[0].cause = 5;
+    machine->cdrom.param[3] = 0x77;
+    machine->mdec.quant_y[5] = 0x4321;
+    machine->mdec.depth = 2;
+    machine->sio0.mode = 0x1234;
+    machine->sio0.port[0].pad.buttons = 0xFFFE;
+    machine->sio0.port[0].card.flag = 0x08;
+    machine->sio0.port[0].card.buffer[3] = 0x5A;
+    machine->cdrom.disc.track_count = 2;
+    machine->cdrom.disc.tracks[1].start_lba = 0x1234;
+    machine->cdrom.disc.tracks[1].mode = DiscTrackMode::Mode2;
+    machine->cdrom.disc.title[0] = 'X';
+    machine->cpu.gte.v[1].x = 0x1234;
+    machine->cpu.gte.rgb[2].c[1] = 0xAB;
+    machine->cpu.gte.flag = 0x40000000;
+    debug_state_invalidate(state);
+
+    DebugFieldView view = {};
+
+    check(debug_state_get(state, "cpu.gpr[4]", &view), "cpu gpr path");
+    check(view.data && *(u32 const*)view.data == 0xDEADBEEF, "cpu gpr value");
+    check(debug_state_get(state, "cpu.pending_load.reg", &view), "pending load path");
+    check(view.data && *(u32 const*)view.data == 7, "pending load value");
+
+    check(debug_state_get(state, "bus.ram_mirror_size", &view), "bus mirror path");
+    check(view.data && *(u32 const*)view.data == 0x200000, "bus mirror value");
+    check(debug_state_get(state, "bus.bios_mirror_enabled", &view), "bus bios mirror path");
+    check(view.data && *(bool const*)view.data, "bus bios mirror value");
+
+    check(debug_state_get(state, "cache.block_count", &view), "cache count path");
+    check(view.data && *(u32 const*)view.data == 77, "cache count value");
+    check(debug_state_get(state, "cache.enabled", &view), "cache enabled path");
+    check(view.data && *(bool const*)view.data, "cache enabled value");
+
+    check(debug_state_get(state, "machine.device_cycles", &view), "machine cycles path");
+    check(view.data && *(u32 const*)view.data == 99, "machine cycles value");
+    check(debug_state_get(state, "machine.io_regs[96]", &view), "machine io path");
+    check(view.data && *(u8 const*)view.data == 0x5A, "machine io value");
+
+    check(debug_state_get(state, "gpu.status", &view), "gpu status path");
+    check(view.data && *(u32 const*)view.data == 0x14802000, "gpu status value");
+    check(debug_state_get(state, "gpu.draw_area_left", &view), "gpu draw path");
+    check(view.data && *(s32 const*)view.data == -5, "gpu draw value");
+    check(debug_state_get(state, "gpu.gp0_params[2]", &view), "gpu param path");
+    check(view.data && *(u32 const*)view.data == 0x12345678, "gpu param value");
+
+    check(debug_state_get(state, "timers.channel[0].counter", &view), "timer counter path");
+    check(view.data && *(u16 const*)view.data == 0x1234, "timer counter value");
+    check(debug_state_get(state, "timers.channel[0].mode", &view), "timer mode path");
+    check(view.data && *(u16 const*)view.data == 0x0045, "timer mode value");
+
+    check(debug_state_get(state, "dma.channel[2].madr", &view), "dma channel path");
+    check(view.data && *(u32 const*)view.data == 0x1F801000, "dma channel value");
+    check(debug_state_get(state, "dma.control", &view), "dma control path");
+    check(view.data && *(u32 const*)view.data == 0x07654321, "dma control value");
+    check(debug_state_get(state, "interrupts.status", &view), "interrupt path");
+    check(view.data && *(u32 const*)view.data == 0x00000401, "interrupt value");
+
+    check(debug_state_get(state, "spu.regs[4]", &view), "spu regs path");
+    check(view.data && *(u16 const*)view.data == 0xABCD, "spu regs value");
+    check(debug_state_get(state, "spu.voice[3].pitch_reg", &view), "spu voice path");
+    check(view.data && *(u16 const*)view.data == 0x1234, "spu voice value");
+    check(debug_state_get(state, "spu.voice[3].sweep_left.step", &view), "spu sweep path");
+    check(view.data && *(s32 const*)view.data == -3, "spu sweep value");
+    check(debug_state_get(state, "spu.control", &view), "spu control path");
+    check(view.data && *(u16 const*)view.data == 0xC000, "spu control value");
+
+    check(debug_state_get(state, "cdrom.bank", &view), "cdrom bank path");
+    check(view.data && *(u8 const*)view.data == 2, "cdrom bank value");
+    check(debug_state_get(state, "cdrom.pending[0].cause", &view), "cdrom pending path");
+    check(view.data && *(u8 const*)view.data == 5, "cdrom pending value");
+    check(debug_state_get(state, "cdrom.param[3]", &view), "cdrom param path");
+    check(view.data && *(u8 const*)view.data == 0x77, "cdrom param value");
+
+    check(debug_state_get(state, "mdec.quant_y[5]", &view), "mdec quant path");
+    check(view.data && *(u16 const*)view.data == 0x4321, "mdec quant value");
+    check(debug_state_get(state, "mdec.depth", &view), "mdec depth path");
+    check(view.data && *(u8 const*)view.data == 2, "mdec depth value");
+
+    check(debug_state_get(state, "sio0.mode", &view), "sio0 mode path");
+    check(view.data && *(u16 const*)view.data == 0x1234, "sio0 mode value");
+    check(debug_state_get(state, "sio0.port[0].pad.buttons", &view), "pad path");
+    check(view.data && *(u16 const*)view.data == 0xFFFE, "pad value");
+    check(debug_state_get(state, "sio0.port[0].card.flag", &view), "card flag path");
+    check(view.data && *(u8 const*)view.data == 0x08, "card flag value");
+    check(debug_state_get(state, "sio0.port[0].card.buffer[3]", &view), "card buffer path");
+    check(view.data && *(u8 const*)view.data == 0x5A, "card buffer value");
+
+    check(debug_state_get(state, "disc.track_count", &view), "disc track count path");
+    check(view.data && *(iz const*)view.data == 2, "disc track count value");
+    check(debug_state_get(state, "disc.tracks[1].start_lba", &view), "disc track path");
+    check(view.data && *(u32 const*)view.data == 0x1234, "disc track value");
+    check(debug_state_get(state, "disc.tracks[1].mode", &view), "disc mode path");
+    check(view.data && *(u8 const*)view.data == (u8)DiscTrackMode::Mode2, "disc mode value");
+    check(debug_state_get(state, "disc.title[0]", &view), "disc title path");
+    check(view.data && *(char const*)view.data == 'X', "disc title value");
+
+    check(debug_state_get(state, "gte.v[1].x", &view), "gte vertex path");
+    check(view.data && *(s16 const*)view.data == 0x1234, "gte vertex value");
+    check(debug_state_get(state, "gte.rgb[2].c[1]", &view), "gte rgb path");
+    check(view.data && *(u8 const*)view.data == 0xAB, "gte rgb value");
+    check(debug_state_get(state, "gte.flag", &view), "gte flag path");
+    check(view.data && *(u32 const*)view.data == 0x40000000, "gte flag value");
+
+    u64 pointer_value = ~(u64)0;
+    check(debug_state_read(state, DebugSubsystem::Bus, offsetof(Bus, ram),
+                           (u32)sizeof(void*), &pointer_value),
+          "bus pointer read");
+    check(pointer_value == 0, "bus pointer excluded");
+    u64 child_value = ~(u64)0;
+    check(debug_state_read(state, DebugSubsystem::Cpu, offsetof(Cpu, gte),
+                           (u32)sizeof(u64), &child_value),
+          "cpu child read");
+    check(child_value == 0, "cpu child view excluded from parent mirror");
+
+    arena_destroy(arena);
+}
+
+static void test_debug_state_buffers() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    DebugState* state = debug_state_create(arena, machine);
+
+    machine->gpu.vram[0] = 0x1234;
+    machine->spu.ram[0] = 0x56;
+    machine->sio0.port[0].card.data[0] = 0xAB;
+    machine->mdec.input[0] = 0x11223344;
+    machine->mdec.output[0] = 0x77;
+
+    u16 pixel = 0;
+    check(debug_state_read_address(state, 0xF0000000u, 2, &pixel), "vram read");
+    check(pixel == 0x1234, "vram value");
+    u8 sample = 0;
+    check(debug_state_read_address(state, 0xF1000000u, 1, &sample), "spu ram read");
+    check(sample == 0x56, "spu ram value");
+    u8 card = 0;
+    check(debug_state_read_address(state, 0xF2000000u, 1, &card), "card0 read");
+    check(card == 0xAB, "card0 value");
+    check(debug_state_read_address(state, 0xF2020000u, 1, &card), "card1 read");
+    check(card == 0, "card1 empty slot reads zero");
+    u32 mdec = 0;
+    check(debug_state_read_address(state, 0xF3000000u, 4, &mdec), "mdec input read");
+    check(mdec == 0x11223344, "mdec input value");
+    check(debug_state_read_address(state, 0xF4000000u, 1, &sample), "mdec output read");
+    check(sample == 0x77, "mdec output value");
+
+    u32 expected_sizes[] = {0x100000, 0x80000, 0x20000, 0x20000, 0x40000, 0x100000};
+    u32 buffer_size_index = 0;
+    for (u32 i = 0; i < debug_state_region_count(); i++) {
+        DebugRegionInfo const& region = debug_state_region(i);
+        if (!region.is_buffer) {
+            continue;
+        }
+        check(buffer_size_index < (u32)countof(expected_sizes), "buffer size index");
+        check(region.size == expected_sizes[buffer_size_index], "buffer region size");
+        buffer_size_index++;
+    }
+    check(buffer_size_index == (u32)countof(expected_sizes), "all buffer sizes checked");
+
+    u8 too_large[8] = {};
+    check(!debug_state_read_address(state, 0xF0000000u, 0x100001u, too_large),
+          "oversized buffer read rejected");
+    check(!debug_state_read_address(state, 0xE0000000u + sizeof(Machine), 4, too_large),
+          "read beyond state region rejected");
+
+    arena_destroy(arena);
+}
+
+static void test_debug_state_dirty() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+
+    u64 cycles = machine->cpu.cycles_total;
+    u32 scanline = machine->gpu.scanline;
+    u32 spu_accum = machine->spu.cycle_accum;
+    u32 cd_position = machine->cdrom.position_lba;
+
+    DebugState* state = debug_state_create(arena, machine);
+    check(machine->cpu.cycles_total == cycles, "create does not advance cycles");
+    check(machine->gpu.scanline == scanline, "create does not advance gpu");
+    check(machine->spu.cycle_accum == spu_accum, "create does not advance spu");
+    check(machine->cdrom.position_lba == cd_position, "create does not advance cdrom");
+
+    machine->gpu.status = 0x10000000;
+    DebugFieldView view = {};
+    check(debug_state_get(state, "gpu.status", &view), "dirty initial read");
+    check(view.data && *(u32 const*)view.data == 0x10000000, "dirty initial value");
+
+    machine->gpu.status = 0x20000000;
+    check(debug_state_get(state, "gpu.status", &view), "dirty cached read");
+    check(view.data && *(u32 const*)view.data == 0x10000000, "mirror caches until invalidated");
+
+    debug_state_invalidate_subsystem(state, DebugSubsystem::Gpu);
+    check(debug_state_get(state, "gpu.status", &view), "dirty refreshed read");
+    check(view.data && *(u32 const*)view.data == 0x20000000, "mirror refreshes after invalidate");
+    check(debug_state_get(state, "gpu.status", &view), "dirty repeated read");
+    check(view.data && *(u32 const*)view.data == 0x20000000, "repeated read is identical");
+
+    debug_state_invalidate(state);
+    check(debug_state_get(state, "gpu.status", &view), "dirty full invalidate");
+    check(view.data && *(u32 const*)view.data == 0x20000000, "full invalidate refreshes");
+
+    check(machine->cpu.cycles_total == cycles, "reads do not advance cycles");
+    check(machine->gpu.scanline == scanline, "reads do not advance gpu");
+    check(machine->spu.cycle_accum == spu_accum, "reads do not advance spu");
+    check(machine->cdrom.position_lba == cd_position, "reads do not advance cdrom");
+
+    arena_destroy(arena);
+}
+
 struct DebugFieldCounter {
     u32 count;
     u32 excluded;
@@ -3161,6 +3459,10 @@ int main() {
     test_memory_card_format();
     test_memory_card_protocol();
     test_trace_dev();
+    test_debug_state_regions();
+    test_debug_state_mirrors();
+    test_debug_state_buffers();
+    test_debug_state_dirty();
     test_debug_state();
     std::println("psx2_base: ok");
     return 0;

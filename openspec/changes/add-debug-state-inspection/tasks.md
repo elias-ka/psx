@@ -8,11 +8,11 @@
 
 ## 2. Region map and sanitized mirrors
 
-- [ ] 2.1 Define the subsystem region table with the `0xE0000000` state blocks and the `0xF...` large buffers, plus compile-time size/overlap checks. Verify a table test enumerates every subsystem, every region is non-overlapping, and each struct fits its 64 KiB block.
-- [ ] 2.2 Implement the zeroed sanitized mirror for machine, bus, cache, and CPU state, copying non-pointer fields and leaving pointers and child views zero. Verify CPU registers, internal delay/load fields, bus mirror settings, cache settings, and machine counters match the live structs; verify pointer and padding bytes read zero.
-- [ ] 2.3 Extend the mirror to GPU, timers, DMA, interrupts, SPU, CD-ROM, MDEC, SIO0/pad/memory card, disc, and GTE. Verify at least one scalar, one array element, and one nested field per subsystem against the live struct.
-- [ ] 2.4 Add the large buffer regions for VRAM (1 MiB), SPU RAM (512 KiB), both memory cards (128 KiB each), and MDEC input/output (256 KiB/1 MiB). Verify exact sizes, non-overlap, and that reads match `Gpu.vram`, `Spu.ram`, the card data arrays, and the MDEC buffers.
-- [ ] 2.5 Implement dirty tracking and on-demand mirror rebuilds after a step or continue. Verify a read while halted sees the new values, repeated reads with no execution are identical, and no state work occurs when no debug front-end is active.
+- [x] 2.1 Define the subsystem region table with the `0xE0000000` state blocks and the `0xF...` large buffers, plus compile-time size/overlap checks. Verify a table test enumerates every subsystem, every region is non-overlapping, and each struct fits its 64 KiB block.
+- [x] 2.2 Implement the zeroed sanitized mirror for machine, bus, cache, and CPU state, copying non-pointer fields and leaving pointers and child views zero. Verify CPU registers, internal delay/load fields, bus mirror settings, cache settings, and machine counters match the live structs; verify pointer and padding bytes read zero.
+- [x] 2.3 Extend the mirror to GPU, timers, DMA, interrupts, SPU, CD-ROM, MDEC, SIO0/pad/memory card, disc, and GTE. Verify at least one scalar, one array element, and one nested field per subsystem against the live struct.
+- [x] 2.4 Add the large buffer regions for VRAM (1 MiB), SPU RAM (512 KiB), both memory cards (128 KiB each), and MDEC input/output (256 KiB/1 MiB). Verify exact sizes, non-overlap, and that reads match `Gpu.vram`, `Spu.ram`, the card data arrays, and the MDEC buffers.
+- [x] 2.5 Implement dirty tracking and on-demand mirror rebuilds after a step or continue. Verify a read while halted sees the new values, repeated reads with no execution are identical, and no state work occurs when no debug front-end is active.
 
 ## 3. Field queries, decoders, and snapshots
 
