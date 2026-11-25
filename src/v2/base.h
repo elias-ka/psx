@@ -125,6 +125,20 @@ void os_release(void* map, uz cap);
 // never on a hot path.
 u64 os_time_ns();
 
+// Minimal TCP socket layer for the debug server. Handles are opaque; the
+// platform TUs own the OS headers and error mapping.
+using OsSocket = intptr_t;
+inline constexpr OsSocket OS_SOCKET_INVALID = (OsSocket)-1;
+
+bool os_socket_init();
+OsSocket os_socket_listen(char const* host, u16 port, u16* bound_port);
+OsSocket os_socket_connect(char const* host, u16 port);
+OsSocket os_socket_accept(OsSocket listener, u32 timeout_ms);
+bool os_socket_wait_readable(OsSocket socket, u32 timeout_ms);
+iz os_socket_recv(OsSocket socket, void* data, iz cap);
+iz os_socket_send(OsSocket socket, void const* data, iz len);
+void os_socket_close(OsSocket socket);
+
 // Arenas
 //
 // An Arena owns one reserved address range. The Arena header lives at the

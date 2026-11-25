@@ -2,6 +2,7 @@
 #include "debug_state.h"
 #include "disc.h"
 #include "machine.h"
+#include "rsp.h"
 #include "runner.h"
 
 #include <cstdio>
@@ -2991,6 +2992,76 @@ static void test_trace_dev() {
     std::remove(path);
 }
 
+static void test_rsp_codec() {
+    check(rsp_checksum("abc", 3) == 0x26, "rsp checksum");
+    check(rsp_checksum("", 0) == 0, "rsp empty checksum");
+
+    char encoded[RSP_ENCODED_MAX] = {};
+    iz encoded_len = rsp_encode_packet(encoded, (iz)sizeof(encoded), "abc", 3);
+    check(encoded_len == 7, "rsp encoded length");
+    check(std::memcmp(encoded, "$abc#26", 7) == 0, "rsp encoded bytes");
+
+    char decoded[RSP_PACKET_MAX] = {};
+    iz decoded_len = 0;
+    check(rsp_decode_packet(encoded, encoded_len, decoded, (iz)sizeof(decoded), &decoded_len),
+          "rsp decode");
+    check(decoded_len == 3 && std::memcmp(decoded, "abc", 3) == 0, "rsp decode payload");
+
+    encoded[6] = '0';
+    check(!rsp_decode_packet(encoded, encoded_len, decoded, (iz)sizeof(decoded), &decoded_len),
+          "rsp bad checksum rejected");
+
+    u8 raw[] = {0x00, 0x7F, 0xAB, 0xFF};
+    char hex[16] = {};
+    iz hex_len = rsp_hex_encode(hex, (iz)sizeof(hex), raw, (iz)sizeof(raw));
+    check(hex_len == 8 && std::memcmp(hex, "007fabff", 8) == 0, "rsp hex encode");
+    u8 roundtrip[8] = {};
+    iz roundtrip_len = 0;
+    check(rsp_hex_decode(hex, hex_len, roundtrip, (iz)sizeof(roundtrip), &roundtrip_len),
+          "rsp hex decode");
+    check(roundtrip_len == 4 && std::memcmp(raw, roundtrip, 4) == 0, "rsp hex roundtrip");
+
+    char escaped[] = {'a', '}', 'b', 'c'};
+    iz unescaped = rsp_unescape(escaped, 4);
+    check(unescaped == 3 && escaped[0] == 'a' && escaped[1] == 'B' && escaped[2] == 'c',
+          "rsp binary unescape");
+
+    char chunk[16] = {};
+    iz chunk_len = rsp_xfer_chunk(chunk, (iz)sizeof(chunk), "abcdef", 6, 0, 3);
+    check(chunk_len == 4 && chunk[0] == 'm' && std::memcmp(chunk + 1, "abc", 3) == 0,
+          "rsp xfer more chunk");
+    chunk_len = rsp_xfer_chunk(chunk, (iz)sizeof(chunk), "abcdef", 6, 3, 3);
+    check(chunk_len == 4 && chunk[0] == 'l' && std::memcmp(chunk + 1, "def", 3) == 0,
+          "rsp xfer last chunk");
+    chunk_len = rsp_xfer_chunk(chunk, (iz)sizeof(chunk), "abcdef", 6, 6, 3);
+    check(chunk_len == 1 && chunk[0] == 'l', "rsp xfer empty chunk");
+
+    RspCodec codec = {};
+    check(rsp_ack_required(&codec), "rsp ack mode default");
+    rsp_set_no_ack(&codec, true);
+    check(!rsp_ack_required(&codec), "rsp no-ack mode");
+}
+
+static void test_sockets() {
+    check(os_socket_init(), "socket init");
+    u16 port = 0;
+    OsSocket listener = os_socket_listen("127.0.0.1", 0, &port);
+    check(listener != OS_SOCKET_INVALID, "socket listen");
+    check(port != 0, "socket ephemeral port");
+    OsSocket client = os_socket_connect("127.0.0.1", port);
+    check(client != OS_SOCKET_INVALID, "socket connect");
+    OsSocket accepted = os_socket_accept(listener, 1000);
+    check(accepted != OS_SOCKET_INVALID, "socket accept");
+    check(os_socket_send(client, "hi", 2) == 2, "socket send");
+    check(os_socket_wait_readable(accepted, 1000), "socket readable");
+    char data[4] = {};
+    check(os_socket_recv(accepted, data, 2) == 2 && std::memcmp(data, "hi", 2) == 0,
+          "socket recv");
+    os_socket_close(accepted);
+    os_socket_close(client);
+    os_socket_close(listener);
+}
+
 static void test_debug_state_regions() {
     Arena* arena = arena_create(64 << 20);
     Machine* machine = machine_create(arena, MachineConfig{});
@@ -3776,6 +3847,8 @@ int main() {
     test_memory_card_format();
     test_memory_card_protocol();
     test_trace_dev();
+    test_rsp_codec();
+    test_sockets();
     test_debug_state_regions();
     test_debug_state_mirrors();
     test_debug_state_buffers();

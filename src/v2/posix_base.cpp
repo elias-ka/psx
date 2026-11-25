@@ -1,8 +1,12 @@
 // POSIX implementation of the psx v2 OS layer.
 #include "base.h"
 
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <sys/mman.h>
+#include <sys/select.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -85,4 +89,112 @@ void file_unmap(FileMap* map) {
         close((int)(iz)map->mapping);
     }
     *map = {};
+}
+
+static sockaddr_in socket_address(char const* host, u16 port) {
+    sockaddr_in address = {};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    char const* text = host && host[0] ? host : "127.0.0.1";
+    if (inet_pton(AF_INET, text, &address.sin_addr) != 1) {
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    }
+    return address;
+}
+
+bool os_socket_init() { return true; }
+
+OsSocket os_socket_listen(char const* host, u16 port, u16* bound_port) {
+    int listener = socket(AF_INET, SOCK_STREAM, 0);
+    if (listener < 0) {
+        return OS_SOCKET_INVALID;
+    }
+    int reuse = 1;
+    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+#ifdef SO_NOSIGPIPE
+    setsockopt(listener, SOL_SOCKET, SO_NOSIGPIPE, &reuse, sizeof(reuse));
+#endif
+
+    sockaddr_in address = socket_address(host, port);
+    if (bind(listener, (sockaddr const*)&address, sizeof(address)) != 0 ||
+        listen(listener, 4) != 0) {
+        close(listener);
+        return OS_SOCKET_INVALID;
+    }
+    sockaddr_in actual = {};
+    socklen_t actual_len = sizeof(actual);
+    if (getsockname(listener, (sockaddr*)&actual, &actual_len) == 0 && bound_port) {
+        *bound_port = ntohs(actual.sin_port);
+    }
+    return (OsSocket)listener;
+}
+
+OsSocket os_socket_connect(char const* host, u16 port) {
+    int socket_handle = socket(AF_INET, SOCK_STREAM, 0);
+    if (socket_handle < 0) {
+        return OS_SOCKET_INVALID;
+    }
+    sockaddr_in address = socket_address(host, port);
+    if (connect(socket_handle, (sockaddr const*)&address, sizeof(address)) != 0) {
+        close(socket_handle);
+        return OS_SOCKET_INVALID;
+    }
+    return (OsSocket)socket_handle;
+}
+
+OsSocket os_socket_accept(OsSocket listener, u32 timeout_ms) {
+    if (listener == OS_SOCKET_INVALID) {
+        return OS_SOCKET_INVALID;
+    }
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET((int)listener, &set);
+    timeval timeout = {};
+    timeout.tv_sec = (time_t)(timeout_ms / 1000);
+    timeout.tv_usec = (suseconds_t)((timeout_ms % 1000) * 1000);
+    int ready = select((int)listener + 1, &set, nullptr, nullptr, &timeout);
+    if (ready <= 0) {
+        return OS_SOCKET_INVALID;
+    }
+    int client = accept((int)listener, nullptr, nullptr);
+    return client < 0 ? OS_SOCKET_INVALID : (OsSocket)client;
+}
+
+bool os_socket_wait_readable(OsSocket socket_handle, u32 timeout_ms) {
+    if (socket_handle == OS_SOCKET_INVALID) {
+        return false;
+    }
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET((int)socket_handle, &set);
+    timeval timeout = {};
+    timeout.tv_sec = (time_t)(timeout_ms / 1000);
+    timeout.tv_usec = (suseconds_t)((timeout_ms % 1000) * 1000);
+    return select((int)socket_handle + 1, &set, nullptr, nullptr, &timeout) > 0;
+}
+
+iz os_socket_recv(OsSocket socket_handle, void* data, iz cap) {
+    if (socket_handle == OS_SOCKET_INVALID || cap <= 0) {
+        return -1;
+    }
+    ssize_t received = recv((int)socket_handle, data, (size_t)cap, 0);
+    return (iz)received;
+}
+
+iz os_socket_send(OsSocket socket_handle, void const* data, iz len) {
+    if (socket_handle == OS_SOCKET_INVALID || len <= 0) {
+        return 0;
+    }
+    int flags = 0;
+#ifdef MSG_NOSIGNAL
+    flags = MSG_NOSIGNAL;
+#endif
+    ssize_t sent = send((int)socket_handle, data, (size_t)len, flags);
+    return (iz)sent;
+}
+
+void os_socket_close(OsSocket socket_handle) {
+    if (socket_handle != OS_SOCKET_INVALID) {
+        close((int)socket_handle);
+    }
 }

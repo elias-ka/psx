@@ -2,7 +2,7 @@
 
 ## 1. RSP spike and transport
 
-- [ ] 1.1 Add the RSP codec in `src/v2/rsp.{h,cpp}`: `$...#xx` framing, checksum, acknowledgement/no-ack mode, hex encode/decode, binary unescape, and chunked `qXfer` reads. Verify with `psx2_test` codec tests covering checksums, no-ack mode, `X` escaping, and `m`/`l` chunks.
+- [x] 1.1 Add the RSP codec in `src/v2/rsp.{h,cpp}`: `$...#xx` framing, checksum, acknowledgement/no-ack mode, hex encode/decode, binary unescape, and chunked `qXfer` reads. Verify with `psx2_test` codec tests covering checksums, no-ack mode, `X` escaping, and `m`/`l` chunks.
 - [ ] 1.2 Add the platform socket API in `base.h` and implement it in `win32_base.cpp` and `posix_base.cpp` (listen, accept, receive, send, poll, close). Verify a loopback listener accepts a connection with `psx2 --debug-server 0`, and confirm the build links `ws2_32` on Windows.
 - [ ] 1.3 Implement the minimal LLDB spike: listener, `?`, `qSupported`, `qHostInfo`/`qProcessInfo`, `target.xml`, `g`, `m`, `c`, `s`, and `Z0`. Verify `lldb --no-lldbinit -o "gdb-remote 127.0.0.1:<port>"` shows `mipsel` registers, reads memory, sets a breakpoint, and steps. Record the outcome: if LLDB rejects `mipsel`, apply the documented fallback before continuing.
 - [ ] 1.4 Add `psx2_test` coverage for target description generation and the register-table layout so XML register order, `g` packet offsets, and `qRegisterInfo` offsets cannot diverge. Verify the test fails if a register offset or name is changed independently.

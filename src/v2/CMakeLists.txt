@@ -30,6 +30,8 @@ add_library(psx2_base STATIC
     "debug_state.h"
     "debug_state.cpp"
     "debug_state_schema.inc"
+    "rsp.h"
+    "rsp.cpp"
     "disc.h"
     "disc.cpp"
     "gpu.h"
@@ -72,6 +74,9 @@ target_compile_features(psx2_base PUBLIC cxx_std_23)
 target_include_directories(psx2_base PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 if(MSVC)
     target_compile_definitions(psx2_base PUBLIC _CRT_SECURE_NO_WARNINGS)
+endif()
+if(WIN32)
+    target_link_libraries(psx2_base PUBLIC ws2_32)
 endif()
 
 # v2 is deliberately C-style; C-style casts are part of the convention.
