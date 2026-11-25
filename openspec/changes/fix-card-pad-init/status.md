@@ -1,64 +1,44 @@
-# Status: resumed - SIO0 pad poll is healthy, card scan never starts
+# Status: card scan is not the blocker
 
-Tasks 1.1-1.3 remain complete. The PAL BIOS work in
-`2026-11-25-fix-pal-bios-boot` removed the region hypothesis: `SCPH5502.BIN` in
-`roms/` is a known-bad dump, so the earlier traces used the NTSC BIOS and the
-PAL/NTSC mismatch theory is void. The re-run below uses the genuine PAL
-`SCPH-102B.BIN` with Rayman's own executable.
+Tasks 1.1-1.3 remain complete. The SIO0 and CD-ROM device changes
+(`complete-sio0-pad-card`, `complete-cdrom`) are implemented and validated at
+the register level; their only open acceptance gate is the game's first frame.
 
-## Evidence
+## New evidence (Rayman PAL, disc boot, `SCPH-102B`)
 
-### The `0x45C4` SIO0 poll is normal
+- **The BIOS card driver does start.** With the new SIO0 model, the chain-1
+  handler runs the card transfer routine `0x4D6C` at frame 852, which calls
+  `0x6380` and sets the card-active flag `0x75C0` to 1. The earlier "`0x81h` is
+  never sent / status words stay zero" observation was taken before this point
+  and is not a defect: a pad-only game never calls `_card_info`, so the table
+  stays untouched until the driver is activated.
+- **The BIOS shell boot completes.** The shell reads `SYSTEM.CNF`, loads
+  `SLES_000.49`, and the game prints `PS-X Control PAD Driver Ver 3.0`.
+- **The remaining freeze is the guest auto-ack path.** `ChangeClearPAD`
+  (`0x8914`) stays 1 after `StartPAD2`/`StartCARD2`, the VSync counter
+  `0x801CE784` stays 1, and the kernel's pad/card handler acknowledges IRQ0 at
+  `0x4A1C` every frame. The game makes no further `ChangeClearPAD` call after
+  `PadInit` (breakpoint on `0x43D0` fires only during startup), so its
+  `HookEntryInt` dispatcher at `0x801B78F0` never sees IRQ0.
+- A static scan of `SLES_000.49` finds no `lw ..., 0x16C(...)` access to the
+  B0 table, so the game does not re-disable auto-ack through the documented
+  function.
 
-The SIO0 device ring (`trace device --region sio --limit 64`) fills with reads of
-`offset 0x4` (`STAT`) at PC `0x45C4`, value `0x0001`. That looked like a stall but
-is the normal receive wait:
+## Reading
 
-```text
-0x45B0 lhu  $t2, 4($s1)      ; STAT
-0x45B8 andi $t3, $t2, 2      ; RX FIFO not empty?
-0x45C4 lhu  $t4, 4($s1)      ; spin until bit 1
-0x45CC andi $t5, $t4, 2
-0x45D0 beq  $t5, $zero, 0x45C4
-```
-
-At the breakpoint `CTRL=0x1003`, `transfer_active=1`, `transfer_cycles=0x441`,
-`pending_byte=0x01`. The bit appears after the 1089-cycle transfer, so this loop
-completes and is not the hang.
-
-### The card scan still never starts
-
-- `0xA001B9D0..0xA001B9FF` is still all zero.
-- SIO0 traffic is pad address `01h` only; `81h` is never sent, so
-  `port[0].card.phase` stays 0 and `card.flag` keeps its initial `08h`.
-- A controlled `81h` poll still proves the model: `STAT=0x0287`, phase 1,
-  `/ACK` high, FLAG `08h`, IRQ7 requested.
-
-### The real freeze is the entry-int hook
-
-With `SCPH-102B` + `SLES_000.49`:
-
-- IRQ0 keeps arriving once per frame (`I_STAT=0x1`, `I_MASK=0xD`, one
-  `0x80000080` entry per frame).
-- Rayman's own IRQ dispatcher `0x801B78F0` calls its callback `0x801B7654` once,
-  bumping `0x801CE784` 0 -> 1, and is not reached again.
-- After `PadInit` prints `PS-X Control PAD Driver Ver 3.0`, the low-RAM pad/card
-  handler `0x4A1C` is the entry-int consumer that acknowledges IRQ0.
-
-`0x4A1C` clearing IRQ0 without chaining is why the game's `VSync` counter
-freezes and its wrapper logs `VSync: timeout`.
+Device-side SIO0/card behavior now matches the reference and the specs: the
+transport, ACK split, IRQ7 gating, and card packet endings are correct and
+verified. The unfixed part is why this BIOS/driver combination leaves
+`ChangeClearPAD` enabled for a game that installs a raw IRQ0 hook. That is guest
+BIOS/pad-driver behavior, which the project rules exclude from emulation.
 
 ## Next step
 
-Trace the `0x4A1C` path and the `HookEntryInt` chain:
+- Compare this boot against a reference emulator on the same BIOS: does
+  `StartPAD2`/`StartCARD2` run there, and does the game's counter advance? That
+  distinguishes "our execution diverges before the game re-disables auto-ack"
+  from "this game tolerates auto-ack on real hardware because the counter is
+  driven some other way".
+- Do not patch `0x8914`, `0x75C0`, or the counter, and do not add a game shim.
 
-- Break at `0x4A1C` and `0x80000080` and record which entry-int hook is installed
-  before and after `PadInit`.
-- Check whether `0x4A1C` is expected to chain to the previous hook, and whether
-  the displaced hook pointer is preserved anywhere the BIOS restores from.
-- If `0x4A1C` is the kernel's own chained handler, the missing chain is an
-  emulator/device-behaviour question; if it is a pad-driver hook that legitimately
-  replaces the game's, the card/pad init still has to be fixed first so the pad
-  driver takes its normal path.
-
-Do not patch `0xA001B9xx`, force a card poll, or add a game shim.
+Do not resume tasks 2.x until the above is decided.
