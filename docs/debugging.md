@@ -115,6 +115,8 @@ console output, followed by `response: OK`.
 (lldb) process plugin packet monitor "fields gpu --depth 1"
 (lldb) process plugin packet monitor "fields spu.voice --depth 2 --limit 2"
 (lldb) process plugin packet monitor "fields gpu --category guest"
+(lldb) process plugin packet monitor "disas"
+(lldb) process plugin packet monitor "disas 0x80011bf8 8"
 (lldb) process plugin packet monitor "gpu"
 (lldb) process plugin packet monitor "timers"
 (lldb) process plugin packet monitor "dma"
@@ -134,6 +136,13 @@ console output, followed by `response: OK`.
 `fields <path>` prints paths, offsets, sizes, raw values, and decoded status
 bits. Paths and the full region map are documented in
 [debug-state.md](debug-state.md).
+
+`disas` reads guest memory and prints the address, word, and instruction text.
+It defaults to the current PC and accepts `disas ADDR COUNT` (at most 64
+instructions). LLDB's own MIPS disassembler is not required.
+
+Agents that want the same state as versioned JSON instead of console text can
+use the `psx2_dbg` client; see [agent-debugging.md](agent-debugging.md).
 
 Every monitor query reads plain state. It never consumes a CD/SPU FIFO, clears
 a flag, or advances a timer.
