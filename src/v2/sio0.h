@@ -37,18 +37,10 @@ enum : u32 {
     SIO0_CTRL_PORT = 1u << 13,
 };
 
-// The hardware sends eight bit times at the programmed baud rate. The ACK
-// follows the completed byte after the device's own delay; the values are
-// reference measurements, not fixed by ps1_docs.
-// ps1_docs/sio/controllersandmemorycards/controller-and-memory-card-overview.md
-inline constexpr u32 SIO0_ACK_PAD_CYCLES = 450;
-inline constexpr u32 SIO0_ACK_CARD_CYCLES = 170;
-
-enum class Sio0Phase : u8 {
-    Idle,
-    Transfer,
-    Ack,
-};
+// The address byte selects the device; the reply is exchanged in the same
+// service pass and the controller interrupt follows a few steps later.
+inline constexpr u8 SIO0_IRQ_STEPS_PAD = 5;
+inline constexpr u8 SIO0_IRQ_STEPS_CARD = 3;
 
 struct Pad {
     u16 buttons; // active low, sampled when the address byte matches
@@ -74,21 +66,11 @@ struct Sio0 {
     u16 control;
     u16 baud;
 
-    bool irq_line; // STAT.9, the shared sticky request
-    bool ack_irq;  // ACK-source request, gated by CTRL bit 12
-    bool rx_irq;   // RX-source request, gated by CTRL bit 11
-    bool tx_irq;   // TX-source request, gated by CTRL bit 10
-    bool irq_edge; // pending I_STAT edge, consumed by the machine
-
-    bool ack_level; // STAT.7, live /ACK input
-    bool rx_ready;
+    bool irq;        // STAT.9, stays requested until CTRL.4
+    bool ack;        // STAT.7, live /ACK input
+    bool rx_pending; // STAT.1
     u8 rx;
-
-    u8 pending_byte;
-    u8 response;
-    u32 transfer_cycles;
-    u32 ack_cycles;
-    Sio0Phase phase;
+    u8 irq_steps;    // steps until the ACK interrupt is requested
 
     PadInputFn pad_input;
     void* pad_input_ctx;
@@ -103,6 +85,6 @@ void sio0_reset(Sio0* sio0);
 u32 sio0_read(Sio0* sio0, u32 offset, u32 width);
 void sio0_write(Sio0* sio0, u32 offset, u32 value, u32 width);
 
-// Advances the transfer clock. Returns true when this step should raise
-// interrupt source 7.
+// Advances the controller interrupt timing. Returns true while interrupt
+// source 7 is requested.
 bool sio0_step(Sio0* sio0, u32 cycles);

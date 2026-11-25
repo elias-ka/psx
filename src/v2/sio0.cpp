@@ -6,14 +6,6 @@
 // ps1_docs/sio/serialinterfacessio.md
 // ps1_docs/sio/controllersandmemorycards/controller-and-memory-card-overview.md
 
-// Mark one enabled interrupt source and request the I_STAT edge that the machine
-// consumes on its next service pass.
-static void sio0_request_irq(Sio0* sio0, bool* source) {
-    *source = true;
-    sio0->irq_line = true;
-    sio0->irq_edge = true;
-}
-
 static void pad_receive(Pad* pad, u8 byte, u16 buttons) {
     if (pad->phase == 0) {
         if (byte != 0x01) {
@@ -61,10 +53,7 @@ static void pad_receive(Pad* pad, u8 byte, u16 buttons) {
 }
 
 static void sio0_begin_packet(Sio0* sio0) {
-    sio0->phase = Sio0Phase::Idle;
-    sio0->transfer_cycles = 0;
-    sio0->ack_cycles = 0;
-    sio0->ack_level = false;
+    sio0->ack = false;
     sio0->active = Sio0Device::None;
 
     for (u32 i = 0; i < 2; i++) {
@@ -80,19 +69,11 @@ void sio0_reset(Sio0* sio0) {
     sio0->mode = 0;
     sio0->control = 0;
     sio0->baud = 0;
-    sio0->irq_line = false;
-    sio0->ack_irq = false;
-    sio0->rx_irq = false;
-    sio0->tx_irq = false;
-    sio0->irq_edge = false;
-    sio0->ack_level = false;
-    sio0->rx_ready = false;
+    sio0->irq = false;
+    sio0->ack = false;
+    sio0->rx_pending = false;
     sio0->rx = 0xFF;
-    sio0->pending_byte = 0;
-    sio0->response = 0xFF;
-    sio0->transfer_cycles = 0;
-    sio0->ack_cycles = 0;
-    sio0->phase = Sio0Phase::Idle;
+    sio0->irq_steps = 0;
     sio0->active = Sio0Device::None;
 
     // Inserted devices and the card image survive a machine reset.
@@ -122,19 +103,18 @@ u32 sio0_read(Sio0* sio0, u32 offset, u32 width) {
         value = sio0->rx;
         break;
     case SIO0_OFFSET_STAT:
-        value = SIO0_STAT_TX_READY;
-        if (sio0->phase != Sio0Phase::Transfer) {
-            value |= SIO0_STAT_TX_IDLE;
-        }
-        if (sio0->rx_ready) {
+        value = SIO0_STAT_TX_READY | SIO0_STAT_TX_IDLE;
+        if (sio0->rx_pending) {
             value |= SIO0_STAT_RX_READY;
         }
-        if (sio0->ack_level) {
+        if (sio0->ack) {
             value |= SIO0_STAT_DSR;
         }
-        if (sio0->irq_line) {
+        if (sio0->irq) {
             value |= SIO0_STAT_IRQ;
         }
+        // The ACK input latch is cleared by reading the status register.
+        sio0->ack = false;
         break;
     case SIO0_OFFSET_MODE:
         // MODE at 48h, CTRL at 4Ah, in one bus word.
@@ -154,46 +134,69 @@ u32 sio0_read(Sio0* sio0, u32 offset, u32 width) {
     // Reading the first data entry pops it from the receive latch. Wider reads
     // pop one entry; the FIFO-depth approximation is recorded in design.md.
     if (reg == SIO0_OFFSET_DR && (offset & 3u) == 0) {
-        sio0->rx_ready = false;
+        sio0->rx_pending = false;
     }
     return result;
 }
 
-static void sio0_start_transfer(Sio0* sio0, u8 byte) {
-    // TXEN gates transmission; RXEN forces a receive with /CS released.
-    if ((sio0->control & (SIO0_CTRL_TXEN | SIO0_CTRL_RXEN)) == 0) {
-        return;
-    }
-
+// The byte exchange happens in the same service pass: the reply is the
+// device's pending byte, and the device advances to its next state.
+static void sio0_exchange(Sio0* sio0, u8 byte) {
     u32 port_index = (sio0->control & SIO0_CTRL_PORT) ? 1 : 0;
     Sio0Port* port = &sio0->port[port_index];
 
-    sio0->pending_byte = byte;
-    sio0->response = 0xFF;
-    if ((sio0->control & SIO0_CTRL_CS) != 0) {
-        if (sio0->active == Sio0Device::Pad) {
-            sio0->response = port->pad.tx;
-        } else if (sio0->active == Sio0Device::Card) {
-            sio0->response = port->card.tx;
+    sio0->rx_pending = true;
+
+    if (sio0->active == Sio0Device::None) {
+        if (byte == 0x01) {
+            sio0->active = Sio0Device::Pad;
+        } else if (byte == 0x81) {
+            sio0->active = Sio0Device::Card;
         }
     }
 
-    // Starting the next transfer releases /ACK and supersedes any pending
-    // ACK deadline.
-    sio0->ack_level = false;
-    sio0->ack_cycles = 0;
-
-    // Eight bit times at the programmed baud rate. An unprogrammed BAUD
-    // completes on the next service pass.
-    sio0->transfer_cycles = (u32)sio0->baud * 8u;
-    if (sio0->transfer_cycles == 0) {
-        sio0->transfer_cycles = 1;
+    if (sio0->active == Sio0Device::Pad) {
+        if (!port->pad.present) {
+            sio0->rx = 0xFF;
+            sio0->active = Sio0Device::None;
+            return;
+        }
+        sio0->rx = port->pad.tx;
+        u16 buttons = sio0->pad_input ? sio0->pad_input(sio0->pad_input_ctx)
+                                      : PAD_BUTTONS_RELEASED;
+        if (port->pad.phase != 0) {
+            buttons = port->pad.buttons;
+        }
+        pad_receive(&port->pad, byte, buttons);
+        sio0->ack = port->pad.ack;
+        if (sio0->ack) {
+            sio0->irq_steps = SIO0_IRQ_STEPS_PAD;
+        }
+        if (!sio0->ack) {
+            sio0->active = Sio0Device::None;
+        }
+        return;
     }
-    sio0->phase = Sio0Phase::Transfer;
 
-    if ((sio0->control & SIO0_CTRL_TXINTEN) != 0) {
-        sio0_request_irq(sio0, &sio0->tx_irq);
+    if (sio0->active == Sio0Device::Card) {
+        if (!port->card.data) {
+            sio0->rx = 0xFF;
+            sio0->active = Sio0Device::None;
+            return;
+        }
+        sio0->rx = port->card.tx;
+        memory_card_receive(&port->card, byte);
+        sio0->ack = port->card.ack;
+        if (sio0->ack) {
+            sio0->irq_steps = SIO0_IRQ_STEPS_CARD;
+        }
+        if (!sio0->ack) {
+            sio0->active = Sio0Device::None;
+        }
+        return;
     }
+
+    sio0->rx = 0xFF;
 }
 
 static void sio0_write_ctrl(Sio0* sio0, u16 value) {
@@ -203,20 +206,16 @@ static void sio0_write_ctrl(Sio0* sio0, u16 value) {
     }
 
     u16 next = (u16)(value & ~(SIO0_CTRL_ACK | SIO0_CTRL_RESET));
-    u16 changed = (u16)((sio0->control ^ next) & (SIO0_CTRL_CS | SIO0_CTRL_PORT));
     sio0->control = next;
 
     // CTRL.4 acknowledges the sticky SIO0 request; I_STAT is acknowledged
     // separately by the interrupt controller.
     if ((value & SIO0_CTRL_ACK) != 0) {
-        sio0->ack_irq = false;
-        sio0->rx_irq = false;
-        sio0->tx_irq = false;
-        sio0->irq_line = false;
+        sio0->irq = false;
     }
 
-    // A new /CS frame or a port change starts a new packet.
-    if (changed != 0) {
+    // Releasing /CS ends the packet and resets the addressed devices.
+    if ((next & SIO0_CTRL_CS) == 0) {
         sio0_begin_packet(sio0);
     }
 }
@@ -232,7 +231,7 @@ void sio0_write(Sio0* sio0, u32 offset, u32 value, u32 width) {
 
     switch (offset) {
     case SIO0_OFFSET_DR:
-        sio0_start_transfer(sio0, (u8)data);
+        sio0_exchange(sio0, (u8)data);
         break;
     case SIO0_OFFSET_MODE:
         sio0->mode = (u16)data;
@@ -248,96 +247,19 @@ void sio0_write(Sio0* sio0, u32 offset, u32 value, u32 width) {
     }
 }
 
-// The byte's transfer deadline elapsed: exchange it with the addressed device
-// and, when the device keeps the packet open, schedule its /ACK.
-static void sio0_finish_transfer(Sio0* sio0) {
-    u32 port_index = (sio0->control & SIO0_CTRL_PORT) ? 1 : 0;
-    Sio0Port* port = &sio0->port[port_index];
-    bool cs = (sio0->control & SIO0_CTRL_CS) != 0;
-
-    if (cs) {
-        if (sio0->active == Sio0Device::None) {
-            u16 buttons = sio0->pad_input ? sio0->pad_input(sio0->pad_input_ctx)
-                                          : PAD_BUTTONS_RELEASED;
-            if (port->pad.present) {
-                pad_receive(&port->pad, sio0->pending_byte, buttons);
-                if (port->pad.phase != 0) {
-                    sio0->active = Sio0Device::Pad;
-                }
-            }
-            if (sio0->active == Sio0Device::None && port->card.data) {
-                if (memory_card_receive(&port->card, sio0->pending_byte)) {
-                    sio0->active = Sio0Device::Card;
-                }
-            }
-        } else if (sio0->active == Sio0Device::Pad) {
-            pad_receive(&port->pad, sio0->pending_byte, port->pad.buttons);
-        } else {
-            memory_card_receive(&port->card, sio0->pending_byte);
-        }
-    }
-
-    sio0->rx = sio0->response;
-    sio0->rx_ready = true;
-    if ((sio0->control & SIO0_CTRL_RXINTEN) != 0) {
-        sio0_request_irq(sio0, &sio0->rx_irq);
-    }
-
-    bool ack = false;
-    if (cs) {
-        if (sio0->active == Sio0Device::Pad) {
-            ack = port->pad.ack;
-        } else if (sio0->active == Sio0Device::Card) {
-            ack = port->card.ack;
-        }
-    }
-
-    if (!ack) {
-        sio0->active = Sio0Device::None;
-        sio0->ack_level = false;
-        sio0->phase = Sio0Phase::Idle;
-        return;
-    }
-
-    sio0->ack_cycles = sio0->active == Sio0Device::Card ? SIO0_ACK_CARD_CYCLES
-                                                        : SIO0_ACK_PAD_CYCLES;
-    sio0->phase = Sio0Phase::Ack;
-}
-
-// The device's ACK delay elapsed: /ACK becomes observable and, when enabled,
-// the ACK interrupt is requested.
-static void sio0_finish_ack(Sio0* sio0) {
-    sio0->ack_cycles = 0;
-    sio0->ack_level = true;
-    sio0->phase = Sio0Phase::Idle;
-    if ((sio0->control & SIO0_CTRL_ACKINTEN) != 0) {
-        sio0_request_irq(sio0, &sio0->ack_irq);
-    }
-}
-
 bool sio0_step(Sio0* sio0, u32 cycles) {
     DCHECK(sio0);
+    (void)cycles;
 
-    u32 remaining = cycles;
-    if (sio0->phase == Sio0Phase::Transfer) {
-        if (sio0->transfer_cycles > remaining) {
-            sio0->transfer_cycles -= remaining;
-            remaining = 0;
-        } else {
-            remaining -= sio0->transfer_cycles;
-            sio0->transfer_cycles = 0;
-            sio0_finish_transfer(sio0);
-        }
-    }
-    if (remaining > 0 && sio0->phase == Sio0Phase::Ack) {
-        if (sio0->ack_cycles > remaining) {
-            sio0->ack_cycles -= remaining;
-        } else {
-            sio0_finish_ack(sio0);
+    if (sio0->irq_steps > 0) {
+        sio0->irq_steps--;
+        if (sio0->irq_steps == 0) {
+            sio0->irq = true;
+            sio0->ack = false;
         }
     }
 
-    bool edge = sio0->irq_edge;
-    sio0->irq_edge = false;
-    return edge;
+    // The request stays asserted until software acknowledges it, so it is
+    // re-raised on every service pass.
+    return sio0->irq;
 }

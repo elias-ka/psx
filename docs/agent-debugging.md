@@ -380,9 +380,9 @@ keeps a filtered trace inside the 16 KiB response limit.
    accesses and their PCs.
 4. `pad` shows both ports, buttons, phase, and ACK state.
 5. `memcard` shows both card protocol states and directory data.
-6. A stalled pad or card packet: `fields sio0` shows `phase`, `transfer_cycles`,
-   `ack_cycles`, `irq_line`, and the `ack_irq`/`rx_irq`/`tx_irq` sources. The
-   live register view is `read 0x1F801044 2` (`STAT`: RX ready, `/ACK`, IRQ).
+6. A stalled pad or card packet: `fields sio0` shows `irq`, `ack`,
+   `rx_pending`, `rx`, and `irq_steps`. The live register view is
+   `read 0x1F801044 2` (`STAT`: RX ready, `/ACK`, IRQ).
 
 ## Limits
 
