@@ -35,10 +35,9 @@ enum : u32 {
 };
 
 // Time from a data-register write to the device response. Real hardware raises
-// the ACK interrupt about 1500 cycles after the byte starts. The firmware
-// acknowledges I_STAT before waiting, so sio0_complete_at_ack forces the
-// completion at that point and this delay is the fallback for software that
-// does not acknowledge first.
+// the ACK interrupt about 1500 cycles after the byte starts; the transfer
+// completes from its own deadline, not from an interrupt-controller
+// acknowledge.
 // ps1_docs/sio/controllersandmemorycards/controller-and-memory-card-overview.md
 inline constexpr u32 SIO0_TRANSFER_CYCLES = 1500;
 
@@ -92,9 +91,3 @@ void sio0_write(Sio0* sio0, u32 offset, u32 value, u32 width);
 // Advances the transfer clock. Returns true when this step should raise
 // interrupt source 7.
 bool sio0_step(Sio0* sio0, u32 cycles);
-
-// Forces the in-flight transfer to complete now. The controller firmware
-// acknowledges I_STAT before waiting for the new request, so completing at
-// that acknowledge keeps the request from being cleared by the acknowledge
-// itself.
-bool sio0_complete_at_ack(Sio0* sio0);

@@ -279,11 +279,3 @@ bool sio0_step(Sio0* sio0, u32 cycles) {
     }
     return sio0_complete_transfer(sio0);
 }
-
-bool sio0_complete_at_ack(Sio0* sio0) {
-    DCHECK(sio0);
-    if (!sio0->transfer_active) {
-        return false;
-    }
-    return sio0_complete_transfer(sio0);
-}

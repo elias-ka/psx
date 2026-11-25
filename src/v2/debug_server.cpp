@@ -43,6 +43,7 @@ struct DebugTraceAccess {
     u32 pc;
     u32 offset;
     u32 value;
+    u64 cycles;
     u8 region;
     bool write;
 };
@@ -1626,7 +1627,7 @@ static void agent_help(DebugServer* server) {
         {"vram", "vram hash | vram rect X Y W H | vram dump PATH",
          "vram rect 0 0 16 16"},
         {"screenshot", "screenshot --file PATH", "screenshot --file shot.png"},
-        {"trace", "trace last-pcs N | trace device [--region NAME]",
+        {"trace", "trace last-pcs N | trace device [--region NAME] [--limit N]",
          "trace device --region gpu"},
         {"help", "help", "help"},
         {"schema", "schema", "schema"},
@@ -1660,7 +1661,7 @@ static void agent_schema(DebugServer* server) {
                 "\"diff\":\"{ok,proto,diff:[{path,offset,size,before,after}]}\","
                 "\"vram\":\"{ok,proto,vram:{hash,bytes}|{path,bytes}|{rect:{x,y,w,h,pixels}}}\","
                 "\"screenshot\":\"{ok,proto,screenshot:{path,width,height}}\","
-                "\"trace\":\"{ok,proto,last_pcs:[...],count,dropped} or {device_trace:[...],count,dropped}\","
+                "\"trace\":\"{ok,proto,last_pcs:[...],count,dropped} or {device_trace:[{pc,cycles,region,offset,write,value}],count,dropped}\","
                 "\"stop_reasons\":[\"breakpoint\",\"step\",\"cycle_limit\",\"frame_limit\","
                 "\"timeout\",\"interrupt\",\"detached\",\"error\"],"
                 "\"error_codes\":[\"bad_request\",\"bad_hex\",\"running\",\"read_too_large\","
@@ -2027,9 +2028,15 @@ static void agent_handle_line(DebugServer* server, char* line) {
         }
         if (count >= 2 && strcmp(tokens[1], "device") == 0) {
             char const* filter = nullptr;
+            u32 limit = DEBUG_TRACE_RING;
             for (u32 i = 2; i + 1 < count; i++) {
-                if (strcmp(tokens[i], "--region") == 0) filter = tokens[++i];
+                if (strcmp(tokens[i], "--region") == 0) {
+                    filter = tokens[++i];
+                } else if (strcmp(tokens[i], "--limit") == 0) {
+                    limit = (u32)std::strtoul(tokens[++i], nullptr, 0);
+                }
             }
+            if (limit > DEBUG_TRACE_RING) limit = DEBUG_TRACE_RING;
             static char const* REGIONS[] = {"cd", "sio", "timer", "irq", "spu",
                                             "mdec", "dma", "io", "gpu"};
             TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
@@ -2044,12 +2051,14 @@ static void agent_handle_line(DebugServer* server, char* line) {
                 if (filter && strcmp(filter, region) != 0) {
                     continue;
                 }
-                if (emitted >= 256) {
+                if (emitted >= limit) {
                     break;
                 }
-                text_appendf(&text, "%s{\"pc\":\"0x%08X\",\"region\":\"%s\",\"offset\":%u,"
+                text_appendf(&text, "%s{\"pc\":\"0x%08X\",\"cycles\":%llu,"
+                                    "\"region\":\"%s\",\"offset\":%u,"
                                     "\"write\":%s,\"value\":\"0x%08X\"}",
-                             emitted ? "," : "", access.pc, region, access.offset,
+                             emitted ? "," : "", access.pc,
+                             (unsigned long long)access.cycles, region, access.offset,
                              access.write ? "true" : "false", access.value);
                 emitted++;
             }
@@ -2292,7 +2301,8 @@ static void debug_trace_callback(void* ctx, char const* region, u32 offset, bool
         }
     }
     DebugTraceAccess& access = server->trace_access[server->trace_access_head];
-    access = {server->machine->cpu.current_pc, offset, value, region_id, write};
+    access = {server->machine->cpu.current_pc, offset, value,
+              server->machine->cpu.cycles_total, region_id, write};
     server->trace_access_head = (server->trace_access_head + 1) % DEBUG_TRACE_RING;
     server->trace_access_total++;
     if (server->trace_access_count < DEBUG_TRACE_RING) {

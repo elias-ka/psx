@@ -138,16 +138,9 @@ static u32 machine_interrupts_read(void* ctx, u32 offset, u32 width) {
 static void machine_interrupts_write(void* ctx, u32 offset, u32 value, u32 width) {
     Machine* machine = (Machine*)ctx;
     machine_trace_access(machine, "irq", offset, true, value);
-    bool acknowledges_controller = offset == 0 && (value & 0x80u) == 0;
     bool acknowledges_cdrom =
         offset == 0 && (value & (1u << INTERRUPTS_IRQ_CDROM)) == 0;
     interrupts_write(&machine->interrupts, offset, value, width);
-
-    // The controller firmware clears I_STAT before waiting for the next request.
-    // Completing the transfer here re-raises the request after the clear.
-    if (acknowledges_controller && sio0_complete_at_ack(&machine->sio0)) {
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CONTROLLER);
-    }
 
     // IRQ2 is a level from HINTSTS. The kernel acknowledges I_STAT before it
     // clears the cause through HCLRCTL, so re-latch while the line is high.

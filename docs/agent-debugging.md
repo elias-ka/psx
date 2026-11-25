@@ -313,13 +313,15 @@ Both traces are bounded rings of 256 entries.
 & $dbg --connect 127.0.0.1:12345 --json trace device
 & $dbg --connect 127.0.0.1:12345 --json trace device --region gpu
 & $dbg --connect 127.0.0.1:12345 --json trace device --region timer
+& $dbg --connect 127.0.0.1:12345 --json trace device --region irq --limit 24
 ```
 
 `last-pcs` returns the most recent executed addresses in execution order, the
 returned `count`, and whether older entries were dropped. Device entries carry
-the accessing `pc`, `region`, register `offset`, `write` flag, and `value`.
-Regions are `cd`, `sio`, `timer`, `irq`, `spu`, `mdec`, `dma`, `io`, and
-`gpu`.
+the accessing `pc`, `cycle`, `region`, register `offset`, `write` flag, and
+`value`. Regions are `cd`, `sio`, `timer`, `irq`, `spu`, `mdec`, `dma`, `io`,
+and `gpu`. `--limit N` caps the returned entries at `N` (maximum 256), which
+keeps a filtered trace inside the 16 KiB response limit.
 
 ## Cookbook
 
