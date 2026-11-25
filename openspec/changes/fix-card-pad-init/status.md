@@ -34,23 +34,16 @@ BIOS/pad-driver behavior, which the project rules exclude from emulation.
 
 ## Next step
 
-- Reference run in `reference.md`: psxe logs the same `VSync: timeout` storm but
-  renders Rayman; in psx2, forcing `ChangeClearPAD` (`0x8914`) to 0 advances the
-  counter, starts disc reads (`last_data_lba=0xE09`), switches display to
-  320x256, and renders the game's anti-piracy screen.
-- A synchronous SIO0 exchange with a sticky controller request was implemented
-  and measured: the driver still sets `ChangeClearPAD=1` at frame ~882, the
-  counter still stops at 1, and the VSync deadlock is unchanged. The transfer
-  model is therefore not the blocker.
-- Exact psx2 timeline: the game calls `ChangeClearPAD(0)` at frame 231
-  (`ra=0x800689C4`); at frame ~881 `PAD_init2` (`0x609C`) prints the driver
-  banner, calls `StartPAD2` (`0x4B90`) unconditionally on its valid-type path,
-  and returns 2. `StartPAD2` sets `0x8914` to 1.
-- The remaining question is a policy one: the kernel's pad/card VBlank handler
-  acknowledges IRQ0 while a game `HookEntryInt` hook is installed and starves
-  that hook. Fixing it means either a documented exception in the guest-side
-  kernel behavior, outside the project's "no BIOS internals" rule, or accepting
-  that such games stay blocked.
+- Reference run in `reference.md`, corrected: psxe also runs with
+  `ChangeClearPAD` on (`0x8914 = 1`) and its VSync counter crawls (7 by frame
+  2375) while it renders Rayman. psx2 now behaves the same way: counter 6 by
+  frame 2678, disc reads continue (`last_data_lba = 0x4846`), and VRAM contains
+  the game's frame plus "PLEASE INSERT A STANDARD SONY PLAYSTATION CONTROLLER
+  INTO PORT 1".
+- **No IRQ0/HookEntryInt hack is needed.** The counter advances; it is slow, not
+  frozen. The earlier deadlock reading was wrong.
+- Remaining device-side gaps: the BIOS pad driver does not detect the
+  controller, and the 320x256 scanout is black although VRAM holds the image.
 - Do not patch `0x8914`, `0x75C0`, or the counter, and do not add a game shim.
 
-Do not resume tasks 2.x until the above is decided.
+Do not resume tasks 2.x until the pad detection and scanout are addressed.
