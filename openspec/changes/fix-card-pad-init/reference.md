@@ -16,37 +16,46 @@ psxe prints the same message storm as psx2:
 PS-X Control PAD Driver  Ver 3.0
 VSync: timeout
 VSync: timeout
-...
 ```
 
 but it then **renders Rayman's language-select screen** (ENGLISH / FRANÇAIS /
-DEUTSCH) in its window, with the CD and GPU still active.
+DEUTSCH), with CD and GPU active.
 
-## What this means
+## Controlled experiment in psx2
 
-- The `VSync: timeout` message is not the boot blocker for this game. psxe
-  reaches the game's content while logging the same timeouts, so a frozen raw
-  IRQ0 callback alone does not stop the game.
-- The card/pad device layer is not the difference: psxe's pad model is much
-  simpler (synchronous RX reads, ACK IRQ scheduled 512 cycles after the address
-  byte), yet the guest reaches the same point.
-- psx2 reaches the same TTY lines (PadInit banner, then timeouts) but never
-  loads anything after the controller `GetID` command: the last CD commands in
-  the psx2 trace are `Test(20)`, `Nop`, and `GetID`, then silence. The game is
-  running in its VSync wrapper loop (`0x801B7A..`/`0x801B7F..`) without
-  issuing the next disc read or display setup.
+With the boot frozen after `PadInit`, writing 0 to the `ChangeClearPAD` flag at
+`0x8914` unblocks everything:
+
+```text
+frame 1183 -> write 0x8914 = 0
+counter 0x801CE784: 1 -> 44 -> 89 -> ... -> 347
+last_data_lba: 0xFFFFFFFF -> 0xE09      (the game starts loading from disc)
+display mode: 640x478 -> 320x256
+screenshot: the Rayman "unauthorised reproduction / PIRACY" screen renders
+```
+
+The repeated `PS-X Control PAD Driver Ver 3.0` banners stop as soon as the
+counter advances, so `PadInit` is retrying on a VSync wait:
+
+- `PadInit` runs at frame ~881; `StartPAD2` sets `0x8914` to 1 and the counter
+  stops at 1.
+- Each retry prints the banner again while IRQ0 is auto-acknowledged.
+- With auto-ack cleared, `PadInit` completes once, the game reads from disc, and
+  its first frame is drawn.
+
+## Reading
+
+The blocker is confirmed to be IRQ0 starvation by the kernel pad/card auto-ack,
+and the game renders once it is absent. The remaining unknown is why the same
+guest sequence does not deadlock in psxe: psxe's pad model is far simpler
+(synchronous RX reads, ACK IRQ 512 cycles after the address byte, memory cards
+disabled), so either its `PadInit` never reaches `StartPAD2`, or its VSync wait
+succeeds before the auto-ack matters.
 
 ## Next step
 
-Compare what happens after `PadInit` on both sides, in this order:
-
-1. Does psx2's `PadInit` return to the game? Sample the return address stack or
-   break at the instruction after the game's call.
-2. Does the game issue a CD command after `GetID` in psxe (it must, to load the
-   language screen)? Compare with psx2's `--trace-cd` log, which stops at
-   `GetID`.
-3. Only then decide whether the difference is a device response (what the game
-   waits on) or the VSync counter itself.
-
-The prebuilt screenshot is
-`%TEMP%\opencode\sio0-verify\psxe2.png` for this session; it is not committed.
+- Trace the game's first `PadInit` VSync wait in psx2: which function waits, and
+  whether `StartPAD2` runs before or after the wait. That decides whether the
+  driver must complete without VSync (device timing) or whether the auto-ack
+  interaction needs a policy decision.
+- No game shim and no direct write to `0x8914` belong in the emulator.

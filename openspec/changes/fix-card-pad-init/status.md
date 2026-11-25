@@ -34,14 +34,16 @@ BIOS/pad-driver behavior, which the project rules exclude from emulation.
 
 ## Next step
 
-- Reference run recorded in `reference.md`: psxe logs the same `VSync: timeout`
-  storm but renders Rayman's language-select screen with the same BIOS and disc.
-  So the timeout is not the boot blocker, and the card/pad device layer matches
-  a working reference.
-- psx2 reaches the same TTY point but issues no CD command after `GetID` and
-  never renders the game. Compare, in order: whether `PadInit` returns, what
-  the game does right after it, and whether psxe issues a disc read there that
-  psx2 does not.
+- Reference run in `reference.md`: psxe logs the same `VSync: timeout` storm but
+  renders Rayman; in psx2, forcing `ChangeClearPAD` (`0x8914`) to 0 advances the
+  counter, starts disc reads (`last_data_lba=0xE09`), switches display to
+  320x256, and renders the game's anti-piracy screen. IRQ0 starvation is
+  confirmed as the blocker.
+- The first `PadInit` at frame ~881 sets `0x8914` to 1 and its VSync wait then
+  stalls; the banner repeats until the wait is unblocked. Trace that wait and
+  where `StartPAD2` sits relative to it, then decide whether the driver must
+  complete without VSync (device timing) or the auto-ack interaction needs a
+  policy decision.
 - Do not patch `0x8914`, `0x75C0`, or the counter, and do not add a game shim.
 
 Do not resume tasks 2.x until the above is decided.
