@@ -16,11 +16,11 @@
 
 ## 3. Field queries, decoders, and snapshots
 
-- [ ] 3.1 Implement the field query API with depth, path, category, and array-limit filters. Verify `fields gpu --depth 1`, `fields spu.voice[3]`, `fields timers.channel[0].mode`, and the limit behavior.
-- [ ] 3.2 Add the category annotations and exclusion manifest: `guest`, `emulator`, `host`, and `excluded` with a reason. Verify `--category guest` omits scheduler/code-cache internals and that every pointer/handle has an exclusion reason.
-- [ ] 3.3 Add pure decoders for GPUSTAT, timer mode, DMA CHCR/DPCR/DICR, SPU control/status/ADSR, CD-ROM status/cause/mode, SIO0 STAT/CTRL, pad buttons, and memory-card flags. Verify each decoder returns the raw value plus named bits, and a test covers the documented bit masks.
-- [ ] 3.4 Implement snapshot capture and diff over the schema order, with schema/build tags and a bounded snapshot store. Verify a full SPU snapshot contains every voice field, a step diff reports changed PC/cycle/device fields, and mismatched tags are rejected.
-- [ ] 3.5 Verify state queries are passive: read a subsystem with active CD/SPU FIFO counts twice, compare every field, and confirm no FIFO position, flag, or timer changed.
+- [x] 3.1 Implement the field query API with depth, path, category, and array-limit filters. Verify `fields gpu --depth 1`, `fields spu.voice[3]`, `fields timers.channel[0].mode`, and the limit behavior.
+- [x] 3.2 Add the category annotations and exclusion manifest: `guest`, `emulator`, `host`, and `excluded` with a reason. Verify `--category guest` omits scheduler/code-cache internals and that every pointer/handle has an exclusion reason.
+- [x] 3.3 Add pure decoders for GPUSTAT, timer mode, DMA CHCR/DPCR/DICR, SPU control/status/ADSR, CD-ROM status/cause/mode, SIO0 STAT/CTRL, pad buttons, and memory-card flags. Verify each decoder returns the raw value plus named bits, and a test covers the documented bit masks.
+- [x] 3.4 Implement snapshot capture and diff over the schema order, with schema/build tags and a bounded snapshot store. Verify a full SPU snapshot contains every voice field, a step diff reports changed PC/cycle/device fields, and mismatched tags are rejected.
+- [x] 3.5 Verify state queries are passive: read a subsystem with active CD/SPU FIFO counts twice, compare every field, and confirm no FIFO position, flag, or timer changed.
 
 ## 4. Completeness, documentation, and integration
 

@@ -2,19 +2,23 @@
 
 #include "machine.h"
 
+#include <cstdio>
+
 // Generated from the device structs by tools/gen_debug_state.py. The table
 // uses offsetof/sizeof expressions compiled by the target compiler.
 #include "debug_state_schema.inc"
 
-inline constexpr u32 DEBUG_MIRROR_STRIDE = 0x10000;
+inline constexpr u32 DEBUG_MIRROR_STRIDE = DEBUG_SUBSYSTEM_STRIDE;
 inline constexpr u32 DEBUG_STATE_ALL =
     ((u32)1 << (u32)DebugSubsystem::Count) - 1u;
 
 struct DebugState {
     Machine* machine;
+    Arena* arena;
     u8* mirrors;
     u8* card_fallback;
     u32 dirty_mask;
+    DebugSnapshot snapshots[DEBUG_SNAPSHOT_SLOTS];
 };
 
 static_assert(sizeof(Machine) <= DEBUG_MIRROR_STRIDE, "Machine state exceeds its debug region");
@@ -162,6 +166,7 @@ DebugState* debug_state_create(Arena* arena, Machine* machine) {
     CHECK(machine);
     DebugState* state = push_struct(arena, DebugState);
     state->machine = machine;
+    state->arena = arena;
     state->mirrors = push_array(arena, u8, (iz)DebugSubsystem::Count * DEBUG_MIRROR_STRIDE);
     state->card_fallback = push_array(arena, u8, MEMORY_CARD_SIZE);
     state->dirty_mask = DEBUG_STATE_ALL;
@@ -754,6 +759,332 @@ void debug_state_list(DebugState* state, Str path, u32 depth, DebugFieldCategory
     }
     list_field(state, resolved, resolved.desc, resolved.base, &prefix, depth, category, limit,
                visitor, ctx);
+}
+
+static void decode_emit(DebugDecodeVisitor visitor, void* ctx, char const* name,
+                        char const* value) {
+    visitor(ctx, str_from_cstr(name), str_from_cstr(value));
+}
+
+static void decode_hex(DebugDecodeVisitor visitor, void* ctx, char const* name, u32 value) {
+    char buffer[24];
+    int len = std::snprintf(buffer, sizeof(buffer), "%X", value);
+    visitor(ctx, str_from_cstr(name), {buffer, (iz)len});
+}
+
+static void decode_bit(DebugDecodeVisitor visitor, void* ctx, char const* name, bool set) {
+    decode_emit(visitor, ctx, name, set ? "1" : "0");
+}
+
+static void decode_masked(DebugDecodeVisitor visitor, void* ctx, char const* name, u32 value,
+                          u32 shift, u32 width, char const* const* names, u32 name_count) {
+    u32 masked = (value >> shift) & ((1u << width) - 1u);
+    if (masked < name_count) {
+        decode_emit(visitor, ctx, name, names[masked]);
+    } else {
+        decode_hex(visitor, ctx, name, masked);
+    }
+}
+
+static constexpr char const* GPU_DMA_DIRECTION_NAMES[] = {
+    "off", "fifo", "cpu_to_vram", "vram_to_cpu",
+};
+static constexpr char const* TIMER_SYNC_NAMES[] = {
+    "free_run", "reset_on_hblank", "reset_and_pause", "pause_then_free",
+};
+static constexpr char const* DMA_SYNC_NAMES[] = {
+    "manual", "request", "linked_list", "reserved",
+};
+static constexpr char const* SPU_TRANSFER_NAMES[] = {
+    "stop", "manual_write", "dma_write", "dma_read",
+};
+static constexpr char const* CD_CAUSE_NAMES[] = {
+    "none", "data", "complete", "ack", "end", "error",
+};
+static constexpr char const* PAD_BUTTON_NAMES[] = {
+    "select", "l3", "r3", "start", "up", "right", "down", "left",
+    "l2", "r2", "l1", "r1", "triangle", "circle", "cross", "square",
+};
+static constexpr char const* DMA_CHANNEL_ENABLE_NAMES[] = {
+    "channel0_enable", "channel1_enable", "channel2_enable", "channel3_enable",
+    "channel4_enable", "channel5_enable", "channel6_enable",
+};
+static constexpr char const* DMA_CHANNEL_FLAG_NAMES[] = {
+    "channel0_flag", "channel1_flag", "channel2_flag", "channel3_flag",
+    "channel4_flag", "channel5_flag", "channel6_flag",
+};
+
+bool debug_state_decode(DebugDecoder decoder, u32 value, DebugDecodeVisitor visitor,
+                        void* ctx) {
+    CHECK(visitor);
+    switch (decoder) {
+    case DebugDecoder::None:
+        return false;
+    case DebugDecoder::GpuStatus:
+        decode_masked(visitor, ctx, "dma_direction", value, 29, 2, GPU_DMA_DIRECTION_NAMES,
+                      (u32)countof(GPU_DMA_DIRECTION_NAMES));
+        decode_bit(visitor, ctx, "dma_ready", (value & (1u << 26)) != 0);
+        decode_bit(visitor, ctx, "vram_ready", (value & (1u << 27)) != 0);
+        decode_bit(visitor, ctx, "display_disabled", (value & (1u << 23)) != 0);
+        decode_bit(visitor, ctx, "display_enabled", (value & (1u << 23)) == 0);
+        decode_bit(visitor, ctx, "irq", (value & (1u << 24)) != 0);
+        return true;
+    case DebugDecoder::TimerMode:
+        decode_masked(visitor, ctx, "sync_mode", value, 0, 2, TIMER_SYNC_NAMES,
+                      (u32)countof(TIMER_SYNC_NAMES));
+        decode_bit(visitor, ctx, "reset_on_target", (value & (1u << 3)) != 0);
+        decode_bit(visitor, ctx, "irq_on_target", (value & (1u << 4)) != 0);
+        decode_bit(visitor, ctx, "irq_on_overflow", (value & (1u << 5)) != 0);
+        decode_bit(visitor, ctx, "repeat", (value & (1u << 6)) != 0);
+        decode_bit(visitor, ctx, "level", (value & (1u << 7)) != 0);
+        decode_bit(visitor, ctx, "external_clock", (value & (1u << 8)) != 0);
+        decode_bit(visitor, ctx, "prescale", (value & (1u << 9)) != 0);
+        decode_bit(visitor, ctx, "toggle", (value & (1u << 10)) != 0);
+        decode_bit(visitor, ctx, "reached_target", (value & (1u << 11)) != 0);
+        decode_bit(visitor, ctx, "overflow", (value & (1u << 12)) != 0);
+        return true;
+    case DebugDecoder::DmaChcr:
+        decode_bit(visitor, ctx, "from_ram", (value & 1u) != 0);
+        decode_bit(visitor, ctx, "decrement", (value & (1u << 1)) != 0);
+        decode_masked(visitor, ctx, "sync_mode", value, 8, 2, DMA_SYNC_NAMES,
+                      (u32)countof(DMA_SYNC_NAMES));
+        decode_bit(visitor, ctx, "chopping", (value & (1u << 10)) != 0);
+        decode_bit(visitor, ctx, "start", (value & (1u << 24)) != 0);
+        decode_bit(visitor, ctx, "trigger", (value & (1u << 28)) != 0);
+        return true;
+    case DebugDecoder::DmaDpcr:
+        for (u32 channel = 0; channel < (u32)countof(DMA_CHANNEL_ENABLE_NAMES); channel++) {
+            decode_bit(visitor, ctx, DMA_CHANNEL_ENABLE_NAMES[channel],
+                       (value & (1u << (channel * 4 + 3))) != 0);
+        }
+        return true;
+    case DebugDecoder::DmaDicr:
+        decode_bit(visitor, ctx, "bus_error", (value & (1u << 15)) != 0);
+        decode_bit(visitor, ctx, "master_enable", (value & (1u << 23)) != 0);
+        for (u32 channel = 0; channel < (u32)countof(DMA_CHANNEL_FLAG_NAMES); channel++) {
+            decode_bit(visitor, ctx, DMA_CHANNEL_FLAG_NAMES[channel],
+                       (value & (1u << (24 + channel))) != 0);
+        }
+        decode_bit(visitor, ctx, "master_flag", (value & (1u << 31)) != 0);
+        return true;
+    case DebugDecoder::SpuControl:
+        decode_bit(visitor, ctx, "cd_audio_left", (value & 1u) != 0);
+        decode_bit(visitor, ctx, "cd_audio_right", (value & (1u << 1)) != 0);
+        decode_bit(visitor, ctx, "external_left", (value & (1u << 2)) != 0);
+        decode_bit(visitor, ctx, "external_right", (value & (1u << 3)) != 0);
+        decode_masked(visitor, ctx, "transfer_mode", value, 4, 2, SPU_TRANSFER_NAMES,
+                      (u32)countof(SPU_TRANSFER_NAMES));
+        decode_bit(visitor, ctx, "irq_enable", (value & (1u << 6)) != 0);
+        decode_bit(visitor, ctx, "reverb_enable", (value & (1u << 7)) != 0);
+        decode_hex(visitor, ctx, "noise_step", (value >> 8) & 3u);
+        decode_hex(visitor, ctx, "noise_shift", (value >> 10) & 0xFu);
+        decode_bit(visitor, ctx, "unmute", (value & (1u << 14)) != 0);
+        decode_bit(visitor, ctx, "enable", (value & (1u << 15)) != 0);
+        return true;
+    case DebugDecoder::SpuStatus:
+        decode_masked(visitor, ctx, "transfer_mode", value, 0, 2, SPU_TRANSFER_NAMES,
+                      (u32)countof(SPU_TRANSFER_NAMES));
+        decode_bit(visitor, ctx, "dma_read_request", (value & (1u << 9)) != 0);
+        decode_bit(visitor, ctx, "busy", (value & (1u << 10)) != 0);
+        return true;
+    case DebugDecoder::SpuAdsr1:
+        decode_bit(visitor, ctx, "attack_exponential", (value & (1u << 15)) != 0);
+        decode_hex(visitor, ctx, "attack_shift", (value >> 10) & 0x1Fu);
+        decode_hex(visitor, ctx, "attack_step", (value >> 8) & 0x3u);
+        decode_hex(visitor, ctx, "decay_shift", (value >> 4) & 0x7u);
+        decode_hex(visitor, ctx, "sustain_level", value & 0xFu);
+        return true;
+    case DebugDecoder::SpuAdsr2:
+        decode_bit(visitor, ctx, "sustain_exponential", (value & (1u << 31)) != 0);
+        decode_bit(visitor, ctx, "sustain_decrease", (value & (1u << 30)) != 0);
+        decode_hex(visitor, ctx, "sustain_shift", (value >> 24) & 0x1Fu);
+        decode_hex(visitor, ctx, "sustain_step", (value >> 22) & 0x3u);
+        decode_bit(visitor, ctx, "release_exponential", (value & (1u << 21)) != 0);
+        decode_hex(visitor, ctx, "release_shift", (value >> 16) & 0x1Fu);
+        return true;
+    case DebugDecoder::CdromStat:
+        decode_bit(visitor, ctx, "error", (value & 1u) != 0);
+        decode_bit(visitor, ctx, "motor_on", (value & (1u << 1)) != 0);
+        decode_bit(visitor, ctx, "seek_error", (value & (1u << 2)) != 0);
+        decode_bit(visitor, ctx, "id_error", (value & (1u << 3)) != 0);
+        decode_bit(visitor, ctx, "shell_open", (value & (1u << 4)) != 0);
+        decode_bit(visitor, ctx, "reading", (value & (1u << 5)) != 0);
+        decode_bit(visitor, ctx, "seeking", (value & (1u << 6)) != 0);
+        decode_bit(visitor, ctx, "playing", (value & (1u << 7)) != 0);
+        return true;
+    case DebugDecoder::CdromCause:
+        decode_masked(visitor, ctx, "cause", value, 0, 3, CD_CAUSE_NAMES,
+                      (u32)countof(CD_CAUSE_NAMES));
+        return true;
+    case DebugDecoder::CdromMode:
+        decode_bit(visitor, ctx, "cdda", (value & 1u) != 0);
+        decode_bit(visitor, ctx, "auto_disc_change", (value & (1u << 1)) != 0);
+        decode_bit(visitor, ctx, "report", (value & (1u << 2)) != 0);
+        decode_bit(visitor, ctx, "xa_filter", (value & (1u << 3)) != 0);
+        decode_bit(visitor, ctx, "ignore_bit", (value & (1u << 4)) != 0);
+        decode_bit(visitor, ctx, "read_sectors", (value & (1u << 5)) != 0);
+        decode_bit(visitor, ctx, "sector_size_924", (value & (1u << 6)) != 0);
+        decode_bit(visitor, ctx, "speed_1x", (value & (1u << 7)) != 0);
+        decode_hex(visitor, ctx, "raw", value & 0xFFu);
+        return true;
+    case DebugDecoder::Sio0Ctrl:
+        decode_bit(visitor, ctx, "tx_enable", (value & 1u) != 0);
+        decode_bit(visitor, ctx, "cs", (value & (1u << 1)) != 0);
+        decode_bit(visitor, ctx, "rx_enable", (value & (1u << 2)) != 0);
+        decode_bit(visitor, ctx, "ack", (value & (1u << 4)) != 0);
+        decode_bit(visitor, ctx, "reset", (value & (1u << 6)) != 0);
+        decode_bit(visitor, ctx, "port", (value & (1u << 13)) != 0);
+        return true;
+    case DebugDecoder::PadButtons:
+        for (u32 bit = 0; bit < (u32)countof(PAD_BUTTON_NAMES); bit++) {
+            decode_bit(visitor, ctx, PAD_BUTTON_NAMES[bit], (value & (1u << bit)) == 0);
+        }
+        return true;
+    case DebugDecoder::MemoryCardFlag:
+        decode_bit(visitor, ctx, "directory", (value & 0x08u) != 0);
+        decode_hex(visitor, ctx, "raw", value & 0xFFu);
+        return true;
+    }
+    return false;
+}
+
+bool debug_state_snapshot_save(DebugState* state, u32 slot, u32 subsystem_mask) {
+    CHECK(state);
+    if (slot >= DEBUG_SNAPSHOT_SLOTS) {
+        return false;
+    }
+    u32 mask = subsystem_mask & DEBUG_STATE_ALL;
+    u32 data_size = (u32)DebugSubsystem::Count * DEBUG_MIRROR_STRIDE;
+    DebugSnapshot& snapshot = state->snapshots[slot];
+    if (!snapshot.data) {
+        snapshot.data = push_array(state->arena, u8, data_size);
+    }
+    u8* data = (u8*)snapshot.data;
+    mem_zero(data, data_size);
+    for (u32 subsystem = 0; subsystem < (u32)DebugSubsystem::Count; subsystem++) {
+        if ((mask & ((u32)1 << subsystem)) == 0) {
+            continue;
+        }
+        if ((state->dirty_mask & ((u32)1 << subsystem)) != 0) {
+            build_mirror(state, (DebugSubsystem)subsystem);
+        }
+        mem_copy(data + subsystem * DEBUG_MIRROR_STRIDE,
+                 state->mirrors + subsystem * DEBUG_MIRROR_STRIDE, DEBUG_MIRROR_STRIDE);
+    }
+    snapshot.schema_version = DEBUG_STATE_SCHEMA_VERSION;
+    snapshot.build_tag = DEBUG_STATE_BUILD_TAG;
+    snapshot.subsystem_mask = mask;
+    snapshot.data_size = data_size;
+    return true;
+}
+
+DebugSnapshot const* debug_state_snapshot_get(DebugState* state, u32 slot) {
+    CHECK(state);
+    if (slot >= DEBUG_SNAPSHOT_SLOTS || !state->snapshots[slot].data) {
+        return nullptr;
+    }
+    return &state->snapshots[slot];
+}
+
+static void emit_diff(DebugDiffVisitor visitor, void* ctx, PathBuffer const& path,
+                      DebugSubsystem subsystem, DebugValueType type, u32 offset, u32 size,
+                      u8 const* before, u8 const* after) {
+    DebugDiffView view = {};
+    iz len = path.len < (iz)sizeof(view.path) - 1 ? path.len : (iz)sizeof(view.path) - 1;
+    if (len > 0) {
+        mem_copy(view.path, path.data, len);
+    }
+    view.path[len] = 0;
+    view.path_len = (u16)len;
+    view.subsystem = subsystem;
+    view.type = type;
+    view.offset = offset;
+    view.size = size;
+    view.count = 1;
+    view.before = before;
+    view.after = after;
+    visitor(ctx, view);
+}
+
+static void diff_struct(u8 const* before, u8 const* after, DebugSubsystem subsystem,
+                        DebugStructDesc const* desc, u32 base, PathBuffer* path,
+                        DebugDiffVisitor visitor, void* ctx) {
+    for (u32 i = 0; i < desc->field_count; i++) {
+        DebugFieldDesc const* field = &desc->fields[i];
+        if (field->kind == DebugFieldKind::Child ||
+            field->kind == DebugFieldKind::Excluded) {
+            continue;
+        }
+        u32 field_base = base + field->offset;
+        PathBuffer child_path = *path;
+        if (!path_append(&child_path, str_from_cstr(field->name))) {
+            continue;
+        }
+        if (field->kind == DebugFieldKind::Scalar) {
+            u8 const* before_field = before + field_base;
+            u8 const* after_field = after + field_base;
+            if (std::memcmp(before_field, after_field, field->size) != 0) {
+                emit_diff(visitor, ctx, child_path, subsystem, field->type, field_base,
+                          field->size, before_field, after_field);
+            }
+        } else if (field->kind == DebugFieldKind::Array) {
+            for (u32 element = 0; element < field->count; element++) {
+                u32 element_base = field_base + element * field->size;
+                u8 const* before_field = before + element_base;
+                u8 const* after_field = after + element_base;
+                if (std::memcmp(before_field, after_field, field->size) != 0) {
+                    PathBuffer element_path = child_path;
+                    if (!path_append_index(&element_path, element)) {
+                        break;
+                    }
+                    emit_diff(visitor, ctx, element_path, subsystem, field->type, element_base,
+                              field->size, before_field, after_field);
+                }
+            }
+        } else if (field->kind == DebugFieldKind::Struct) {
+            diff_struct(before, after, subsystem, field->element, field_base, &child_path,
+                        visitor, ctx);
+        } else if (field->kind == DebugFieldKind::ArrayOfStruct) {
+            for (u32 element = 0; element < field->count; element++) {
+                PathBuffer element_path = child_path;
+                if (!path_append_index(&element_path, element)) {
+                    break;
+                }
+                diff_struct(before, after, subsystem, field->element,
+                            field_base + element * field->size, &element_path, visitor, ctx);
+            }
+        }
+    }
+}
+
+bool debug_state_diff(DebugSnapshot const* before, DebugSnapshot const* after,
+                      DebugDiffVisitor visitor, void* ctx) {
+    CHECK(visitor);
+    if (!before || !after || !before->data || !after->data) {
+        return false;
+    }
+    if (before->schema_version != after->schema_version ||
+        before->build_tag != after->build_tag ||
+        before->subsystem_mask != after->subsystem_mask ||
+        before->data_size != after->data_size) {
+        return false;
+    }
+    for (u32 subsystem = 0; subsystem < (u32)DebugSubsystem::Count; subsystem++) {
+        if ((before->subsystem_mask & ((u32)1 << subsystem)) == 0) {
+            continue;
+        }
+        DebugStructDesc const* desc = struct_for_subsystem((DebugSubsystem)subsystem);
+        if (!desc) {
+            continue;
+        }
+        u8 const* before_base = before->data + subsystem * DEBUG_MIRROR_STRIDE;
+        u8 const* after_base = after->data + subsystem * DEBUG_MIRROR_STRIDE;
+        PathBuffer prefix = {};
+        path_init(&prefix, debug_subsystem_name((DebugSubsystem)subsystem));
+        diff_struct(before_base, after_base, (DebugSubsystem)subsystem, desc, 0, &prefix,
+                    visitor, ctx);
+    }
+    return true;
 }
 
 Str debug_subsystem_name(DebugSubsystem subsystem) {

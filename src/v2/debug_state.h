@@ -107,6 +107,7 @@ struct DebugStructDesc {
 
 inline constexpr iz DEBUG_FIELD_PATH_MAX = 192;
 inline constexpr u32 DEBUG_FIELD_NO_INDEX = 0xFFFFFFFFu;
+inline constexpr u32 DEBUG_SUBSYSTEM_STRIDE = 0x10000;
 
 // A field view. `path` is a fixed buffer so a returned value does not depend on
 // a temporary allocation. `data` points into the read-only state mirror and is
@@ -163,6 +164,45 @@ bool debug_state_read_address(DebugState* state, u32 address, u32 len, void* dst
 bool debug_state_get(DebugState* state, Str path, DebugFieldView* out);
 void debug_state_list(DebugState* state, Str path, u32 depth, DebugFieldCategory category,
                       u32 limit, DebugFieldVisitor visitor, void* ctx);
+
+// Pure status decoders. The visitor receives one named item per decoded bit or
+// subfield; the raw value is always still available in the field view.
+using DebugDecodeVisitor = void (*)(void* ctx, Str name, Str value);
+bool debug_state_decode(DebugDecoder decoder, u32 value, DebugDecodeVisitor visitor,
+                        void* ctx);
+
+inline constexpr u32 DEBUG_SNAPSHOT_SLOTS = 4;
+
+struct DebugSnapshot {
+    u32 schema_version;
+    u32 build_tag;
+    u32 subsystem_mask;
+    u32 data_size;
+    u8 const* data;
+};
+
+// Snapshots copy the state mirrors, not the large buffer regions. The store is
+// bounded to DEBUG_SNAPSHOT_SLOTS per DebugState.
+bool debug_state_snapshot_save(DebugState* state, u32 slot, u32 subsystem_mask);
+DebugSnapshot const* debug_state_snapshot_get(DebugState* state, u32 slot);
+
+struct DebugDiffView {
+    char path[DEBUG_FIELD_PATH_MAX];
+    u16 path_len;
+    DebugSubsystem subsystem;
+    DebugValueType type;
+    u32 offset;
+    u32 size;
+    u32 count;
+    u8 const* before;
+    u8 const* after;
+};
+
+using DebugDiffVisitor = void (*)(void* ctx, DebugDiffView const& view);
+
+// Returns false when the snapshots have different schema/build tags or masks.
+bool debug_state_diff(DebugSnapshot const* before, DebugSnapshot const* after,
+                      DebugDiffVisitor visitor, void* ctx);
 
 Str debug_subsystem_name(DebugSubsystem subsystem);
 bool debug_subsystem_from_name(Str name, DebugSubsystem* out);

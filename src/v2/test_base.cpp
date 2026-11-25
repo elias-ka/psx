@@ -3289,6 +3289,247 @@ static void test_debug_state_dirty() {
     arena_destroy(arena);
 }
 
+struct DecodeCapture {
+    u32 count;
+    bool saw_dma_ready;
+    bool dma_ready;
+    bool saw_display_enabled;
+    bool display_enabled;
+    bool saw_repeat;
+    bool repeat;
+    bool saw_select;
+    bool select_pressed;
+    bool saw_cross;
+    bool cross_pressed;
+    bool saw_directory;
+    bool directory;
+    bool saw_start;
+    bool saw_trigger;
+    bool saw_attack_exponential;
+    bool saw_cd_error;
+    bool saw_tx_enable;
+};
+
+static void capture_decode(void* ctx, Str name, Str value) {
+    DecodeCapture* capture = (DecodeCapture*)ctx;
+    capture->count++;
+    if (name == "dma_ready") {
+        capture->saw_dma_ready = true;
+        capture->dma_ready = value == "1";
+    } else if (name == "display_enabled") {
+        capture->saw_display_enabled = true;
+        capture->display_enabled = value == "1";
+    } else if (name == "repeat") {
+        capture->saw_repeat = true;
+        capture->repeat = value == "1";
+    } else if (name == "select") {
+        capture->saw_select = true;
+        capture->select_pressed = value == "1";
+    } else if (name == "cross") {
+        capture->saw_cross = true;
+        capture->cross_pressed = value == "1";
+    } else if (name == "directory") {
+        capture->saw_directory = true;
+        capture->directory = value == "1";
+    } else if (name == "start") {
+        capture->saw_start = true;
+    } else if (name == "trigger") {
+        capture->saw_trigger = true;
+    } else if (name == "attack_exponential") {
+        capture->saw_attack_exponential = value == "1";
+    } else if (name == "cause") {
+        capture->saw_cd_error = value == "error";
+    } else if (name == "tx_enable") {
+        capture->saw_tx_enable = value == "1";
+    }
+}
+
+static void test_debug_state_decode() {
+    DecodeCapture gpu = {};
+    check(debug_state_decode(DebugDecoder::GpuStatus, 0x4D802000, capture_decode, &gpu),
+          "gpu status decoded");
+    check(gpu.count > 0 && gpu.saw_dma_ready && gpu.dma_ready, "gpu dma ready");
+    check(gpu.saw_display_enabled && !gpu.display_enabled, "gpu display disabled");
+
+    DecodeCapture timer = {};
+    check(debug_state_decode(DebugDecoder::TimerMode, 0x0045, capture_decode, &timer),
+          "timer mode decoded");
+    check(timer.saw_repeat && timer.repeat, "timer repeat bit");
+
+    DecodeCapture pad = {};
+    check(debug_state_decode(DebugDecoder::PadButtons, 0xFFFE, capture_decode, &pad),
+          "pad buttons decoded");
+    check(pad.saw_select && pad.select_pressed, "select is pressed");
+    check(pad.saw_cross && !pad.cross_pressed, "cross is released");
+
+    DecodeCapture card = {};
+    check(debug_state_decode(DebugDecoder::MemoryCardFlag, 0x08, capture_decode, &card),
+          "memory card flag decoded");
+    check(card.saw_directory && card.directory, "memory card directory flag");
+
+    DecodeCapture dma = {};
+    check(debug_state_decode(DebugDecoder::DmaChcr, 0x11000000, capture_decode, &dma),
+          "dma chcr decoded");
+    check(dma.saw_start && dma.saw_trigger, "dma start and trigger");
+
+    DecodeCapture spu = {};
+    check(debug_state_decode(DebugDecoder::SpuAdsr1, 0x8000, capture_decode, &spu),
+          "spu adsr decoded");
+    check(spu.saw_attack_exponential, "spu attack exponential");
+
+    DecodeCapture cd = {};
+    check(debug_state_decode(DebugDecoder::CdromCause, 5, capture_decode, &cd),
+          "cdrom cause decoded");
+    check(cd.saw_cd_error, "cdrom error cause");
+
+    DecodeCapture sio = {};
+    check(debug_state_decode(DebugDecoder::Sio0Ctrl, 1, capture_decode, &sio),
+          "sio0 ctrl decoded");
+    check(sio.saw_tx_enable, "sio0 tx enable");
+
+    DecodeCapture none = {};
+    check(!debug_state_decode(DebugDecoder::None, 0, capture_decode, &none),
+          "no decoder returns false");
+}
+
+static void test_debug_state_exclusions() {
+    u32 excluded = 0;
+    bool saw_included_pointer = false;
+    for (u32 i = 0; i < debug_state_struct_count(); i++) {
+        DebugStructDesc const* desc = debug_state_struct_at(i);
+        for (u32 field_index = 0; field_index < desc->field_count; field_index++) {
+            DebugFieldDesc const* field = &desc->fields[field_index];
+            if (field->kind == DebugFieldKind::Excluded) {
+                check(field->exclusion && field->exclusion[0] != 0,
+                      "excluded field has a reason");
+                check(field->category == DebugFieldCategory::Excluded,
+                      "excluded field category");
+                excluded++;
+            } else {
+                check(field->exclusion == nullptr, "included field has no exclusion");
+            }
+            if (field->type == DebugValueType::Pointer ||
+                field->type == DebugValueType::Function ||
+                field->type == DebugValueType::File) {
+                if (field->kind != DebugFieldKind::Excluded) {
+                    saw_included_pointer = true;
+                }
+            }
+        }
+    }
+    check(excluded > 0, "exclusion manifest is not empty");
+    check(!saw_included_pointer, "pointer and handle fields are excluded");
+}
+
+struct DiffCapture {
+    u32 count;
+    bool saw_gpu_status;
+    bool saw_cpu_pc;
+    bool saw_spu_pitch;
+    bool saw_before_and_after;
+};
+
+static void capture_diff(void* ctx, DebugDiffView const& view) {
+    DiffCapture* capture = (DiffCapture*)ctx;
+    capture->count++;
+    Str path{view.path, view.path_len};
+    if (path == "gpu.status") {
+        capture->saw_gpu_status = true;
+    } else if (path == "cpu.pc") {
+        capture->saw_cpu_pc = true;
+    } else if (path == "spu.voice[3].pitch_reg") {
+        capture->saw_spu_pitch = true;
+    }
+    if (view.before && view.after) {
+        capture->saw_before_and_after = true;
+    }
+}
+
+static void test_debug_state_snapshots() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    DebugState* state = debug_state_create(arena, machine);
+    u32 all = ((u32)1 << (u32)DebugSubsystem::Count) - 1u;
+
+    machine->gpu.status = 0x11111111;
+    machine->cpu.pc = 0x80010000;
+    machine->spu.voice[3].pitch_reg = 0x1234;
+    debug_state_invalidate(state);
+    check(debug_state_snapshot_save(state, 0, all), "snapshot 0 saved");
+    DebugSnapshot const* first = debug_state_snapshot_get(state, 0);
+    check(first && first->schema_version == 1, "snapshot schema tag");
+    check(first->build_tag == debug_state_build_tag(), "snapshot build tag");
+    check(first->subsystem_mask == all, "snapshot mask");
+    check(first->data_size == (u32)DebugSubsystem::Count * DEBUG_SUBSYSTEM_STRIDE,
+          "snapshot data size");
+
+    u32 const* snapshot_status = (u32 const*)(first->data +
+        (u32)DebugSubsystem::Gpu * DEBUG_SUBSYSTEM_STRIDE + offsetof(Gpu, status));
+    check(*snapshot_status == 0x11111111, "snapshot gpu status");
+    u16 const* snapshot_pitch = (u16 const*)(first->data +
+        (u32)DebugSubsystem::Spu * DEBUG_SUBSYSTEM_STRIDE + offsetof(Spu, voice) +
+        3 * sizeof(SpuVoice) + offsetof(SpuVoice, pitch_reg));
+    check(*snapshot_pitch == 0x1234, "snapshot spu voice");
+
+    machine->gpu.status = 0x22222222;
+    machine->cpu.pc = 0x80020000;
+    debug_state_invalidate(state);
+    check(debug_state_snapshot_save(state, 1, all), "snapshot 1 saved");
+    DebugSnapshot const* second = debug_state_snapshot_get(state, 1);
+    check(second != nullptr, "snapshot 1 present");
+
+    DiffCapture diff = {};
+    check(debug_state_diff(first, second, capture_diff, &diff), "snapshot diff");
+    check(diff.saw_gpu_status && diff.saw_cpu_pc, "snapshot diff changed fields");
+    check(!diff.saw_spu_pitch, "snapshot diff omits unchanged field");
+    check(diff.saw_before_and_after, "snapshot diff carries values");
+
+    DebugSnapshot fake = *second;
+    fake.build_tag ^= 1u;
+    check(!debug_state_diff(first, &fake, capture_diff, &diff), "mismatched tags rejected");
+    check(!debug_state_snapshot_save(state, DEBUG_SNAPSHOT_SLOTS, all),
+          "snapshot store is bounded");
+    check(debug_state_snapshot_get(state, DEBUG_SNAPSHOT_SLOTS) == nullptr,
+          "out-of-range snapshot is absent");
+
+    arena_destroy(arena);
+}
+
+static void test_debug_state_passive() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    DebugState* state = debug_state_create(arena, machine);
+
+    machine->spu.fifo_count = 3;
+    machine->spu.fifo[0] = 0x1111;
+    machine->spu.transfer_address = 0x1234;
+    machine->cdrom.data_pos = 7;
+    machine->cdrom.pending_count = 2;
+    machine->cdrom.sector_timer = 12345;
+    machine->cdrom.cause = 5;
+    debug_state_invalidate(state);
+
+    DebugFieldView view = {};
+    check(debug_state_get(state, "spu.fifo_count", &view), "spu fifo count path");
+    check(view.data && *(u32 const*)view.data == 3, "spu fifo count value");
+    check(debug_state_get(state, "spu.fifo[0]", &view), "spu fifo value path");
+    check(view.data && *(u16 const*)view.data == 0x1111, "spu fifo value");
+    check(debug_state_get(state, "cdrom.data_pos", &view), "cdrom data pos path");
+    check(view.data && *(u16 const*)view.data == 7, "cdrom data pos value");
+    check(debug_state_get(state, "cdrom.cause", &view), "cdrom cause path");
+    check(view.data && *(u8 const*)view.data == 5, "cdrom cause value");
+
+    check(machine->spu.fifo_count == 3, "spu fifo count unchanged");
+    check(machine->spu.fifo[0] == 0x1111, "spu fifo unchanged");
+    check(machine->spu.transfer_address == 0x1234, "spu transfer unchanged");
+    check(machine->cdrom.data_pos == 7, "cdrom data pos unchanged");
+    check(machine->cdrom.pending_count == 2, "cdrom pending unchanged");
+    check(machine->cdrom.sector_timer == 12345, "cdrom timer unchanged");
+    check(machine->cdrom.cause == 5, "cdrom cause unchanged");
+
+    arena_destroy(arena);
+}
+
 struct DebugFieldCounter {
     u32 count;
     u32 excluded;
@@ -3463,6 +3704,10 @@ int main() {
     test_debug_state_mirrors();
     test_debug_state_buffers();
     test_debug_state_dirty();
+    test_debug_state_decode();
+    test_debug_state_exclusions();
+    test_debug_state_snapshots();
+    test_debug_state_passive();
     test_debug_state();
     std::println("psx2_base: ok");
     return 0;
