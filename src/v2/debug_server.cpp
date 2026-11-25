@@ -2103,7 +2103,7 @@ static void agent_handle_line(DebugServer* server, char* line) {
     }
     if (strcmp(command, "vram") == 0) {
         if (count >= 2 && strcmp(tokens[1], "hash") == 0) {
-            u64 hash = 1469598103934665603ull;
+            u64 hash = 14695981039346656037ull;
             u8 chunk[4096] = {};
             for (u32 offset = 0; offset < 0x100000u; offset += (u32)sizeof(chunk)) {
                 if (!debug_state_read_address(server->state, 0xF0000000u + offset,

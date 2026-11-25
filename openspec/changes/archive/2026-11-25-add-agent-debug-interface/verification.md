@@ -103,7 +103,7 @@ Commands and selected responses (every line parsed with
  "env_phase":0,"playing":0,"kon_pending":0,"kof_pending":0}, ...]}
 
 > vram hash
-{"ok":true,"proto":1,"vram":{"hash":"0x3965BF7A845D0383","bytes":1048576}}
+{"ok":true,"proto":1,"vram":{"hash":"0xA96777069D622325","bytes":1048576}}
 
 > trace last-pcs 8
 {"ok":true,"proto":1,"last_pcs":["0x80011BF8","0x80011BFC",
@@ -178,8 +178,8 @@ or connection failures.
 
 ## VRAM, screenshot, and trace
 
-- `vram hash` changed from `0x3965BF7A845D0383` to
-  `0xE4AE1ED9D9B9B409` after `write 0xF0000000 FFFF`.
+- `vram hash` changed from `0xA96777069D622325` to
+  `0x6F7758CA2D9893AB` after `write 0xF0000000 FFFF`.
 - `vram dump` produced exactly 1,048,576 bytes.
 - A PNG began with `89 50 4E 47 0D 0A 1A 0A`, was 256x240, and its hash changed
   after enabling display (`write 0x1F801814 00000003`) and changing VRAM.
