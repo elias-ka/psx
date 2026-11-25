@@ -29,7 +29,6 @@ add_library(psx2_base STATIC
     "dma.cpp"
     "disc.h"
     "disc.cpp"
-    "disc_iso.cpp"
     "gpu.h"
     "gpu.cpp"
     "mdec.h"

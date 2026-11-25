@@ -1083,93 +1083,6 @@ static void test_disc_cue() {
     }
 }
 
-static iz cstr_len(char const* text) {
-    iz len = 0;
-    while (text[len] != '\0') {
-        len++;
-    }
-    return len;
-}
-
-static void iso_put_le32(u8* p, u32 value) {
-    p[0] = (u8)value;
-    p[1] = (u8)(value >> 8);
-    p[2] = (u8)(value >> 16);
-    p[3] = (u8)(value >> 24);
-}
-
-static iz iso_record(u8* dst, u8 const* name, u8 name_len, u32 lba, u32 size, u8 flags) {
-    iz len = 33 + (iz)name_len;
-    len += len & 1;
-    mem_zero(dst, len);
-    dst[0] = (u8)len;
-    iso_put_le32(dst + 2, lba);
-    iso_put_le32(dst + 6, lba);
-    iso_put_le32(dst + 10, size);
-    iso_put_le32(dst + 14, size);
-    dst[25] = flags;
-    dst[28] = 1;
-    dst[29] = 0;
-    dst[32] = name_len;
-    mem_copy(dst + 33, name, (iz)name_len);
-    return len;
-}
-
-// Minimal ISO9660 image with a primary volume descriptor, one root directory,
-// SYSTEM.CNF, and a stub PS-X EXE.
-static bool write_disc_boot_image(char const* path, char const* config, bool include_config) {
-    constexpr u32 ROOT_LBA = 20;
-    constexpr u32 CNF_LBA = 21;
-    constexpr u32 EXE_LBA = 22;
-    constexpr u32 SECTOR_COUNT = 23;
-    constexpr u32 EXE_SIZE = 64;
-    iz config_len = cstr_len(config);
-    if (config_len >= DISC_USER_DATA_SIZE) {
-        return false;
-    }
-
-    std::FILE* file = std::fopen(path, "wb");
-    if (!file) {
-        return false;
-    }
-    bool ok = true;
-    u8 sector[DISC_USER_DATA_SIZE];
-    for (u32 lba = 0; lba < SECTOR_COUNT && ok; lba++) {
-        mem_zero(sector, (iz)sizeof(sector));
-        if (lba == 16) {
-            sector[0] = 1;
-            mem_copy(sector + 1, "CD001", 5);
-            sector[6] = 1;
-            mem_set(sector + 40, ' ', 32);
-            mem_copy(sector + 40, "PSX2 TEST DISC", 14);
-            static u8 const root_name[1] = {0};
-            iso_record(sector + 156, root_name, 1, ROOT_LBA, DISC_USER_DATA_SIZE, 0x02);
-        } else if (lba == 17) {
-            sector[0] = 255;
-            mem_copy(sector + 1, "CD001", 5);
-            sector[6] = 1;
-        } else if (lba == ROOT_LBA) {
-            static u8 const dot[1] = {0};
-            static u8 const dotdot[1] = {1};
-            iz pos = 0;
-            pos += iso_record(sector + pos, dot, 1, ROOT_LBA, DISC_USER_DATA_SIZE, 0x02);
-            pos += iso_record(sector + pos, dotdot, 1, ROOT_LBA, DISC_USER_DATA_SIZE, 0x02);
-            if (include_config) {
-                pos += iso_record(sector + pos, (u8 const*)"SYSTEM.CNF;1", 12, CNF_LBA,
-                                  (u32)config_len, 0);
-            }
-            iso_record(sector + pos, (u8 const*)"SLUS_000.67;1", 13, EXE_LBA, EXE_SIZE, 0);
-        } else if (lba == CNF_LBA && include_config) {
-            mem_copy(sector, config, config_len);
-        } else if (lba == EXE_LBA) {
-            mem_copy(sector, "PS-X EXE", 8);
-        }
-        ok = std::fwrite(sector, 1, sizeof(sector), file) == sizeof(sector);
-    }
-    std::fclose(file);
-    return ok;
-}
-
 static void test_disc_title_serial() {
     char const* path = "Crash Bandicoot (USA).iso";
     std::FILE* file = std::fopen(path, "wb");
@@ -1195,54 +1108,6 @@ static void test_disc_title_serial() {
     check(disc_load(&disc, str_from_cstr(path), DiscRegion::America, &error), "title image loads");
     check(disc_title(&disc) == "Crash Bandicoot (USA)", "path title beats serial");
     disc_unload(&disc);
-    std::remove(path);
-}
-
-static void test_disc_boot_exe() {
-    char const* path = "psx2_disc_boot.iso";
-    Disc disc{};
-    Str error;
-
-    check(write_disc_boot_image(path, "BOOT = cdrom:\\slus_000.67;1\nTCB = 4\n", true),
-          "write disc boot image");
-    check(disc_load(&disc, str_from_cstr(path), DiscRegion::America, &error),
-          "disc boot image loads");
-    check(disc_title(&disc) == "PSX2 TEST DISC", "iso volume title");
-    Arena* arena = arena_create(1 << 20);
-    Str data;
-    Str name;
-    check(disc_boot_exe(&disc, arena, &data, &name, &error), "disc boot executable found");
-    check(data.len == 64 && memcmp(data.data, "PS-X EXE", 8) == 0, "disc boot bytes");
-    check(str_equal_fold(name, str_from_cstr("slus_000.67")), "disc boot name normalized");
-    arena_destroy(arena);
-    disc_unload(&disc);
-
-    check(write_disc_boot_image(path, "BOOT = cdrom:\\NOPE.EXE;1\n", true),
-          "write missing exe image");
-    check(disc_load(&disc, str_from_cstr(path), DiscRegion::America, &error),
-          "missing exe image loads");
-    arena = arena_create(1 << 20);
-    check(!disc_boot_exe(&disc, arena, &data, &name, &error), "missing disc boot exe rejected");
-    check(error.len > 0, "missing exe diagnostic");
-    arena_destroy(arena);
-    disc_unload(&disc);
-
-    check(write_disc_boot_image(path, "TCB = 4\n", true), "write no boot line image");
-    check(disc_load(&disc, str_from_cstr(path), DiscRegion::America, &error),
-          "no boot line image loads");
-    arena = arena_create(1 << 20);
-    check(!disc_boot_exe(&disc, arena, &data, &name, &error), "no boot line rejected");
-    arena_destroy(arena);
-    disc_unload(&disc);
-
-    check(write_disc_boot_image(path, "", false), "write no config image");
-    check(disc_load(&disc, str_from_cstr(path), DiscRegion::America, &error),
-          "no config image loads");
-    arena = arena_create(1 << 20);
-    check(!disc_boot_exe(&disc, arena, &data, &name, &error), "missing SYSTEM.CNF rejected");
-    arena_destroy(arena);
-    disc_unload(&disc);
-
     std::remove(path);
 }
 
@@ -1677,6 +1542,7 @@ static void test_cdrom_causes() {
     bus_write8(&machine->bus, 0x1F801800, 0);
 
     bus_write8(&machine->bus, 0x1F801801, CDROM_CMD_INIT);
+    machine->cdrom.command_timer = 0;
     machine_step(machine);
     check(machine->cdrom.cause == CDROM_CAUSE_ACK, "init acknowledges first");
     check(machine->cdrom.pending_count == 1, "completion waits in the queue");
@@ -1702,12 +1568,14 @@ static void test_cdrom_causes() {
     bus_write8(&machine->bus, 0x1F801802, 0x00);
     bus_write8(&machine->bus, 0x1F801800, 0);
     bus_write8(&machine->bus, 0x1F801801, CDROM_CMD_NOP);
+    machine->cdrom.command_timer = 0;
     machine_step(machine);
     check(machine->cdrom.cause == CDROM_CAUSE_ACK, "masked cause is visible");
     check((bus_read16(&machine->bus, 0x1F801070) & irq2) == 0,
           "masked cause does not raise irq2");
 
     bus_write8(&machine->bus, 0x1F801801, CDROM_CMD_NOP);
+    machine->cdrom.command_timer = 0;
     machine_step(machine);
     check(machine->cdrom.busy, "command waits while a cause is visible");
     bus_write8(&machine->bus, 0x1F801800, 1);
@@ -1722,6 +1590,9 @@ static void test_cdrom_causes() {
 static void cdrom_send_command(Machine* machine, u8 command) {
     bus_write8(&machine->bus, 0x1F801800, 0);
     bus_write8(&machine->bus, 0x1F801801, command);
+    // Most tests drive one instruction at a time and are about the response
+    // sequence, not the pickup delay.
+    machine->cdrom.command_timer = 0;
 }
 
 static void cdrom_send_param(Machine* machine, u8 value) {
@@ -1740,6 +1611,24 @@ static u8 cdrom_result(Machine* machine) { return (u8)bus_read8(&machine->bus, 0
 // The HC05 needs a main-loop pass before the queued response becomes visible.
 static void cdrom_promote(Machine* machine) {
     cdrom_step(&machine->cdrom, CDROM_PROMOTE_CYCLES);
+}
+
+static void test_cdrom_pickup_delay() {
+    Arena* arena = arena_create(64 << 20);
+    Disc disc{};
+    disc.present = true;
+    MachineConfig config{};
+    config.disc = &disc;
+    Machine* machine = machine_create(arena, config);
+
+    bus_write8(&machine->bus, 0x1F801800, 0);
+    bus_write8(&machine->bus, 0x1F801801, CDROM_CMD_INIT);
+    check(machine->cdrom.command_timer == CDROM_INIT_CYCLES, "init pickup timer");
+    check(machine->cdrom.cause == CDROM_CAUSE_NONE, "init is not acknowledged before pickup");
+    cdrom_step(&machine->cdrom, CDROM_INIT_CYCLES);
+    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "init acknowledges after pickup");
+
+    arena_destroy(arena);
 }
 
 static void test_cdrom_commands() {
@@ -3131,7 +3020,6 @@ int main() {
     test_disc_msf();
     test_disc_cue();
     test_disc_title_serial();
-    test_disc_boot_exe();
     test_mdec_registers();
     test_mdec_flat_macroblock();
     test_mdec_dma();
@@ -3141,6 +3029,7 @@ int main() {
     test_region_from_bios();
     test_cdrom_registers();
     test_cdrom_causes();
+    test_cdrom_pickup_delay();
     test_cdrom_inert();
     test_cdrom_commands();
     test_cdrom_seek_location();

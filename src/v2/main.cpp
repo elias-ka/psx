@@ -479,7 +479,7 @@ int main(int argc, char** argv) {
     }
 
     char bios_buffer[1024] = {};
-    if (options.bios.len == 0 && options.exe.len == 0) {
+    if (options.bios.len == 0 && options.exe.len == 0 && options.cd.len == 0) {
         options.bios = prompt_bios_path(bios_buffer, (iz)sizeof(bios_buffer));
         if (options.bios.len == 0) {
             std::println(stderr, "no BIOS path provided");
@@ -518,30 +518,19 @@ int main(int argc, char** argv) {
         std::println("mounted disc: {}", options.cd);
     }
 
-    // A disc boot executable is read here too, so its header can name the
-    // region before the machine is created.
-    Str boot_data;
-    Str boot_name;
-    bool have_boot = false;
-    if (options.exe.len == 0 && disc.present) {
-        Str boot_error;
-        if (!disc_boot_exe(&disc, persistent, &boot_data, &boot_name, &boot_error)) {
-            std::println(stderr, "disc boot: {}", boot_error);
-            return 1;
-        }
-        have_boot = true;
-        std::println("disc boot: {}", boot_name);
+    // A disc without a BIOS has no shell to load it. Host PS-EXEs keep their
+    // direct-load path, but a disc game needs the real boot sequence.
+    if (options.exe.len == 0 && disc.present && bios_data.len == 0) {
+        std::println(stderr, "disc boot requires a BIOS image");
+        return 1;
     }
 
-    // Explicit selection, then the program header, then the disc license, then
-    // the BIOS version string.
+    // Explicit selection, then the host program header, then the disc license,
+    // then the BIOS version string.
     ConsoleRegion region = options.region_set ? options.region
                                               : (disc.present ? disc.region : bios_region);
-    if (!options.region_set) {
-        Str program = options.exe.len > 0 ? exe_data : (have_boot ? boot_data : Str{});
-        if (program.len > 0) {
-            region = region_from_exe(program, region);
-        }
+    if (!options.region_set && options.exe.len > 0) {
+        region = region_from_exe(exe_data, region);
     }
     std::println("console region: {}", region_name(region));
 
@@ -606,16 +595,10 @@ int main(int argc, char** argv) {
                 return 1;
             }
         }
-    } else if (have_boot) {
-        // No host EXE: take the executable named by the disc's SYSTEM.CNF at the
-        // same hook. The BIOS still runs, so the SCE logo and kernel are real.
-        sideload.exe_data = boot_data;
-        sideload.pending = bios_data.len > 0;
-        if (sideload.pending) {
-            std::println("disc boots after BIOS");
-        } else if (!apply_sideload(machine, sideload.exe_data)) {
-            return 1;
-        }
+    } else if (disc.present) {
+        // No host EXE: let the real BIOS shell read SYSTEM.CNF and load the
+        // disc executable through the emulated CD-ROM.
+        std::println("disc boot: BIOS shell");
     } else {
         std::println("loaded BIOS: {}", options.bios);
     }

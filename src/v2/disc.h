@@ -98,11 +98,6 @@ struct DiscSector {
 
 bool disc_read_sector(Disc const* disc, u32 lba, DiscSector* out);
 
-// Reads the ISO9660 boot executable named by SYSTEM.CNF into `arena`. Returns
-// false and sets `error` to a static diagnostic on failure. Only the executable
-// is copied; the image itself stays a read-only mapping.
-[[nodiscard]] bool disc_boot_exe(Disc const* disc, Arena* arena, Str* out_data, Str* out_name, Str* error);
-
 struct DiscPosition {
     u8 track; // BCD
     u8 index; // BCD

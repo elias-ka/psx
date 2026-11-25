@@ -22,12 +22,13 @@ reproduce every hardware or BIOS detail.
 
 - Optimize for observable boot/game progress. Stop emulating a subsystem once
   the visible behavior works.
-- Games are sideloaded as PS-EXE binaries, the same way the test ROMs are
-  loaded. Do not build a BIOS boot path or an HLE BIOS unless the user asks for
-  it.
+- Disc games boot through the real BIOS shell: the BIOS reads `SYSTEM.CNF`,
+  initializes the CD-ROM, loads the boot executable, and starts it. A host
+  `--exe` and the test ROMs use the PS-EXE sideload hook. Do not add
+  game-specific boot shims; fix the hardware behavior the guest uses.
 - Do not reverse-engineer or emulate BIOS internals (kernel exception/TCB
   handling, scheduler, CD command/IRQ protocol, memory-card protocols). Emulate
-  the CPU and the devices/commands the sideloaded binaries actually use.
+  the CPU and the devices/commands the booted software actually uses.
 - `ps1_docs/` is reference material, not a mandate. Use it to understand
   behavior; do not turn every documented register or timing into a task.
 - Validate with the BIOS/game/test ROMs and visible output. Cycle accuracy,
