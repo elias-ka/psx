@@ -143,7 +143,11 @@ bool memory_card_receive(MemoryCard* card, u8 byte) {
             card->index = 1; // 5Ah is already loaded as the next reply
             break;
         default:
-            card_abort(card);
+            // An unsupported command replies with the flag byte; the transfer
+            // that clocks it out gets no /ACK.
+            card->tx = card->flag;
+            card->ack = true;
+            card->phase = CARD_PHASE_IDLE;
             return true;
         }
         card->tx = 0x5A;
@@ -225,13 +229,16 @@ bool memory_card_receive(MemoryCard* card, u8 byte) {
     }
 
     case CARD_PHASE_READ_CHECKSUM:
-        card->phase = CARD_PHASE_READ_END;
+        // Prepare the end byte; the following transfer clocks it out and the
+        // card releases /ACK afterwards.
         card->tx = CARD_END_GOOD;
         card->ack = true;
+        card->phase = CARD_PHASE_IDLE;
         break;
 
     case CARD_PHASE_READ_END:
-        card_abort(card);
+        card->tx = 0xFF;
+        card->ack = false;
         break;
 
     case CARD_PHASE_WRITE_ID1:
@@ -300,20 +307,26 @@ bool memory_card_receive(MemoryCard* card, u8 byte) {
         break;
 
     case CARD_PHASE_WRITE_ACK2:
-        card->phase = CARD_PHASE_WRITE_END;
+        // Prepare the end byte; the following transfer clocks it out and the
+        // card releases /ACK afterwards.
         card->tx = card->end;
         card->ack = true;
+        card->phase = CARD_PHASE_IDLE;
         break;
 
     case CARD_PHASE_WRITE_END:
-        card_abort(card);
+        card->tx = 0xFF;
+        card->ack = false;
         break;
 
     case CARD_PHASE_ID:
         if (card->index < 8) {
             card->tx = CARD_ID_REPLIES[card->index];
-            card->index++;
             card->ack = true;
+            card->index++;
+            if (card->index >= 8) {
+                card->phase = CARD_PHASE_IDLE;
+            }
         } else {
             card_abort(card);
         }

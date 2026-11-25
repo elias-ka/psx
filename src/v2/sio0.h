@@ -31,15 +31,24 @@ enum : u32 {
     SIO0_CTRL_RXEN = 1u << 2,
     SIO0_CTRL_ACK = 1u << 4,
     SIO0_CTRL_RESET = 1u << 6,
+    SIO0_CTRL_TXINTEN = 1u << 10,
+    SIO0_CTRL_RXINTEN = 1u << 11,
+    SIO0_CTRL_ACKINTEN = 1u << 12,
     SIO0_CTRL_PORT = 1u << 13,
 };
 
-// Time from a data-register write to the device response. Real hardware raises
-// the ACK interrupt about 1500 cycles after the byte starts; the transfer
-// completes from its own deadline, not from an interrupt-controller
-// acknowledge.
+// The hardware sends eight bit times at the programmed baud rate. The ACK
+// follows the completed byte after the device's own delay; the values are
+// reference measurements, not fixed by ps1_docs.
 // ps1_docs/sio/controllersandmemorycards/controller-and-memory-card-overview.md
-inline constexpr u32 SIO0_TRANSFER_CYCLES = 1500;
+inline constexpr u32 SIO0_ACK_PAD_CYCLES = 450;
+inline constexpr u32 SIO0_ACK_CARD_CYCLES = 170;
+
+enum class Sio0Phase : u8 {
+    Idle,
+    Transfer,
+    Ack,
+};
 
 struct Pad {
     u16 buttons; // active low, sampled when the address byte matches
@@ -65,7 +74,12 @@ struct Sio0 {
     u16 control;
     u16 baud;
 
-    bool irq;       // STAT.9, sticky until CTRL.4 or reset
+    bool irq_line; // STAT.9, the shared sticky request
+    bool ack_irq;  // ACK-source request, gated by CTRL bit 12
+    bool rx_irq;   // RX-source request, gated by CTRL bit 11
+    bool tx_irq;   // TX-source request, gated by CTRL bit 10
+    bool irq_edge; // pending I_STAT edge, consumed by the machine
+
     bool ack_level; // STAT.7, live /ACK input
     bool rx_ready;
     u8 rx;
@@ -73,7 +87,8 @@ struct Sio0 {
     u8 pending_byte;
     u8 response;
     u32 transfer_cycles;
-    bool transfer_active;
+    u32 ack_cycles;
+    Sio0Phase phase;
 
     PadInputFn pad_input;
     void* pad_input_ctx;

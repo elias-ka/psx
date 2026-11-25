@@ -2773,7 +2773,7 @@ static void test_sio0_registers() {
 
     // A byte store to DR is one data byte and starts a transfer.
     bus_write8(&machine->bus, 0x1F801040, 0x42);
-    check(machine->sio0.transfer_active, "sio0 byte starts a transfer");
+    check(machine->sio0.phase == Sio0Phase::Transfer, "sio0 byte starts a transfer");
     check(machine->sio0.pending_byte == 0x42, "sio0 byte reaches the engine");
     check((bus_read16(&machine->bus, 0x1F801044) & SIO0_STAT_TX_READY) != 0,
           "sio0 reports tx ready");
@@ -2783,7 +2783,7 @@ static void test_sio0_registers() {
     check(bus_read16(&machine->bus, 0x1F801048) == 0, "sio0 mode reset");
     check(bus_read16(&machine->bus, 0x1F80104A) == 0, "sio0 ctrl reset");
     check(bus_read16(&machine->bus, 0x1F80104E) == 0, "sio0 baud reset");
-    check(!machine->sio0.transfer_active, "sio0 reset aborts the transfer");
+    check(machine->sio0.phase == Sio0Phase::Idle, "sio0 reset aborts the transfer");
 
     arena_destroy(arena);
 }
