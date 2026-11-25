@@ -46,16 +46,22 @@ counter advances, so `PadInit` is retrying on a VSync wait:
 ## Reading
 
 The blocker is confirmed to be IRQ0 starvation by the kernel pad/card auto-ack,
-and the game renders once it is absent. The remaining unknown is why the same
-guest sequence does not deadlock in psxe: psxe's pad model is far simpler
-(synchronous RX reads, ACK IRQ 512 cycles after the address byte, memory cards
-disabled), so either its `PadInit` never reaches `StartPAD2`, or its VSync wait
-succeeds before the auto-ack matters.
+and the game renders once it is absent. The exact sequence in psx2:
+
+- frame 231: the game calls `ChangeClearPAD(0)` (`ra=0x800689C4`).
+- frame ~881: `PAD_init2` (`0x609C`) prints the banner, calls `StartPAD2`
+  (`0x4B90`) on its valid-type path, and returns 2. `StartPAD2` calls
+  `ChangeClearPAD(1)`, so `0x8914` becomes 1.
+- The game's counter `0x801CE784` advances once (0 -> 1) and freezes; its next
+  VSync wait times out forever.
+- `PAD_init2` never restores the flag and the game has no second
+  `ChangeClearPAD(0)` call.
 
 ## Next step
 
-- Trace the game's first `PadInit` VSync wait in psx2: which function waits, and
-  whether `StartPAD2` runs before or after the wait. That decides whether the
-  driver must complete without VSync (device timing) or whether the auto-ack
-  interaction needs a policy decision.
+- The remaining question is a policy one: the kernel's pad/card VBlank handler
+  acknowledges IRQ0 (by design, when `ChangeClearPAD` is on) before the game's
+  `HookEntryInt` hook runs, which starves the hook. Fixing it means either a
+  documented exception in the guest-side kernel behavior, outside the project's
+  "no BIOS internals" rule, or accepting that such games stay blocked.
 - No game shim and no direct write to `0x8914` belong in the emulator.
