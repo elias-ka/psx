@@ -658,7 +658,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         break;
     }
     case CDROM_CMD_STOP: {
-        u8 ack_stat = (u8)(cdrom->stat & ~CDROM_STAT_READING);
+        u8 ack_stat = cdrom->stat;
         cdrom->reading = false;
         cdrom->playing = false;
         cdrom->seeking = false;
@@ -768,6 +768,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         if (cdrom->init_pending) {
             break;
         }
+        u8 ack_stat = cdrom->stat;
         cdrom->reading = false;
         cdrom->playing = false;
         cdrom->seeking = false;
@@ -779,9 +780,9 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
                             ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
                            CDROM_STAT_MOTOR);
         cdrom->init_pending = true;
-        u8 stat = cdrom->stat;
-        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
-        cdrom_push_response(cdrom, CDROM_CAUSE_COMPLETE, &stat, 1);
+        u8 complete_stat = cdrom->stat;
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &ack_stat, 1);
+        cdrom_push_response(cdrom, CDROM_CAUSE_COMPLETE, &complete_stat, 1);
         break;
     }
     default: {
@@ -928,34 +929,9 @@ void cdrom_cdda_frame(Cdrom* cdrom, s16* left, s16* right) {
     }
 }
 
-static char const* cdrom_command_name(u8 command) {
-    switch (command) {
-    case CDROM_CMD_NOP: return "Nop";
-    case CDROM_CMD_SETLOC: return "Setloc";
-    case CDROM_CMD_PLAY: return "Play";
-    case CDROM_CMD_READN: return "ReadN";
-    case CDROM_CMD_MOTORON: return "MotorOn";
-    case CDROM_CMD_STOP: return "Stop";
-    case CDROM_CMD_PAUSE: return "Pause";
-    case CDROM_CMD_INIT: return "Init";
-    case CDROM_CMD_MUTE: return "Mute";
-    case CDROM_CMD_DEMUTE: return "Demute";
-    case CDROM_CMD_SETFILTER: return "Setfilter";
-    case CDROM_CMD_SETMODE: return "Setmode";
-    case CDROM_CMD_GETPARAM: return "Getparam";
-    case CDROM_CMD_GETLOCL: return "GetlocL";
-    case CDROM_CMD_GETLOCP: return "GetlocP";
-    case CDROM_CMD_GETTN: return "GetTN";
-    case CDROM_CMD_GETTD: return "GetTD";
-    case CDROM_CMD_SEEKL: return "SeekL";
-    case CDROM_CMD_SEEKP: return "SeekP";
-    case CDROM_CMD_TEST: return "Test";
-    case CDROM_CMD_GETID: return "GetID";
-    case CDROM_CMD_READS: return "ReadS";
-    case CDROM_CMD_RESET: return "Reset";
-    case CDROM_CMD_READTOC: return "ReadTOC";
-    default: return "unknown";
-    }
+char const* cdrom_command_name(u8 command) {
+    CdromCommandInfo const& info = cdrom_command_info(command);
+    return info.name != nullptr ? info.name : "unknown";
 }
 
 static void cdrom_trace_command(u8 command, u8 const* params, u8 count) {

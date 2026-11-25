@@ -163,6 +163,7 @@ u32 cdrom_read(Cdrom* cdrom, u32 offset, u32 width);
 void cdrom_write(Cdrom* cdrom, u32 offset, u32 value, u32 width);
 void cdrom_step(Cdrom* cdrom, u32 cycles);
 bool cdrom_irq_level(Cdrom const* cdrom);
+char const* cdrom_command_name(u8 command);
 
 // CD-DA source. Returns one stereo frame while a track is playing; muted
 // playback still advances, but returns silence.
