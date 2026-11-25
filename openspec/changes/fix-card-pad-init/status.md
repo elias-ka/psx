@@ -34,11 +34,14 @@ BIOS/pad-driver behavior, which the project rules exclude from emulation.
 
 ## Next step
 
-- Compare this boot against a reference emulator on the same BIOS: does
-  `StartPAD2`/`StartCARD2` run there, and does the game's counter advance? That
-  distinguishes "our execution diverges before the game re-disables auto-ack"
-  from "this game tolerates auto-ack on real hardware because the counter is
-  driven some other way".
+- Reference run recorded in `reference.md`: psxe logs the same `VSync: timeout`
+  storm but renders Rayman's language-select screen with the same BIOS and disc.
+  So the timeout is not the boot blocker, and the card/pad device layer matches
+  a working reference.
+- psx2 reaches the same TTY point but issues no CD command after `GetID` and
+  never renders the game. Compare, in order: whether `PadInit` returns, what
+  the game does right after it, and whether psxe issues a disc read there that
+  psx2 does not.
 - Do not patch `0x8914`, `0x75C0`, or the counter, and do not add a game shim.
 
 Do not resume tasks 2.x until the above is decided.
