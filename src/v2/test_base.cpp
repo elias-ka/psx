@@ -3387,6 +3387,11 @@ static void test_debug_state_decode() {
           "sio0 ctrl decoded");
     check(sio.saw_tx_enable, "sio0 tx enable");
 
+    DecodeCapture sio_stat = {};
+    check(debug_state_decode(DebugDecoder::Sio0Stat, 0x0203, capture_decode, &sio_stat),
+          "sio0 stat decoded");
+    check(sio_stat.count > 0, "sio0 stat fields");
+
     DecodeCapture none = {};
     check(!debug_state_decode(DebugDecoder::None, 0, capture_decode, &none),
           "no decoder returns false");

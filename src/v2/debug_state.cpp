@@ -927,6 +927,13 @@ bool debug_state_decode(DebugDecoder decoder, u32 value, DebugDecodeVisitor visi
         decode_bit(visitor, ctx, "speed_1x", (value & (1u << 7)) != 0);
         decode_hex(visitor, ctx, "raw", value & 0xFFu);
         return true;
+    case DebugDecoder::Sio0Stat:
+        decode_bit(visitor, ctx, "tx_ready", (value & 1u) != 0);
+        decode_bit(visitor, ctx, "rx_ready", (value & (1u << 1)) != 0);
+        decode_bit(visitor, ctx, "tx_idle", (value & (1u << 2)) != 0);
+        decode_bit(visitor, ctx, "dsr", (value & (1u << 7)) != 0);
+        decode_bit(visitor, ctx, "irq", (value & (1u << 9)) != 0);
+        return true;
     case DebugDecoder::Sio0Ctrl:
         decode_bit(visitor, ctx, "tx_enable", (value & 1u) != 0);
         decode_bit(visitor, ctx, "cs", (value & (1u << 1)) != 0);

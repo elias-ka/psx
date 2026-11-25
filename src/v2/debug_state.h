@@ -74,6 +74,7 @@ enum class DebugDecoder : u8 {
     CdromStat,
     CdromCause,
     CdromMode,
+    Sio0Stat,
     Sio0Ctrl,
     PadButtons,
     MemoryCardFlag,
