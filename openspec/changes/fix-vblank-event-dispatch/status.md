@@ -16,3 +16,13 @@ loop, not VBlank dispatch:
 
 The card/pad init work is captured in `fix-card-pad-init`. Resume this change
 after that change reaches VBlank setup.
+
+## Resumed investigation
+
+The resumed trace is recorded in `conclusion.md`: the game never opens
+`F2000003`; `0x18BC`/`0x1B44` run, and the pad/card callback `0x4A1C` is the
+actual VBlank consumer. The missing BIOS VBlank handler is guest behavior, not
+an emulator dispatch failure. No emulator code change is justified without a
+BIOS shim. The remaining blocker is the card-change/status handshake in
+`fix-card-pad-init`.
+

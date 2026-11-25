@@ -4,7 +4,7 @@
 
 - [x] 1.1 Add a bounded trace for the VBlank wrapper and event-delivery entries (`0x18BC`, `0x1B44`, `0x8005A5BC`, `0x4A1C`); verify a run captures which entries execute for a field.
 - [x] 1.2 Read the `F2000003` event control block and the callback pointer at `0x800DFF40`; verify whether the target is the BIOS VBlank handler at `0x8005A5BC` or the pad/card callback at `0x4A1C`.
-- [ ] 1.3 Identify the root cause and record it in `design.md` or a change note; verify the conclusion is supported by the trace and by the kernel interrupt-chain documentation in `ps1_docs/kernelbios/interrupt-exception-handling.md`.
+- [x] 1.3 Identify the root cause and record it in `design.md` or a change note; verify the conclusion is supported by the trace and by the kernel interrupt-chain documentation in `ps1_docs/kernelbios/interrupt-exception-handling.md`.
 
 ## 2. Fix the dispatch
 
