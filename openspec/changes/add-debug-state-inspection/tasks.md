@@ -2,9 +2,9 @@
 
 ## 1. Schema generator and debug state foundation
 
-- [ ] 1.1 Add `tools/gen_debug_state.py` with a shim translation unit and Clang AST JSON parsing for project structs. Verify it emits descriptors for a small record (`Interrupts`) and that `--check` detects a changed generated file.
-- [ ] 1.2 Generate `src/v2/debug_state_schema.inc` for all exposed structs, including nested records, arrays, `offsetof` expressions, array counts, categories, and pointer exclusion reasons. Verify the generated file compiles in `psx2_base` and `psx2_test` builds.
-- [ ] 1.3 Add the arena-allocated `DebugState` object and the struct/field descriptor types. Verify `psx2_test` covers descriptor lookup, field-path parsing (`gpu.status`, `spu.voice[3].pitch_reg`), and invalid paths.
+- [x] 1.1 Add `tools/gen_debug_state.py` with a shim translation unit and Clang AST JSON parsing for project structs. Verify it emits descriptors for a small record (`Interrupts`) and that `--check` detects a changed generated file.
+- [x] 1.2 Generate `src/v2/debug_state_schema.inc` for all exposed structs, including nested records, arrays, `offsetof` expressions, array counts, categories, and pointer exclusion reasons. Verify the generated file compiles in `psx2_base` and `psx2_test` builds.
+- [x] 1.3 Add the arena-allocated `DebugState` object and the struct/field descriptor types. Verify `psx2_test` covers descriptor lookup, field-path parsing (`gpu.status`, `spu.voice[3].pitch_reg`), and invalid paths.
 
 ## 2. Region map and sanitized mirrors
 

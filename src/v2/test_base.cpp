@@ -1,4 +1,5 @@
 #include "base.h"
+#include "debug_state.h"
 #include "disc.h"
 #include "machine.h"
 #include "runner.h"
@@ -2990,6 +2991,118 @@ static void test_trace_dev() {
     std::remove(path);
 }
 
+struct DebugFieldCounter {
+    u32 count;
+    u32 excluded;
+    u32 children;
+};
+
+static void count_debug_field(void* ctx, DebugFieldView const& view) {
+    DebugFieldCounter* counter = (DebugFieldCounter*)ctx;
+    counter->count++;
+    if (view.kind == DebugFieldKind::Excluded) {
+        counter->excluded++;
+    }
+    if (view.kind == DebugFieldKind::Child) {
+        counter->children++;
+    }
+}
+
+static void test_debug_state() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    DebugState* state = debug_state_create(arena, machine);
+
+    machine->gpu.status = 0x14802000;
+    machine->spu.voice[3].pitch_reg = 0x1234;
+    machine->timers.channel[0].mode = 0x0045;
+    machine->cpu.pc = 0x80010000;
+
+    check(debug_state_schema_version() == 1, "debug schema version");
+    check(debug_state_build_tag() != 0, "debug build tag");
+    check(debug_state_region_count() == 20, "debug region count");
+    check(debug_state_struct_count() > 20, "debug struct count");
+
+    DebugFieldView view = {};
+    check(debug_state_get(state, "gpu.status", &view), "gpu status path");
+    check(view.kind == DebugFieldKind::Scalar, "gpu status kind");
+    check(view.type == DebugValueType::U32, "gpu status type");
+    check(view.offset == offsetof(Gpu, status), "gpu status offset");
+    check(view.data && *(u32 const*)view.data == 0x14802000, "gpu status value");
+
+    check(debug_state_get(state, "spu.voice[3].pitch_reg", &view), "spu voice path");
+    check(view.offset == offsetof(Spu, voice) + 3 * sizeof(SpuVoice) +
+                               offsetof(SpuVoice, pitch_reg),
+          "spu voice offset");
+    check(view.data && *(u16 const*)view.data == 0x1234, "spu voice value");
+
+    check(debug_state_get(state, "timers.channel[0].mode", &view), "timer mode path");
+    check(view.data && *(u16 const*)view.data == 0x0045, "timer mode value");
+
+    check(debug_state_get(state, "machine.cpu.pc", &view), "machine cpu pc path");
+    check(view.subsystem == DebugSubsystem::Cpu, "machine cpu pc subsystem");
+    check(view.data && *(u32 const*)view.data == 0x80010000, "machine cpu pc value");
+
+    check(debug_state_get(state, "gte.sxy[1][1]", &view), "gte rank two path");
+    check(view.offset == offsetof(Gte, sxy) + 3 * sizeof(s16), "gte rank two offset");
+
+    check(!debug_state_get(state, "gpu.nope", &view), "invalid field rejected");
+    check(!debug_state_get(state, "spu.voice[24]", &view), "invalid index rejected");
+    check(!debug_state_get(state, "nope.gpu", &view), "invalid subsystem rejected");
+
+    check(debug_state_get(state, "gpu.vram", &view), "excluded field path");
+    check(view.kind == DebugFieldKind::Excluded && view.data == nullptr,
+          "excluded field has no data");
+    check(view.exclusion && std::strcmp(view.exclusion, "host pointer") == 0,
+          "excluded field reason");
+
+    DebugFieldCounter gpu_fields = {};
+    debug_state_list(state, "gpu", 1, DebugFieldCategory::Count, 0, count_debug_field,
+                     &gpu_fields);
+    check(gpu_fields.count > 10, "gpu fields listed");
+    check(gpu_fields.excluded > 0, "gpu exclusions listed");
+
+    DebugFieldCounter guest_cpu = {};
+    debug_state_list(state, "cpu", 1, DebugFieldCategory::Guest, 0, count_debug_field,
+                     &guest_cpu);
+    DebugFieldCounter all_cpu = {};
+    debug_state_list(state, "cpu", 1, DebugFieldCategory::Count, 0, count_debug_field,
+                     &all_cpu);
+    check(guest_cpu.count > 0, "guest cpu fields listed");
+    check(all_cpu.count > guest_cpu.count, "guest filter omits cpu internals");
+
+    DebugFieldCounter voices = {};
+    debug_state_list(state, "spu.voice", 2, DebugFieldCategory::Count, 2, count_debug_field,
+                     &voices);
+    check(voices.count > 2, "voice array expands within the limit");
+
+    DebugRegionInfo const* region = nullptr;
+    u32 region_offset = 0;
+    check(debug_state_region_lookup(0xE0030000u + offsetof(Gpu, status), &region,
+                                    &region_offset),
+          "state region lookup");
+    check(region && region->subsystem == DebugSubsystem::Gpu &&
+              region_offset == offsetof(Gpu, status),
+          "state region identifies gpu status");
+
+    u32 status = 0;
+    check(debug_state_read_address(state, 0xE0030000u + offsetof(Gpu, status), 4, &status),
+          "state read by address");
+    check(status == 0x14802000, "state read by address value");
+
+    machine->gpu.vram[0] = 0xBEEF;
+    u16 pixel = 0;
+    check(debug_state_read_address(state, 0xF0000000u, 2, &pixel), "vram read");
+    check(pixel == 0xBEEF, "vram read value");
+
+    machine->gpu.status = 0x11111111;
+    debug_state_invalidate_subsystem(state, DebugSubsystem::Gpu);
+    check(debug_state_get(state, "gpu.status", &view), "gpu status after invalidate");
+    check(view.data && *(u32 const*)view.data == 0x11111111, "gpu status refreshed");
+
+    arena_destroy(arena);
+}
+
 int main() {
     test_str();
     test_arena();
@@ -3048,6 +3161,7 @@ int main() {
     test_memory_card_format();
     test_memory_card_protocol();
     test_trace_dev();
+    test_debug_state();
     std::println("psx2_base: ok");
     return 0;
 }
