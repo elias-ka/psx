@@ -2,7 +2,7 @@
 // Regenerate with: python tools/gen_debug_state.py
 
 static constexpr u32 DEBUG_STATE_SCHEMA_VERSION = 1;
-static constexpr u32 DEBUG_STATE_BUILD_TAG = 0x4C44DC4E;
+static constexpr u32 DEBUG_STATE_BUILD_TAG = 0xDD163EA0;
 
 
 static DebugFieldDesc const debug_fields_Machine[] = {
@@ -497,14 +497,19 @@ static DebugFieldDesc const debug_fields_Sio0[] = {
     {"mode", DebugValueType::U16, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, mode), sizeof(((Sio0 *)0)->mode), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"control", DebugValueType::U16, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::Sio0Ctrl, nullptr, offsetof(Sio0, control), sizeof(((Sio0 *)0)->control), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"baud", DebugValueType::U16, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, baud), sizeof(((Sio0 *)0)->baud), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
-    {"irq", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, irq), sizeof(((Sio0 *)0)->irq), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"irq_line", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, irq_line), sizeof(((Sio0 *)0)->irq_line), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"ack_irq", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, ack_irq), sizeof(((Sio0 *)0)->ack_irq), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"rx_irq", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, rx_irq), sizeof(((Sio0 *)0)->rx_irq), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"tx_irq", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, tx_irq), sizeof(((Sio0 *)0)->tx_irq), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"irq_edge", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, irq_edge), sizeof(((Sio0 *)0)->irq_edge), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"ack_level", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, ack_level), sizeof(((Sio0 *)0)->ack_level), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"rx_ready", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, rx_ready), sizeof(((Sio0 *)0)->rx_ready), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"rx", DebugValueType::U8, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, rx), sizeof(((Sio0 *)0)->rx), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"pending_byte", DebugValueType::U8, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, pending_byte), sizeof(((Sio0 *)0)->pending_byte), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"response", DebugValueType::U8, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, response), sizeof(((Sio0 *)0)->response), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"transfer_cycles", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, transfer_cycles), sizeof(((Sio0 *)0)->transfer_cycles), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
-    {"transfer_active", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, transfer_active), sizeof(((Sio0 *)0)->transfer_active), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"ack_cycles", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, ack_cycles), sizeof(((Sio0 *)0)->ack_cycles), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"phase", DebugValueType::Enum, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, phase), sizeof(((Sio0 *)0)->phase), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"pad_input", DebugValueType::Struct, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host callback", offsetof(Sio0, pad_input), sizeof(((Sio0 *)0)->pad_input), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"pad_input_ctx", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(Sio0, pad_input_ctx), sizeof(((Sio0 *)0)->pad_input_ctx), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"active", DebugValueType::Enum, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Sio0, active), sizeof(((Sio0 *)0)->active), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
