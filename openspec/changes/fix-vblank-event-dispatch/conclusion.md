@@ -68,3 +68,17 @@ The same runs show the guest entering the BIOS status poll at
 never arrives. That is the card/pad handshake already tracked by
 `fix-card-pad-init`, and it is where the pad driver would finish installing its
 VBlank service.
+
+## Refinement (do not treat this change as fully closed)
+
+A later run found the part that still needs an answer. Once Rayman calls
+`PadInit` (`PS-X Control PAD Driver Ver 3.0`), the low-RAM pad/card handler
+`0x4A1C` becomes the entry-int consumer and acknowledges IRQ0 itself, while the
+game's own dispatcher at `0x801B78F0` is no longer reached. That is why
+`0x801CE784` freezes even though IRQ0 keeps arriving once per frame.
+
+So: VBlank *requests* are not dropped, but whether the pad/card handler should
+displace the game's entry-int hook is unresolved. The next step is to trace the
+`0x4A1C` path and the `HookEntryInt` chain, not to add VBlank bookkeeping. Track
+that under `fix-card-pad-init`.
+
