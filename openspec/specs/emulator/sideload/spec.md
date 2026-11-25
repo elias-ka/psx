@@ -10,29 +10,30 @@ same way the test harness runs them.
 
 ### Requirement: PS-EXE sideload uses the supplied BIOS
 
-When a BIOS image and a PS-EXE are both supplied, the emulator SHALL boot the
-BIOS until its PS-EXE sideload hook, then load the PS-EXE and begin execution at
-the header's entry point. When no BIOS image is supplied, the emulator SHALL load
-the PS-EXE directly with no kernel, preserving the behavior needed by
-self-contained ROMs.
+When a BIOS image and a host PS-EXE are both supplied, the emulator SHALL boot
+the BIOS until its PS-EXE sideload hook, then load the host PS-EXE and begin
+execution at the header's entry point. When no BIOS image is supplied, the
+emulator SHALL load the host PS-EXE directly with no kernel, preserving the
+behavior needed by self-contained ROMs.
 
 #### Scenario: BIOS supplied
 
-- **WHEN** the emulator is given a BIOS image and a PS-EXE
-- **THEN** it runs the BIOS to the sideload hook before copying the PS-EXE into
-  RAM and starting at its entry point
+- **WHEN** the emulator is given a BIOS image and a host PS-EXE
+- **THEN** it runs the BIOS to the sideload hook before copying the host PS-EXE
+  into RAM and starting at its entry point
 
 #### Scenario: No BIOS supplied
 
-- **WHEN** the emulator is given only a PS-EXE
-- **THEN** it loads the PS-EXE directly and starts at its entry point without
-  executing BIOS code
+- **WHEN** the emulator is given only a host PS-EXE
+- **THEN** it loads the host PS-EXE directly and starts at its entry point
+  without executing BIOS code
 
 #### Scenario: BIOS does not reach the hook
 
 - **WHEN** a supplied BIOS does not reach the sideload hook within the boot
   budget
-- **THEN** the emulator reports the boot failure and does not execute the PS-EXE
+- **THEN** the emulator reports the boot failure and does not execute the host
+  PS-EXE
 
 ### Requirement: Windowed sideload presents the boot phase
 
@@ -67,25 +68,4 @@ as precise stepping.
 - **WHEN** the PS-EXE is copied into RAM at the hook
 - **THEN** no cached block from before the copy is reused for the loaded code
 
-### Requirement: A mounted disc supplies the boot executable
 
-When a disc is mounted and no host PS-EXE is supplied, the emulator SHALL boot
-the BIOS to the sideload hook and load the disc's boot executable there. When a
-host PS-EXE is also supplied, the host file SHALL take precedence. A disc whose
-boot executable cannot be resolved SHALL fail with a diagnostic instead of
-running the BIOS shell.
-
-#### Scenario: Disc boot after the SCE logo
-
-- **WHEN** the emulator is given a BIOS and a disc image with no host PS-EXE
-- **THEN** the BIOS presents the boot frames to the sideload hook and the disc's executable starts at its entry point
-
-#### Scenario: Host executable overrides the disc
-
-- **WHEN** the emulator is given a BIOS, a disc image, and a host PS-EXE
-- **THEN** the host PS-EXE is loaded at the hook and the disc's executable is not used
-
-#### Scenario: Unresolvable disc
-
-- **WHEN** the mounted disc has no readable boot executable
-- **THEN** the emulator reports the failure and does not run the shell
