@@ -37,11 +37,11 @@
 
 ## 4. Conformance audit
 
-- [ ] 4.1 Audit every command required by `emulator/cdrom` against
+- [x] 4.1 Audit every command required by `emulator/cdrom` against
   `ps1_docs/cdr/cdromdrive.md` for parameter counts, status bytes, result
   bytes, and the ACK/complete split; record the table and any deviation in
   `openspec/changes/complete-cdrom/conformance.md`.
-- [ ] 4.2 Fix each deviation found by the audit and record the command, before
+- [x] 4.2 Fix each deviation found by the audit and record the command, before
   and after response bytes, in `verification.md`.
 - [x] 4.3 Verify `HINTMSK` and `HCLRCTL` behavior with a queued drive cause: a
   masked cause stays in `HINTSTS` without asserting interrupt source 2, and a
@@ -49,10 +49,10 @@
 
 ## 5. Debug surface
 
-- [ ] 5.1 Add the command name, remaining pickup, drive queue depth, and
+- [x] 5.1 Add the command name, remaining pickup, drive queue depth, and
   spacing timer to `debug_state_schema.inc`; verify `psx2_dbg fields cdrom`
   lists each field with a live value.
-- [ ] 5.2 Update `docs/debug-state.md` and the disc recipe in
+- [x] 5.2 Update `docs/debug-state.md` and the disc recipe in
   `docs/agent-debugging.md`; verify the documented commands run as written.
 
 ## 6. Integration check

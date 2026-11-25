@@ -922,6 +922,9 @@ bool debug_state_decode(DebugDecoder decoder, u32 value, DebugDecodeVisitor visi
         decode_masked(visitor, ctx, "cause", value, 0, 3, CD_CAUSE_NAMES,
                       (u32)countof(CD_CAUSE_NAMES));
         return true;
+    case DebugDecoder::CdromCommand:
+        decode_emit(visitor, ctx, "command", cdrom_command_name((u8)value));
+        return true;
     case DebugDecoder::CdromMode:
         decode_bit(visitor, ctx, "cdda", (value & 1u) != 0);
         decode_bit(visitor, ctx, "auto_disc_change", (value & (1u << 1)) != 0);

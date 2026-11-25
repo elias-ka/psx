@@ -106,7 +106,8 @@ Raw values are always available. Status-heavy fields also carry a decoder id:
 - DMA CHCR/DPCR/DICR: direction, step, sync mode, start/trigger, channel enables
   and flags.
 - SPU control/status/ADSR: transfer mode, IRQ/reverb/noise, envelope fields.
-- CD-ROM status/cause/mode.
+- CD-ROM status/cause/mode, plus the decoded command name, pickup and spacing
+  deadlines, and the drive-cause queue.
 - SIO0 control, pad buttons, memory-card flag.
 
 ```cpp

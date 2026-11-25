@@ -373,8 +373,13 @@ keeps a filtered trace inside the 16 KiB response limit.
 
 1. `disc` and `cdrom` show disc metadata, command/result buffers, ATV, mode,
    status, and `position_lba`.
-2. `pad` shows both ports, buttons, phase, and ACK state.
-3. `memcard` shows both card protocol states and directory data.
+2. A stalled command: `fields cdrom` shows `command` (decoded name), `busy`,
+   `command_timer`, `command_pickup`, `cause`, `drive_pending_count`, and
+   `interrupt_spacing`. `read 0x1F801800 1` reads `HSTS` in the same state.
+3. `trace device --region cd --limit 32` shows the most recent register
+   accesses and their PCs.
+4. `pad` shows both ports, buttons, phase, and ACK state.
+5. `memcard` shows both card protocol states and directory data.
 
 ## Limits
 

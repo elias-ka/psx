@@ -73,6 +73,7 @@ enum class DebugDecoder : u8 {
     SpuAdsr2,
     CdromStat,
     CdromCause,
+    CdromCommand,
     CdromMode,
     Sio0Stat,
     Sio0Ctrl,
