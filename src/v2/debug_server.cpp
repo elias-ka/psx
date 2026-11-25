@@ -49,6 +49,7 @@ struct DebugTraceAccess {
 };
 
 inline constexpr u32 DEBUG_TRACE_RING = 256;
+inline constexpr u32 DEBUG_HIT_COUNT = 8;
 
 struct DebugServer {
     Arena* arena;
@@ -88,6 +89,9 @@ struct DebugServer {
     u32 trace_pc[DEBUG_TRACE_RING];
     u32 trace_pc_head;
     u32 trace_pc_count;
+    u32 hit_pc[DEBUG_HIT_COUNT];
+    u32 hit_count[DEBUG_HIT_COUNT];
+    u32 hit_slots;
     DebugTraceAccess trace_access[DEBUG_TRACE_RING];
     u32 trace_access_head;
     u32 trace_access_count;
@@ -1627,7 +1631,7 @@ static void agent_help(DebugServer* server) {
         {"vram", "vram hash | vram rect X Y W H | vram dump PATH",
          "vram rect 0 0 16 16"},
         {"screenshot", "screenshot --file PATH", "screenshot --file shot.png"},
-        {"trace", "trace last-pcs N | trace device [--region NAME] [--limit N]",
+        {"trace", "trace last-pcs N | trace hits [ADDR...] | trace device [--region NAME] [--limit N]",
          "trace device --region gpu"},
         {"help", "help", "help"},
         {"schema", "schema", "schema"},
@@ -1661,7 +1665,7 @@ static void agent_schema(DebugServer* server) {
                 "\"diff\":\"{ok,proto,diff:[{path,offset,size,before,after}]}\","
                 "\"vram\":\"{ok,proto,vram:{hash,bytes}|{path,bytes}|{rect:{x,y,w,h,pixels}}}\","
                 "\"screenshot\":\"{ok,proto,screenshot:{path,width,height}}\","
-                "\"trace\":\"{ok,proto,last_pcs:[...],count,dropped} or {device_trace:[{pc,cycles,region,offset,write,value}],count,dropped}\","
+                "\"trace\":\"{ok,proto,last_pcs:[...],count,dropped}, {hits:[{pc,hits}]}, or {device_trace:[{pc,cycles,region,offset,write,value}],count,dropped}\","
                 "\"stop_reasons\":[\"breakpoint\",\"step\",\"cycle_limit\",\"frame_limit\","
                 "\"timeout\",\"interrupt\",\"detached\",\"error\"],"
                 "\"error_codes\":[\"bad_request\",\"bad_hex\",\"running\",\"read_too_large\","
@@ -2010,6 +2014,39 @@ static void agent_handle_line(DebugServer* server, char* line) {
         return;
     }
     if (strcmp(command, "trace") == 0) {
+        if (count >= 2 && strcmp(tokens[1], "hits") == 0) {
+            if (count == 3 && strcmp(tokens[2], "clear") == 0) {
+                for (u32 i = 0; i < server->hit_slots; i++) {
+                    server->hit_count[i] = 0;
+                }
+            } else if (count >= 3 && strcmp(tokens[2], "show") != 0) {
+                server->hit_slots = 0;
+                for (u32 i = 2; i < count && server->hit_slots < DEBUG_HIT_COUNT; i++) {
+                    u32 pc = (u32)std::strtoul(tokens[i], nullptr, 16);
+                    bool duplicate = false;
+                    for (u32 j = 0; j < server->hit_slots; j++) {
+                        if (server->hit_pc[j] == pc) {
+                            duplicate = true;
+                            break;
+                        }
+                    }
+                    if (!duplicate) {
+                        server->hit_pc[server->hit_slots] = pc;
+                        server->hit_count[server->hit_slots] = 0;
+                        server->hit_slots++;
+                    }
+                }
+            }
+            TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+            text_append(&text, "{\"ok\":true,\"proto\":1,\"hits\":[");
+            for (u32 i = 0; i < server->hit_slots; i++) {
+                text_appendf(&text, "%s{\"pc\":\"0x%08X\",\"hits\":%u}", i ? "," : "",
+                             server->hit_pc[i], server->hit_count[i]);
+            }
+            text_append(&text, "]}");
+            agent_send_text(server, &text);
+            return;
+        }
         if (count >= 2 && strcmp(tokens[1], "last-pcs") == 0) {
             u32 wanted = count >= 3 ? (u32)std::strtoul(tokens[2], nullptr, 0) : 16;
             if (wanted > DEBUG_TRACE_RING) wanted = DEBUG_TRACE_RING;
@@ -2069,7 +2106,7 @@ static void agent_handle_line(DebugServer* server, char* line) {
             agent_send_text(server, &text);
             return;
         }
-        agent_error(server, "bad_request", "use trace last-pcs N or trace device", "");
+        agent_error(server, "bad_request", "use trace last-pcs N, trace hits, or trace device", "");
         return;
     }
     if (strcmp(command, "screenshot") == 0) {
@@ -2311,10 +2348,16 @@ static void debug_trace_callback(void* ctx, char const* region, u32 offset, bool
 }
 
 static void agent_after_step(DebugServer* server) {
-    server->trace_pc[server->trace_pc_head] = server->machine->cpu.current_pc;
+    u32 current_pc = server->machine->cpu.current_pc;
+    server->trace_pc[server->trace_pc_head] = current_pc;
     server->trace_pc_head = (server->trace_pc_head + 1) % DEBUG_TRACE_RING;
     if (server->trace_pc_count < DEBUG_TRACE_RING) {
         server->trace_pc_count++;
+    }
+    for (u32 i = 0; i < server->hit_slots; i++) {
+        if (server->hit_pc[i] == current_pc) {
+            server->hit_count[i]++;
+        }
     }
     u64 total = server->machine->cpu.cycles_total;
     u32 cycles = (u32)(total - server->agent_last_cycles);

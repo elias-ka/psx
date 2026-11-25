@@ -88,7 +88,7 @@ iz agent_help_json(char* out, iz cap) {
         {"vram", "vram hash | vram rect X Y W H | vram dump PATH",
          "vram rect 0 0 16 16"},
         {"screenshot", "screenshot --file PATH", "screenshot --file shot.png"},
-        {"trace", "trace last-pcs N | trace device [--region NAME] [--limit N]",
+        {"trace", "trace last-pcs N | trace hits [ADDR...] | trace device [--region NAME] [--limit N]",
          "trace device --region gpu"},
         {"help", "help", "help"},
         {"schema", "schema", "schema"},
@@ -128,7 +128,7 @@ iz agent_schema_json(char* out, iz cap) {
         "\"diff\":\"{ok,proto,diff:[{path,offset,size,before,after}]}\","
         "\"vram\":\"{ok,proto,vram:{hash,bytes}|{path,bytes}|{rect:{x,y,w,h,pixels}}}\","
         "\"screenshot\":\"{ok,proto,screenshot:{path,width,height}}\","
-        "\"trace\":\"{ok,proto,last_pcs:[...],count,dropped} or {device_trace:[{pc,cycles,region,offset,write,value}],count,dropped}\","
+        "\"trace\":\"{ok,proto,last_pcs:[...],count,dropped}, {hits:[{pc,hits}]}, or {device_trace:[{pc,cycles,region,offset,write,value}],count,dropped}\","
         "\"stop_reasons\":[\"breakpoint\",\"step\",\"cycle_limit\",\"frame_limit\","
         "\"timeout\",\"interrupt\",\"detached\",\"error\"],"
         "\"error_codes\":[\"bad_request\",\"bad_hex\",\"running\",\"read_too_large\","
