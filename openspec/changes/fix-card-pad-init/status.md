@@ -38,17 +38,19 @@ BIOS/pad-driver behavior, which the project rules exclude from emulation.
   renders Rayman; in psx2, forcing `ChangeClearPAD` (`0x8914`) to 0 advances the
   counter, starts disc reads (`last_data_lba=0xE09`), switches display to
   320x256, and renders the game's anti-piracy screen.
+- A synchronous SIO0 exchange with a sticky controller request was implemented
+  and measured: the driver still sets `ChangeClearPAD=1` at frame ~882, the
+  counter still stops at 1, and the VSync deadlock is unchanged. The transfer
+  model is therefore not the blocker.
 - Exact psx2 timeline: the game calls `ChangeClearPAD(0)` at frame 231
   (`ra=0x800689C4`); at frame ~881 `PAD_init2` (`0x609C`) prints the driver
   banner, calls `StartPAD2` (`0x4B90`) unconditionally on its valid-type path,
-  and returns 2. `StartPAD2` sets `0x8914` to 1; the game's counter advances
-  once (0->1) and then freezes, and its next VSync wait never completes.
-- `PAD_init2` never restores the flag, and the game has no second
-  `ChangeClearPAD(0)` call. The remaining question is a policy one: the kernel's
-  pad/card VBlank handler acknowledging IRQ0 while a game `HookEntryInt` hook
-  is installed starves that hook. Fixing it means either a documented exception
-  in the emulator's guest-side kernel behavior (outside the project's "no BIOS
-  internals" rule) or accepting that such games stay blocked.
+  and returns 2. `StartPAD2` sets `0x8914` to 1.
+- The remaining question is a policy one: the kernel's pad/card VBlank handler
+  acknowledges IRQ0 while a game `HookEntryInt` hook is installed and starves
+  that hook. Fixing it means either a documented exception in the guest-side
+  kernel behavior, outside the project's "no BIOS internals" rule, or accepting
+  that such games stay blocked.
 - Do not patch `0x8914`, `0x75C0`, or the counter, and do not add a game shim.
 
 Do not resume tasks 2.x until the above is decided.
