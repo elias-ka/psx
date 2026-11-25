@@ -1,5 +1,6 @@
 #include "base.h"
 #include "cli.h"
+#include "debug_server.h"
 #include "frontend_sdl.h"
 #include "machine.h"
 #include "str_format.h"
@@ -30,6 +31,9 @@ struct Options {
     Str trace_dev;
     Str tag_dump;
     u32 trace_field = 0;
+    Str debug_server;
+    bool debug_wait = false;
+    bool break_at_entry = false;
 };
 
 static Str prompt_bios_path(char* buffer, iz capacity) {
@@ -65,6 +69,7 @@ static int parse_args(int argc, char** argv, Options* options) {
                          "[--filter nearest|bilinear] "
                          "[--trace-gpu PATH] [--tag-dump PATH] [--trace-field N] "
                          "[--trace-dev PATH] "
+                         "[--debug-server [ADDR:]PORT] [--debug-wait] [--break-at-entry] "
                          "[--cd PATH] [--exe PATH] [--region MODE] [BIOS path]",
                          argv[0]);
             std::println("  --headless     run without a window");
@@ -84,6 +89,9 @@ static int parse_args(int argc, char** argv, Options* options) {
             std::println("  --tag-dump PATH   dump the pixel tags and VRAM of one field");
             std::println("  --trace-dev PATH  log device register accesses and hot PCs for one field");
             std::println("  --trace-field N   field to dump (default 0)");
+            std::println("  --debug-server [ADDR:]PORT  listen for a GDB/LLDB remote client");
+            std::println("  --debug-wait   hold the machine until the first debugger connects");
+            std::println("  --break-at-entry  stop at the loaded PS-EXE/disc entry");
             std::println("  --exe PATH     load a PS-EXE instead of the shell (boots the BIOS "
                          "first when a BIOS path is given)");
             return 1;
@@ -134,6 +142,16 @@ static int parse_args(int argc, char** argv, Options* options) {
                 return -1;
             }
             options->trace_dev = str_from_cstr(argv[++i]);
+        } else if (arg == "--debug-server") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--debug-server requires [ADDR:]PORT");
+                return -1;
+            }
+            options->debug_server = str_from_cstr(argv[++i]);
+        } else if (arg == "--debug-wait") {
+            options->debug_wait = true;
+        } else if (arg == "--break-at-entry") {
+            options->break_at_entry = true;
         } else if (arg == "--trace-field") {
             if (i + 1 >= argc ||
                 !parse_u32_range(str_from_cstr(argv[++i]), 0, 0xFFFF, &options->trace_field)) {
@@ -212,7 +230,8 @@ static bool read_exe(Arena* persistent, Str path, Str* exe_data) {
 }
 
 // Loads the PS-EXE once the BIOS has booted far enough to provide a kernel.
-static bool apply_sideload(Machine* machine, Str exe_data) {
+static bool apply_sideload(Machine* machine, Str exe_data, DebugServer* debug,
+                           bool break_at_entry) {
     PsxExe exe{};
     if (!psx_exe_load(machine, exe_data, &exe)) {
         std::println(stderr, "invalid PS-EXE");
@@ -221,6 +240,9 @@ static bool apply_sideload(Machine* machine, Str exe_data) {
     bool pal = (machine->gpu.status & (1u << 20)) != 0;
     std::println("sideloaded EXE at entry {:08x} (video {})", exe.entry, pal ? "PAL" : "NTSC");
     std::fflush(stdout);
+    if (debug && break_at_entry) {
+        debug_server_arm_entry(debug, exe.entry);
+    }
     return true;
 }
 
@@ -228,14 +250,15 @@ static bool apply_sideload(Machine* machine, Str exe_data) {
 // The BIOS boot lands on the shared sideload hook, where the PS-EXE replaces
 // the shell.
 static SideloadStep sideload_step(Machine* machine, Sideload* sideload, u64 cycles,
-                                  u64* boot_budget) {
+                                  u64* boot_budget, DebugServer* debug, bool break_at_entry) {
     if (!sideload->pending) {
         return SideloadStep::Continue;
     }
     if (harness_at_sideload_hook(machine->cpu.pc)) {
         sideload->pending = false;
-        return apply_sideload(machine, sideload->exe_data) ? SideloadStep::Continue
-                                                           : SideloadStep::Failed;
+        return apply_sideload(machine, sideload->exe_data, debug, break_at_entry)
+                   ? SideloadStep::Continue
+                   : SideloadStep::Failed;
     }
     if (*boot_budget <= cycles) {
         *boot_budget = 0;
@@ -328,6 +351,8 @@ struct WindowWorker {
     u64 boot_budget = HARNESS_DEFAULT_BUDGET;
     u64 fields = 0;
     bool precise = false;
+    bool break_at_entry = false;
+    DebugServer* debug = nullptr;
     bool ok = true;
 };
 
@@ -346,11 +371,22 @@ static int window_worker(void* data) {
 
         u64 frame_start = frontend_now_ns();
         do {
+            if (worker->debug) {
+                if (!frontend_running(frontend)) {
+                    return 0;
+                }
+                if (!debug_server_should_step(worker->debug)) {
+                    continue;
+                }
+            }
             u64 cycles = worker->precise ? machine_step(machine)
                                          : machine_run(machine, 4'000'000, true);
+            if (worker->debug) {
+                debug_server_after_step(worker->debug);
+            }
             tty_poll_bios(&worker->tty, &machine->cpu);
-            if (sideload_step(machine, worker->sideload, cycles, &worker->boot_budget) ==
-                SideloadStep::Failed) {
+            if (sideload_step(machine, worker->sideload, cycles, &worker->boot_budget,
+                              worker->debug, worker->break_at_entry) == SideloadStep::Failed) {
                 worker->ok = false;
                 frontend_fail(frontend);
                 return 1;
@@ -372,26 +408,34 @@ static int window_worker(void* data) {
 
 static int run(Machine* machine, bool headless, bool no_audio, bool audio_stats, bool precise,
                u32 scale, Arena* persistent, Sideload sideload, HostInput* host_input,
-               TagDump* tag_dump) {
+               TagDump* tag_dump, DebugServer* debug, bool break_at_entry) {
     Tty tty{};
     u64 boot_budget = HARNESS_DEFAULT_BUDGET;
+    bool use_precise = precise || debug != nullptr;
 
     if (headless) {
         // The scheduled run stops at the BIOS TTY call sites, so the poller
         // sees every write without single-stepping the whole boot.
         for (;;) {
-            u64 cycles = precise ? machine_step(machine) : machine_run(machine, 4'000'000, false);
+            if (debug && !debug_server_should_step(debug)) {
+                continue;
+            }
+            u64 cycles = use_precise ? machine_step(machine)
+                                     : machine_run(machine, 4'000'000, false);
+            if (debug) {
+                debug_server_after_step(debug);
+            }
             tty_poll_bios(&tty, &machine->cpu);
             flush_tty(&tty);
             if (machine->gpu.frame_ready) {
                 machine->gpu.frame_ready = false;
                 maybe_dump_tags(machine, tag_dump);
             }
-            if (sideload_step(machine, &sideload, cycles, &boot_budget) ==
+            if (sideload_step(machine, &sideload, cycles, &boot_budget, debug, break_at_entry) ==
                 SideloadStep::Failed) {
                 return 1;
             }
-            if (!precise) {
+            if (!use_precise) {
                 ack_watch(machine, &sideload);
             }
         }
@@ -417,7 +461,9 @@ static int run(Machine* machine, bool headless, bool no_audio, bool audio_stats,
     worker.sideload = &sideload;
     worker.tag_dump = tag_dump;
     worker.boot_budget = boot_budget;
-    worker.precise = precise;
+    worker.precise = use_precise;
+    worker.break_at_entry = break_at_entry;
+    worker.debug = debug;
 
     if (!frontend_start_worker(frontend, window_worker, &worker)) {
         std::println(stderr, "could not start the emulation worker");
@@ -549,6 +595,19 @@ int main(int argc, char** argv) {
     machine->cache.enabled = !options.no_cache;
     machine->cache.paranoid = options.paranoid;
 
+    DebugServer* debug = nullptr;
+    if (options.debug_server.len > 0) {
+        DebugServerConfig debug_config{};
+        debug_config.address = options.debug_server;
+        debug_config.wait = options.debug_wait;
+        debug_config.break_at_entry = options.break_at_entry;
+        debug = debug_server_create(persistent, machine, debug_config);
+        if (!debug_server_start(debug)) {
+            return 1;
+        }
+    }
+    DEFER(debug_server_destroy(debug));
+
     TagDump tag_dump{};
     tag_dump.path = options.tag_dump;
     tag_dump.field = options.trace_field;
@@ -591,7 +650,7 @@ int main(int argc, char** argv) {
         if (sideload.pending) {
             std::println("EXE {} sideloads after BIOS boot", options.exe);
         } else {
-            if (!apply_sideload(machine, sideload.exe_data)) {
+            if (!apply_sideload(machine, sideload.exe_data, debug, options.break_at_entry)) {
                 return 1;
             }
         }
@@ -599,6 +658,9 @@ int main(int argc, char** argv) {
         // No host EXE: let the real BIOS shell read SYSTEM.CNF and load the
         // disc executable through the emulated CD-ROM.
         std::println("disc boot: BIOS shell");
+        if (debug && options.break_at_entry) {
+            debug_server_arm_ram_entry(debug);
+        }
     } else {
         std::println("loaded BIOS: {}", options.bios);
     }
@@ -612,7 +674,8 @@ int main(int argc, char** argv) {
 
     int result =
         run(machine, options.headless, options.no_audio, options.audio_stats, options.precise,
-            options.scale, persistent, sideload, &host_input, &tag_dump);
+            options.scale, persistent, sideload, &host_input, &tag_dump, debug,
+            options.break_at_entry);
     machine->trace_dev = nullptr;
     return result;
 }

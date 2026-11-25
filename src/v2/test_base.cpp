@@ -1,4 +1,5 @@
 #include "base.h"
+#include "debug_server.h"
 #include "debug_state.h"
 #include "disc.h"
 #include "machine.h"
@@ -3062,6 +3063,63 @@ static void test_sockets() {
     os_socket_close(listener);
 }
 
+static void test_debug_server_layout() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    DebugServerConfig config{};
+    DebugServer* server = debug_server_create(arena, machine, config);
+
+    check(debug_server_register_count() == 104, "debug register count");
+    check(str_compare(str_from_cstr(debug_server_register_name(server, 0)), "r0") == 0,
+          "register r0");
+    check(str_compare(str_from_cstr(debug_server_register_name(server, 31)), "r31") == 0,
+          "register r31");
+    check(str_compare(str_from_cstr(debug_server_register_name(server, 32)), "lo") == 0,
+          "register lo");
+    check(str_compare(str_from_cstr(debug_server_register_name(server, 33)), "hi") == 0,
+          "register hi");
+    check(str_compare(str_from_cstr(debug_server_register_name(server, 34)), "pc") == 0,
+          "register pc");
+    check(str_compare(str_from_cstr(debug_server_register_name(server, 35)), "sr") == 0,
+          "register sr");
+    check(str_compare(str_from_cstr(debug_server_register_name(server, 39)), "prid") == 0,
+          "register prid");
+    check(str_compare(str_from_cstr(debug_server_register_name(server, 40)), "gte_data0") == 0,
+          "register gte data");
+    check(str_compare(str_from_cstr(debug_server_register_name(server, 72)), "gte_ctrl0") == 0,
+          "register gte ctrl");
+    check(str_compare(str_from_cstr(debug_server_register_name(server, 103)), "gte_ctrl31") == 0,
+          "register gte ctrl last");
+    check(debug_server_register_name(server, 104) == nullptr, "register index bound");
+
+    check(debug_server_register_offset(0) == 0, "register offset 0");
+    check(debug_server_register_offset(34) == 34 * 4, "register pc offset");
+    check(debug_server_register_offset(103) == 103 * 4, "register last offset");
+    check(debug_server_register_offset(104) == 0xFFFFFFFFu, "register offset bound");
+
+    u32 xml_len = 0;
+    char const* xml = debug_server_target_xml(server, &xml_len);
+    check(xml && xml_len > 0, "target xml present");
+    Str xml_text{xml, (iz)xml_len};
+    check(str_contains(xml_text, "<architecture>mips</architecture>"), "target xml architecture");
+    check(str_contains(xml_text, "org.gnu.gdb.mips.cpu"), "target xml cpu feature");
+    check(str_contains(xml_text, "psx.cop0"), "target xml cop0 feature");
+    check(str_contains(xml_text, "psx.gte"), "target xml gte feature");
+    check(str_contains(xml_text, "reg name=\"pc\" bitsize=\"32\" type=\"code_ptr\" regnum=\"34\" generic=\"pc\""),
+          "target xml pc generic");
+    check(str_contains(xml_text, "reg name=\"r29\" bitsize=\"32\" type=\"uint32\" regnum=\"29\" generic=\"sp\""),
+          "target xml sp generic");
+
+    char chunk[128] = {};
+    iz chunk_len = rsp_xfer_chunk(chunk, (iz)sizeof(chunk), xml, (iz)xml_len, 0, 64);
+    check(chunk_len > 1 && chunk[0] == 'm', "target xml first chunk");
+    chunk_len = rsp_xfer_chunk(chunk, (iz)sizeof(chunk), xml, (iz)xml_len,
+                               xml_len - 16, 64);
+    check(chunk_len > 1 && chunk[0] == 'l', "target xml last chunk");
+
+    arena_destroy(arena);
+}
+
 static void test_debug_state_regions() {
     Arena* arena = arena_create(64 << 20);
     Machine* machine = machine_create(arena, MachineConfig{});
@@ -3118,6 +3176,9 @@ static void test_debug_state_regions() {
     u32 first_word = 0;
     check(debug_state_read(state, DebugSubsystem::Gpu, 0, 4, &first_word),
           "region table supports state reads");
+    u8 gpu_base[4] = {};
+    check(debug_state_read_address(state, 0xE0030000u, 4, gpu_base),
+          "gpu state base address read");
 
     arena_destroy(arena);
 }
@@ -3849,6 +3910,7 @@ int main() {
     test_trace_dev();
     test_rsp_codec();
     test_sockets();
+    test_debug_server_layout();
     test_debug_state_regions();
     test_debug_state_mirrors();
     test_debug_state_buffers();

@@ -27,6 +27,8 @@ add_library(psx2_base STATIC
     "cpu.cpp"
     "dma.h"
     "dma.cpp"
+    "debug_server.h"
+    "debug_server.cpp"
     "debug_state.h"
     "debug_state.cpp"
     "debug_state_schema.inc"

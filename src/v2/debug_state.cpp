@@ -708,6 +708,12 @@ static void list_field(DebugState* state, DebugResolved const& resolved,
         return;
     }
 
+    if (field->kind == DebugFieldKind::ArrayOfStruct && resolved.element_index != DEBUG_FIELD_NO_INDEX) {
+        list_struct(state, resolved.subsystem, field->element, resolved.field_offset, path, depth,
+                    category, limit, visitor, ctx);
+        return;
+    }
+
     if (field->kind == DebugFieldKind::ArrayOfStruct && resolved.element_index == DEBUG_FIELD_NO_INDEX) {
         DebugFieldView view = {};
         fill_view(state, resolved, field, resolved.field_offset, DEBUG_FIELD_NO_INDEX, false,
