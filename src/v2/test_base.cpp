@@ -1540,6 +1540,15 @@ static void test_cdrom_registers() {
     bus_write8(&machine->bus, 0x1F801800, 0);
     check((bus_read8(&machine->bus, 0x1F801800) & 0x08) != 0, "clrprm empties the fifo");
 
+    // HCLRCTL clears individual INT bits; a partial clear of the acknowledge
+    // value 03h leaves the complete value 02h visible.
+    machine->cdrom.cause = CDROM_CAUSE_ACK;
+    bus_write8(&machine->bus, 0x1F801800, 1);
+    bus_write8(&machine->bus, 0x1F801803, 0x01);
+    check(machine->cdrom.cause == CDROM_CAUSE_COMPLETE, "partial clear leaves the other int bits");
+    bus_write8(&machine->bus, 0x1F801803, 0x07);
+    check(machine->cdrom.cause == CDROM_CAUSE_NONE, "clear all removes the cause");
+
     bus_write8(&machine->bus, 0x1F801800, 1);
     bus_write8(&machine->bus, 0x1F801802, 0x00);
     check((bus_read8(&machine->bus, 0x1F801803) & 0xE0) == 0xE0, "hintmsk reserved bits");
@@ -1859,6 +1868,16 @@ static void test_cdrom_seek_location() {
           "getlocp relative msf");
     check(position[5] == 0x00 && position[6] == 0x02 && position[7] == 0x16,
           "getlocp absolute msf");
+
+    // RESULT pads the eight-byte response to 16 bytes with zeros, then repeats
+    // from the first byte. ps1_docs/cdr/cdromdrive.md, RESULT.
+    u8 padding[8];
+    for (u32 i = 0; i < 8; i++) {
+        padding[i] = cdrom_result(machine);
+    }
+    check(padding[0] == 0 && padding[7] == 0, "result pads after the response");
+    check(cdrom_result(machine) == position[0], "result wraps to the first byte");
+
     cdrom_clear_cause(machine);
     machine_step(machine);
 

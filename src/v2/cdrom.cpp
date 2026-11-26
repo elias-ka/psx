@@ -90,10 +90,15 @@ static u8 cdrom_hsts(Cdrom const* cdrom) {
 }
 
 static u8 cdrom_read_result(Cdrom* cdrom) {
-    if (cdrom->result_read < cdrom->result_count) {
-        return cdrom->result[cdrom->result_read++];
+    if (cdrom->result_count == 0) {
+        return 0;
     }
-    return 0;
+    // The response is padded with zeros to 16 bytes and then repeats from the
+    // first byte until a new response arrives.
+    // ps1_docs/cdr/cdromdrive.md, RESULT.
+    u32 index = (u32)cdrom->result_read % 16u;
+    cdrom->result_read++;
+    return index < cdrom->result_count ? cdrom->result[index] : 0;
 }static u8 cdrom_read_data(Cdrom* cdrom) {
     if (cdrom->data_request && cdrom->data_pos < cdrom->data_len) {
         u8 value = cdrom->data[cdrom->data_pos++];
@@ -281,11 +286,19 @@ static void cdrom_write_hclrctl(Cdrom* cdrom, u8 value) {
     if ((value & 0x40u) != 0) { // CLRPRM
         cdrom->param_count = 0;
     }
-    if ((value & 0x1Fu) != 0 && (value & cdrom->cause) != 0) {
-        cdrom->cause = CDROM_CAUSE_NONE;
-        // The result FIFO stays readable until the next response arrives; the
-        // HC05 needs a main-loop pass before it posts that response.
-        cdrom->promote_timer = CDROM_PROMOTE_CYCLES;
+    if ((value & 0x1Fu) != 0) {
+        // HINTSTS bits 0-2 hold the interrupt type as a value, but the clear
+        // bits map to the individual INT lines. Clearing only part of the
+        // current type can therefore leave the remaining bits as another
+        // cause. ps1_docs/cdr/cdromdrive.md, HCLRCTL.
+        u8 const clear = (u8)(value & 0x07u);
+        bool const changed = (clear & cdrom->cause) != 0;
+        cdrom->cause = (u8)(cdrom->cause & ~clear);
+        if (changed && cdrom->cause == CDROM_CAUSE_NONE) {
+            // The result FIFO stays readable until the next response arrives;
+            // the HC05 needs a main-loop pass before it posts that response.
+            cdrom->promote_timer = CDROM_PROMOTE_CYCLES;
+        }
     }
 }
 
@@ -837,8 +850,13 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         break;
     }
     case CDROM_CMD_GETID: {
+        if (cdrom->disc.present) {
+            // GetID spins the drive up before it reports.
+            cdrom->motor_on = true;
+            cdrom->stat |= CDROM_STAT_MOTOR;
+        }
         u8 ack_stat = cdrom->stat;
-        u8 response[8] = {0x02, 0x00, 0x20, 0x00, 'S', 'C', 'E', 'A'};
+        u8 response[8] = {cdrom->stat, 0x00, 0x20, 0x00, 'S', 'C', 'E', 'A'};
         if (cdrom->region == ConsoleRegion::Europe) {
             response[7] = 'E';
         } else if (cdrom->region == ConsoleRegion::Japan) {
