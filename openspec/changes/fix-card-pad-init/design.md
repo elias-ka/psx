@@ -11,12 +11,17 @@ See `proposal.md` - Why. Relevant evidence from `fix-vblank-event-dispatch`:
 - `OpenEvent` is called for `F4000001` and `F0000011`, not `F2000003`.
 - The guest waits in `0xBFC09144..0xBFC091B0` scanning
   `0xA001B9D0..0xA001B9EF`, which stay zero.
-- The SIO0 pad poll completes (`I_STAT=0x81`, `sio0.irq=1`, pad phase 1), so
-  the immediate blocker is not the pad byte transfer itself.
+- The SIO0 pad byte exchange completes (`STAT=0x0287`, pad phase 1, `/ACK`),
+  but the controller request arrives too early: the kernel's stale-IRQ
+  acknowledge clears it and `PAD_init2` times out at `0x4950` with `FFFFh`.
+  That timing defect is tracked in `complete-sio0-pad-card` section 3; this
+  change resumes after the pad probe detects the controller.
 
-The card events and the status table point at BIOS card initialization. The
-memory card model and SIO0 card protocol are the first suspects, followed by
-empty-slot reporting on port 2.
+The card events and the status table originally pointed at BIOS card
+initialization. The later `PAD_init2` trace shows the card scan is downstream:
+the pad probe times the controller request out before the card scan starts. The
+memory card model and SIO0 card protocol remain register-level verified; the
+card-init work resumes once `PadInit` succeeds.
 
 ## Goals / Non-Goals
 

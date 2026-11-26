@@ -5,23 +5,28 @@
 ### Requirement: Byte transfers complete after a deferred delay
 
 **Reason**: SIO0 exchanges the byte with the addressed device in the same
-service pass; there is no baud-rate transfer window.
+service pass; there is no baud-rate transfer window. The firmware-visible
+timing it depends on is the controller request, which the added requirement
+below defers by a cycle window.
 
-**Migration**: See "Byte transfers exchange in the service pass".
+**Migration**: See "Byte transfers exchange in the service pass" and "The
+controller request follows the controller transfer window".
 
 ### Requirement: The selected device drives /ACK and the sticky interrupt flag
 
 **Reason**: Replaced by the reply/ACK and sticky-request requirements below.
 
 **Migration**: See "A device reply drives /ACK until it is read or acknowledged"
-and "The controller request stays asserted until acknowledged".
+and "The controller request follows the controller transfer window".
 
 ### Requirement: Receiving a byte raises controller interrupt source 7
 
 **Reason**: The request is no longer gated by the ACK interrupt enable; it is a
-sticky request re-raised every service pass.
+sticky request raised after a controller transfer window and re-raised every
+service pass.
 
-**Migration**: See "The controller interrupt follows a device reply".
+**Migration**: See "The controller request follows the controller transfer
+window".
 
 ## ADDED Requirements
 
@@ -47,6 +52,12 @@ acknowledge SHALL NOT change device state.
 - **WHEN** software reads STAT between two DR writes
 - **THEN** the device state advances only on the DR writes
 
+#### Scenario: Reply is immediate but the request is not
+
+- **WHEN** software writes an address byte and reads DR
+- **THEN** the reply is already available, and interrupt source 7 is not
+  requested until the controller transfer window has elapsed
+
 ### Requirement: A device reply drives /ACK until it is read or acknowledged
 
 The emulator SHALL report the device's `/ACK` in STAT bit 7. Reading STAT SHALL
@@ -68,17 +79,24 @@ release the selected device.
 - **WHEN** a device sends the last byte of a packet
 - **THEN** it does not assert `/ACK` and the next address byte starts a new packet
 
-### Requirement: The controller request stays asserted until acknowledged
+### Requirement: The controller request follows the controller transfer window
 
-When a device asserts `/ACK`, the emulator SHALL request interrupt source 7 a
-few service passes later and SHALL keep the request asserted, re-raising it on
-every pass, until software writes CTRL bit 4 or resets the port. `I_STAT`
-acknowledgement SHALL NOT clear the device-side request.
+When a device asserts `/ACK`, the emulator SHALL start a controller request
+window of `SIO0_TRANSFER_CYCLES` (about 1500 cycles) counted from the DR write.
+The request SHALL be raised only after the window elapses and SHALL remain
+asserted until software writes CTRL bit 4 or resets the port.
 
-#### Scenario: Request after a reply
+#### Scenario: Request after the transfer window
 
 - **WHEN** a device acknowledges a byte
-- **THEN** interrupt source 7 is requested after a few service passes
+- **THEN** interrupt source 7 is not requested until about 1500 cycles after
+  the DR write, and is requested once the window elapses
+
+#### Scenario: Stale acknowledge does not cancel the request
+
+- **WHEN** software writes CTRL bit 4 or clears `I_STAT` bit 7 about 400 cycles
+  after the byte, before the window elapses
+- **THEN** the request still arrives when the window elapses
 
 #### Scenario: Request is sticky
 
@@ -89,3 +107,9 @@ acknowledgement SHALL NOT clear the device-side request.
 
 - **WHEN** software writes CTRL bit 4
 - **THEN** the request and STAT bit 9 clear
+
+#### Scenario: Each acknowledged byte starts a window
+
+- **WHEN** a later byte asserts `/ACK`
+- **THEN** a new window starts and the request is raised again after it
+  elapses; a final byte that does not assert `/ACK` starts no window
