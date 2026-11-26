@@ -1,8 +1,8 @@
 # Tasks
 
-Sections 1-2 record the revision that landed: synchronous exchange plus a
-sticky controller request. Section 3 is the remaining fix found by the Rayman
-`PAD_init2` probe; section 5.3 stays open until it passes.
+Sections 1-3 record the revision that landed: synchronous exchange, sticky
+controller request, and the 1500-cycle request window. Section 5.5 remains a
+VBlank measurement, separate from this change.
 
 ## 1. Synchronous exchange
 
@@ -29,19 +29,19 @@ sticky controller request. Section 3 is the remaining fix found by the Rayman
 
 ## 3. Controller request window
 
-- [ ] 3.1 Replace the five-pass/three-pass step counter with a cycle countdown
+- [x] 3.1 Replace the five-pass/three-pass step counter with a cycle countdown
   (`SIO0_TRANSFER_CYCLES`, about 1500 cycles) anchored at the DR write; build
   `psx2`, `psx2_dbg`, and `psx2_test`.
-- [ ] 3.2 Raise the request only when the countdown reaches zero and keep it
+- [x] 3.2 Raise the request only when the countdown reaches zero and keep it
   sticky; verify a CTRL.4 / `I_STAT` acknowledge at ~400 cycles after the write
   does not cancel the request that arrives at ~1500 cycles.
-- [ ] 3.3 Replace `irq_steps` with the countdown field (`irq_wait_cycles`) in
+- [x] 3.3 Replace `irq_steps` with the countdown field (`irq_wait_cycles`) in
   `debug_state_schema.inc`; update the pad/card recipe in
   `docs/debug-state.md` and `docs/agent-debugging.md`; verify the documented
   commands run as written.
-- [ ] 3.4 Update `test_sio0_registers` for the countdown; verify the reply is
+- [x] 3.4 Update `test_sio0_registers` for the countdown; verify the reply is
   still immediate and the request is not raised before the window.
-- [ ] 3.5 Verify `PAD_init2` on `roms/SCPH-102B.BIN` sends `42h`, reads `41h`
+- [x] 3.5 Verify `PAD_init2` on `roms/SCPH-102B.BIN` sends `42h`, reads `41h`
   and `5Ah`, and returns a valid pad type; verify the game stops retrying
   `PadInit`.
 
@@ -63,7 +63,7 @@ sticky controller request. Section 3 is the remaining fix found by the Rayman
   --output-on-failure` passes.
 - [x] 5.2 Run `psx2_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt`
   and verify every case passes.
-- [ ] 5.3 Boot Rayman (Europe) on `roms/SCPH-102B.BIN` and verify the BIOS pad
+- [x] 5.3 Boot Rayman (Europe) on `roms/SCPH-102B.BIN` and verify the BIOS pad
   probe detects the controller and the card scan sends `81h` and advances
   `0xA001B9D0`; if either stalls, record the SIO0 trace and the request state
   in the change.

@@ -2962,6 +2962,15 @@ static void test_sio0_registers() {
     check(machine->sio0.rx_pending && machine->sio0.rx == 0xFF,
           "sio0 transfers with txen");
 
+    // The controller request follows the transfer window, not the byte.
+    check(!machine->sio0.irq, "sio0 request is deferred");
+    sio0_step(&machine->sio0, 1000);
+    check(!machine->sio0.irq, "sio0 request waits for the window");
+    sio0_step(&machine->sio0, 600);
+    check(machine->sio0.irq, "sio0 request arrives after the window");
+    bus_write16(&machine->bus, 0x1F80104A, 0x0010);
+    check(!machine->sio0.irq, "ctrl.4 clears the sio0 request");
+
     // Port 2 is independently populated: an empty slot times out, a card
     // answers its address byte.
     bus_write16(&machine->bus, 0x1F80104A, 0x2001);
