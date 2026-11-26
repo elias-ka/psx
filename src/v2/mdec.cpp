@@ -40,6 +40,11 @@ u32 mdec_status(Mdec const* mdec) {
     if (mdec->busy) {
         status |= 1u << 29;
     }
+    // Data-in FIFO full, or the command's last word received. The FIFO holds
+    // 32 words. ps1_docs/cpu/mdec/macroblockdecodermdec.md, MDEC status.
+    if (mdec->busy && (mdec->input_words >= MDEC_INPUT_FIFO_WORDS || mdec->remaining == 0)) {
+        status |= 1u << 30;
+    }
     if ((mdec->control & (1u << 30)) != 0 && mdec->busy) {
         status |= 1u << 28;
     }
