@@ -45,6 +45,9 @@ enum : u32 {
     SR_CU2 = 0x40000000,
     SR_CU3 = 0x80000000,
     CAUSE_BD = 0x80000000,
+    CAUSE_BT = 0x40000000,
+    CAUSE_IP0 = 0x00000100,
+    CAUSE_IP1 = 0x00000200,
     CAUSE_IP2 = 0x00000400,
 };
 
@@ -98,6 +101,9 @@ struct Cpu {
     bool in_delay_slot;
     bool delay_next;
     bool exception_taken;
+    // Whether the branch whose delay slot is executing was taken, for
+    // CAUSE.BT when an exception lands in that slot.
+    bool branch_taken;
     PendingLoad pending_load;
     PendingLoad previous_load;
 };

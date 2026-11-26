@@ -30,8 +30,9 @@ static void take_exception(Cpu* cpu, u32 code, u32 badvaddr, u32 ce = 0) {
     cause = (cause & ~0x30000000u) | ((ce & 3u) << 28);
     if (delay) {
         cause |= CAUSE_BD;
+        cause = (cause & ~CAUSE_BT) | (cpu->branch_taken ? CAUSE_BT : 0u);
     } else {
-        cause &= ~CAUSE_BD;
+        cause &= ~(CAUSE_BD | CAUSE_BT);
     }
     cpu->cop0[COP0_CAUSE] = cause;
     cpu->cop0[COP0_EPC] = epc;
@@ -65,7 +66,11 @@ static bool is_gte_command(u32 inst) {
 static void check_interrupt(Cpu* cpu, Bus* bus) {
     u32 sr = cpu->cop0[COP0_SR];
     u32 cause = cpu->cop0[COP0_CAUSE];
-    if ((sr & SR_IEC) && (sr & CAUSE_IP2) && (cause & CAUSE_IP2)) {
+    // The software interrupt lines (IP0/IP1) are driven by CAUSE bits 8-9 and
+    // masked by SR bits 8-9; the interrupt controller drives IP2 through SR bit
+    // 10. ps1_docs/cpu/cpuspecifications.md, cop0r13 and SR bit table.
+    u32 const mask = sr & (CAUSE_IP0 | CAUSE_IP1 | CAUSE_IP2);
+    if ((sr & SR_IEC) && (cause & mask)) {
         // A command in a branch delay slot is excluded: the documented BIOS
         // workaround does not cover that case.
         if (!cpu->in_delay_slot && (sr & SR_CU2) != 0) {
@@ -80,6 +85,7 @@ static void check_interrupt(Cpu* cpu, Bus* bus) {
 
 static void branch_set(Cpu* cpu, u32 target, bool take) {
     cpu->delay_next = true;
+    cpu->branch_taken = take;
     if (take) {
         cpu->next_pc = target;
     }
@@ -630,7 +636,14 @@ static void op_cop0(Cpu* cpu, Bus*, InstFields f) {
         set_gpr(cpu, f.rt, f.rd == COP0_PRID ? CPU_PRID_VALUE : cpu->cop0[f.rd]);
         break;
     case 4:
-        if (f.rd != COP0_PRID) {
+        if (f.rd == COP0_CAUSE) {
+            // Only the software interrupt lines are writable; the pending
+            // field is driven by the devices. ps1_docs/cpu/cpuspecifications.md
+            u32 cause = cpu->cop0[COP0_CAUSE];
+            cpu->cop0[COP0_CAUSE] =
+                (cause & ~(CAUSE_IP0 | CAUSE_IP1)) |
+                (get_gpr(cpu, f.rt) & (CAUSE_IP0 | CAUSE_IP1));
+        } else if (f.rd != COP0_PRID) {
             cpu->cop0[f.rd] = get_gpr(cpu, f.rt);
         }
         break;
