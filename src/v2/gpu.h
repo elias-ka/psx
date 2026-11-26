@@ -53,6 +53,12 @@ struct Gpu {
     u32 copy_h;
     u32 copy_pixels;
     u32 copy_index;
+    // An odd-width row's first pixel is the high half of a word that also ends
+    // the previous row; it is held until the next word or GP1(01).
+    u16 copy_hold;
+    u32 copy_hold_x;
+    u32 copy_hold_y;
+    bool copy_hold_valid;
 
     // GP0 0x40-0x5F line/polyline stream.
     bool line_active;
@@ -88,6 +94,8 @@ struct Gpu {
     u32 display_mode;
     u32 dma_direction;
     bool display_enabled;
+    // GP1(09) VRAM size bit, latched but the 1 MB model is unchanged.
+    bool vram_upper_enable;
 
     // NTSC scanline/field clock. ps1_docs/gpu/status-register.md
     u32 scanline;

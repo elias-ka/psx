@@ -16,6 +16,11 @@ struct RasterState {
     s32 area_bottom;
     u8 mask_set;
     u8 mask_check;
+    // GP0(E1) DFE and GP1(08) interlace + GPUSTAT.31; with DFE=0 in 480i the
+    // row whose parity matches the field bit is not drawn.
+    u8 dfe;
+    u8 interlace;
+    u8 field_bit;
     // Optional per-pixel writer tags for the GPU command trace: one u16 per
     // written pixel holding `tag`, the ordinal of the command that drew it. Null
     // unless tracing is enabled, so the rasterizer pays one branch per pixel.

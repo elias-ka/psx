@@ -153,6 +153,7 @@ static void begin_read(Gpu* gpu) {
     gpu->read_h = h;
     gpu->read_index = 0;
     gpu->read_active = true;
+    gpu->info_valid = false; // a VRAM read replaces the GP1(10) latch
 
     gpu->status |= 1u << 27; // RFFL
     gpu_update_ready(gpu);
@@ -298,6 +299,13 @@ static void vram_put_transfer(Gpu* gpu, u32 x, u32 y, u16 color) {
     vram_put(gpu, x, y, color);
 }
 
+static void flush_copy_hold(Gpu* gpu) {
+    if (gpu->copy_hold_valid) {
+        vram_put_transfer(gpu, gpu->copy_hold_x, gpu->copy_hold_y, gpu->copy_hold);
+        gpu->copy_hold_valid = false;
+    }
+}
+
 static void fill_rect(Gpu* gpu, u32 x, u32 y, u32 w, u32 h, u16 color) {
     // ps1_docs/gpu/memory-transfer-commands.md
     x &= 0x3F0;
@@ -305,7 +313,14 @@ static void fill_rect(Gpu* gpu, u32 x, u32 y, u32 w, u32 h, u16 color) {
     w = ((w & 0x3FF) + 0x0F) & ~0x0Fu;
     h &= 0x1FF;
 
+    bool const dfe = (gpu->status & (1u << 10)) != 0;
+    bool const interlace = gpu_interlace_enabled(gpu);
+    u32 const field = (gpu->status >> 31) & 1u;
+
     for (u32 yy = 0; yy < h; yy++) {
+        if (!dfe && interlace && ((y + yy) & 1u) == field) {
+            continue;
+        }
         for (u32 xx = 0; xx < w; xx++) {
             vram_put(gpu, x + xx, y + yy, color);
         }
@@ -324,6 +339,7 @@ static void begin_upload(Gpu* gpu) {
     gpu->copy_h = h;
     gpu->copy_pixels = w * h;
     gpu->copy_index = 0;
+    gpu->copy_hold_valid = false;
     gpu->copy_active = gpu->copy_pixels != 0;
 }
 
@@ -340,7 +356,21 @@ static void copy_word(Gpu* gpu, u32 word) {
         u32 px = gpu->copy_x + (gpu->copy_index % gpu->copy_w);
         u32 py = gpu->copy_y + (gpu->copy_index / gpu->copy_w);
         u16 color = (u16)(i == 0 ? word : (word >> 16));
-        vram_put_transfer(gpu, px, py, color);
+
+        // An odd-width row can end in the middle of a word. The halfword that
+        // starts the next row is held until the following word arrives; ending
+        // the transfer there leaves that pixel unwritten. GP1(01) flushes the
+        // held halfword, GP1(00) discards it.
+        // ps1_docs/gpu/memory-transfer-commands.md
+        if (i == 1 && (gpu->copy_index % gpu->copy_w) == 0) {
+            gpu->copy_hold = color;
+            gpu->copy_hold_x = px;
+            gpu->copy_hold_y = py;
+            gpu->copy_hold_valid = true;
+        } else {
+            flush_copy_hold(gpu);
+            vram_put_transfer(gpu, px, py, color);
+        }
         gpu->copy_index++;
     }
 
@@ -379,6 +409,9 @@ static void make_raster_state(Gpu const* gpu, RasterState* state) {
     state->area_bottom = gpu->draw_area_bottom;
     state->mask_set = gpu->mask_set ? 1 : 0;
     state->mask_check = gpu->mask_check ? 1 : 0;
+    state->dfe = (gpu->status & (1u << 10)) != 0 ? 1 : 0;
+    state->interlace = gpu_interlace_enabled(gpu) ? 1 : 0;
+    state->field_bit = (u8)((gpu->status >> 31) & 1u);
     state->bilinear = gpu->filter_bilinear;
     state->tags = gpu->pixel_tags;
     state->tag = (u16)(gpu->prim_ordinal > 0xFFFFu ? 0xFFFFu : gpu->prim_ordinal);
@@ -798,8 +831,10 @@ static void gp1_write_command(Gpu* gpu, u32 command, u32 param) {
         gpu->gp0_param_count = 0;
         gpu->gp0_param_needed = 0;
         gpu->line_active = false;
-        // The command buffer reset also ends a cut-short CPU-to-VRAM upload.
+        // The command buffer reset also ends a cut-short CPU-to-VRAM upload,
+        // writing the held halfword of a partial odd-width row first.
         // ps1_docs/gpu/display-control-commands-gp1.md
+        flush_copy_hold(gpu);
         gpu->copy_active = false;
         gpu->copy_index = 0;
         gpu_abort_read(gpu);
@@ -839,6 +874,10 @@ static void gp1_write_command(Gpu* gpu, u32 command, u32 param) {
         gpu_apply_display_mode(gpu, param & 0xFF);
         break;
     }
+    case 0x09:
+        // The upper-VRAM bit is accepted; the 1 MB model does not change.
+        gpu->vram_upper_enable = (param & 1) != 0;
+        break;
     default:
         break;
     }
@@ -855,8 +894,9 @@ static void gp1_write(Gpu* gpu, u32 word) {
         gp1_read_info(gpu, word);
         return;
     }
-    // 09h-0Fh and 40h-FFh are not soft resets or draw-state commands.
-    if (command > 0x08) {
+    // Only 09h-0Fh and 40h-FFh are not soft resets or draw-state commands; 09h
+    // latches the VRAM size bit.
+    if (command > 0x09) {
         return;
     }
     gp1_write_command(gpu, command, word & 0xFFFFFF);
@@ -880,7 +920,10 @@ void gpu_reset(Gpu* gpu) {
 }
 
 u32 gpu_read(Gpu* gpu, u32 offset, u32 width) {
-    if (offset == 0) {
+    u32 const shift = (offset & 3u) * 8u;
+    u32 const mask = width == 1 ? 0xFFu : (width == 2 ? 0xFFFFu : 0xFFFFFFFFu);
+
+    if (offset < 4) {
         // GP0 read port: two VRAM halfwords per 32-bit word, low first.
         // ps1_docs/gpu/memory-transfer-commands.md
         u32 value = 0;
@@ -899,11 +942,9 @@ u32 gpu_read(Gpu* gpu, u32 offset, u32 width) {
         } else if (gpu->info_valid) {
             value = gpu->info_latch;
         }
-        return value;
+        return (value >> shift) & mask;
     }
-    if (offset == 4 || offset == 6) {
-        u32 shift = (offset & 3) * 8;
-        u32 mask = width == 1 ? 0xFFu : (width == 2 ? 0xFFFFu : 0xFFFFFFFFu);
+    if (offset < 8) {
         return (gpu->status >> shift) & mask;
     }
     return 0;

@@ -12,6 +12,12 @@ static const s8 DITHER[16] = {
     -4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2,
 };
 
+// GP0(E1) DFE: with the field drawn at half rate (DFE=0 in 480i), a row whose
+// parity matches GPUSTAT.31 is skipped. ps1_docs/gpu/misc.md
+static bool row_enabled(RasterState const* state, s32 y) {
+    return state->dfe != 0 || state->interlace == 0 || ((y & 1) != state->field_bit);
+}
+
 struct RasterVertexEx {
     s32 x;
     s32 y;
@@ -592,6 +598,9 @@ static void draw_triangle(u16* vram, RasterState const* state, RasterPrim const*
     span.bilinear = state->bilinear;
 
     for (s32 y = y_begin; y <= y_end; y++) {
+        if (!row_enabled(state, y)) {
+            continue;
+        }
         // A triangle's covered pixels form one run per scanline, so the ends of
         // the run are the first and last pixels the rule accepts.
         s32 left = x_begin;
@@ -660,6 +669,9 @@ static void draw_rect(u16* vram, RasterState const* state, RasterPrim const* pri
     span.db = 0;
 
     for (s32 y = top; y < bottom; y++) {
+        if (!row_enabled(state, y)) {
+            continue;
+        }
         span.dst = vram + (iz)y * RASTER_WIDTH + left;
         span.tag_dst = state->tags ? state->tags + (iz)y * RASTER_WIDTH + left : nullptr;
         span.count = right - left;
@@ -722,7 +734,8 @@ void raster_draw_line(u16* vram, RasterState const* state, s32 x0, s32 y0, s32 x
     s32 steps = delta_x > -delta_y ? delta_x : -delta_y;
 
     for (s32 i = 0;; i++) {
-        if (x0 >= left && x0 < right && y0 >= top && y0 < bottom) {
+        if (x0 >= left && x0 < right && y0 >= top && y0 < bottom &&
+            row_enabled(state, y0)) {
             s32 r = gouraud ? r0 + ((r1 - r0) * i) / (steps > 0 ? steps : 1) : r0;
             s32 g = gouraud ? g0 + ((g1 - g0) * i) / (steps > 0 ? steps : 1) : g0;
             s32 b = gouraud ? b0 + ((b1 - b0) * i) / (steps > 0 ? steps : 1) : b0;
