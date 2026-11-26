@@ -21,6 +21,8 @@ struct TimerChannel {
     bool ovff;
     bool one_shot_done;
     bool irq_line;
+    bool pulse_restore; // pulse mode: INTF is low until the next step
+    bool sync_started;  // GATM=3: the first hblank/vblank has occurred
     u32 sub_cycles;
     u32 ext_accumulator;
 };
@@ -36,7 +38,7 @@ u32 timers_read(Timers* timers, u32 offset, u32 width);
 void timers_write(Timers* timers, u32 offset, u32 value, u32 width);
 
 // Advances every counter and returns the current IRQ line mask (bits 0..2).
-// `hblank_ticks` is the number of scanline/hblank events in this step; a pulse
-// line is true for exactly one step and callers raise the interrupt on a
-// zero-to-one transition.
-u32 timers_step(Timers* timers, u32 cycles, u32 hblank_ticks);
+// `hblank_ticks` and `vblank_ticks` are the scanline and field events in this
+// step; a pulse line is true for exactly one step and callers raise the
+// interrupt on a zero-to-one transition.
+u32 timers_step(Timers* timers, u32 cycles, u32 hblank_ticks, u32 vblank_ticks);

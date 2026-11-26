@@ -1251,6 +1251,13 @@ static void test_mdec_dma() {
 
     check((bus_read32(&machine->bus, MDEC_BASE + 4) & (1u << 31)) == 0,
           "mdec dma in produced output");
+    check((bus_read32(&machine->bus, DMA_BASE + DMA_CHANNEL_MDEC_IN * DMA_CHANNEL_STRIDE) ==
+           stream_addr + 6u * 4u),
+          "mdec dma in advanced madr");
+    check((bus_read32(&machine->bus,
+                      DMA_BASE + DMA_CHANNEL_MDEC_IN * DMA_CHANNEL_STRIDE + 4) &
+           0xFFFF0000u) == 0,
+          "mdec dma in consumed the block count");
 
     bus_write32(&machine->bus, DMA_BASE + DMA_CHANNEL_MDEC_OUT * DMA_CHANNEL_STRIDE,
                 output_addr);
@@ -1572,7 +1579,13 @@ static void test_cdrom_causes() {
     bus_write8(&machine->bus, 0x1F801803, 0x07);
     machine_step(machine);
     check(machine->cdrom.cause == CDROM_CAUSE_NONE, "all causes cleared");
-    check((bus_read16(&machine->bus, 0x1F801070) & irq2) == 0, "irq2 released");
+    // I_STAT latches: clearing the drive cause does not clear the request.
+    check((bus_read16(&machine->bus, 0x1F801070) & irq2) != 0,
+          "irq2 stays latched after the drive cause clears");
+    bus_write16(&machine->bus, 0x1F801070,
+                (u16)((u16)bus_read16(&machine->bus, 0x1F801070) & ~(u16)irq2));
+    check((bus_read16(&machine->bus, 0x1F801070) & irq2) == 0,
+          "irq2 released by the acknowledge");
 
     bus_write8(&machine->bus, 0x1F801802, 0x00);
     bus_write8(&machine->bus, 0x1F801800, 0);
@@ -2540,7 +2553,10 @@ static void test_cdrom_dma() {
     }
     check((machine->dma.channel[DMA_CHANNEL_CDROM].chcr & DMA_CHCR_START) == 0,
           "cdrom dma clears start");
-    check(machine->dma.channel[DMA_CHANNEL_CDROM].madr == 0x00100800u, "cdrom dma advances madr");
+    check(machine->dma.channel[DMA_CHANNEL_CDROM].madr == 0x00100000u,
+          "cdrom burst dma leaves madr at the written address");
+    check(machine->dma.channel[DMA_CHANNEL_CDROM].bcr == 512u,
+          "cdrom burst dma leaves bcr at the written value");
     check((machine->dma.interrupt & (1u << (24 + DMA_CHANNEL_CDROM))) != 0,
           "cdrom dma raises the channel flag");
     check(!cdrom->data_request, "cdrom dma drains the window");

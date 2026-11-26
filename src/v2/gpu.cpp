@@ -267,6 +267,9 @@ static bool gpu_advance_scanline(Gpu* gpu, u32 line_half_cycles) {
     bool was_vblank = gpu->vblank;
     gpu->vblank = gpu_in_vblank(gpu);
     bool vblank_started = gpu->vblank && !was_vblank;
+    if (vblank_started) {
+        gpu->vblank_count++;
+    }
     gpu_update_field_status(gpu);
     return vblank_started;
 }

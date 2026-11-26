@@ -11,6 +11,7 @@
 #include "mdec.h"
 #include "pad.h"
 #include "sio0.h"
+#include "sio1.h"
 #include "spu.h"
 #include "timers.h"
 #include "trace_dev.h"
@@ -80,12 +81,14 @@ struct Machine {
     Dma dma;
     Timers timers;
     Sio0 sio0;
+    Sio1 sio1;
     Spu spu;
     Mdec mdec;
     SpuClock spu_clock;
     u32 timer_irq_levels;
     u32 device_cycles; // cycles the devices have not consumed yet
     u32 device_hblank_ticks; // hblank events owed to the batched devices
+    u32 device_vblank_ticks; // vblank events owed to the batched devices
     MachineProfile* profile;
     TraceDev* trace_dev; // null unless `--trace-dev` is active
     void (*debug_trace)(void* ctx, char const* region, u32 offset, bool write, u32 value);
@@ -97,6 +100,7 @@ struct Machine {
     u64 dma_last_cycle;
     u64 spu_last_cycle;
     u32 hblank_cursor;
+    u32 vblank_cursor;
     bool scheduler_started;
     bool watch_ack;
     u8 io_regs[0x1000];

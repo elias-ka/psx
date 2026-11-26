@@ -2,6 +2,9 @@
 
 // ps1_docs/system/timers.md
 enum : u16 {
+    TIMER_MODE_GATF = 1u << 0,
+    TIMER_MODE_GATM_MASK = 3u << 1,
+    TIMER_MODE_GATM_SHIFT = 1,
     TIMER_MODE_ZRET = 1u << 3,
     TIMER_MODE_CMP = 1u << 4,
     TIMER_MODE_OVFL = 1u << 5,
@@ -46,12 +49,15 @@ static u16 register_value(TimerChannel const* channel, u32 reg) {
 
 static void write_mode(TimerChannel* channel, u16 value) {
     channel->mode = (u16)(value & 0x3FF);
-    channel->intf = (value & TIMER_MODE_INTF) != 0;
+    // A mode write sets INTF, the no-request state. ps1_docs/system/timers.md
+    channel->intf = true;
     channel->counter = 0;
     channel->equf = false;
     channel->ovff = false;
     channel->one_shot_done = false;
     channel->irq_line = false;
+    channel->pulse_restore = false;
+    channel->sync_started = false;
     channel->sub_cycles = 0;
     channel->ext_accumulator = 0;
 }
@@ -154,6 +160,10 @@ static void timer_irq(TimerChannel* channel) {
             channel->irq_line = true;
         }
     } else {
+        // Pulse mode reads INTF=1 except while the request is signalled;
+        // the flag returns at the next step.
+        channel->intf = false;
+        channel->pulse_restore = true;
         channel->irq_line = true;
     }
 }
@@ -181,12 +191,16 @@ static void timer_tick(TimerChannel* channel) {
     }
 }
 
-u32 timers_step(Timers* timers, u32 cycles, u32 hblank_ticks) {
+u32 timers_step(Timers* timers, u32 cycles, u32 hblank_ticks, u32 vblank_ticks) {
     DCHECK(timers);
     u32 mask = 0;
     for (u32 i = 0; i < TIMERS_COUNT; i++) {
         TimerChannel* channel = &timers->channel[i];
         channel->irq_line = false;
+        if (channel->pulse_restore) {
+            channel->intf = true;
+            channel->pulse_restore = false;
+        }
 
         u32 ticks = 0;
         if (i != 2 && (channel->mode & TIMER_MODE_EXTC) != 0) {
@@ -207,8 +221,31 @@ u32 timers_step(Timers* timers, u32 cycles, u32 hblank_ticks) {
             ticks = cycles;
         }
 
+        // GATF/GATM synchronization. ps1_docs/system/timers.md
+        bool gated = (channel->mode & TIMER_MODE_GATF) != 0;
+        u32 gatm = (channel->mode & TIMER_MODE_GATM_MASK) >> TIMER_MODE_GATM_SHIFT;
+        u32 sync_events = i == 0 ? hblank_ticks : (i == 1 ? vblank_ticks : 0u);
+        if (gated) {
+            if (i == 2) {
+                // 0/3 stop the counter at its current value; 1/2 free-run.
+                if (gatm == 0 || gatm == 3) {
+                    ticks = 0;
+                }
+            } else if (gatm == 3 && !channel->sync_started) {
+                // Pause until the first event, then free-run.
+                if (sync_events != 0) {
+                    channel->sync_started = true;
+                } else {
+                    ticks = 0;
+                }
+            }
+        }
+
         for (u32 tick = 0; tick < ticks; tick++) {
             timer_tick(channel);
+        }
+        if (gated && (i == 0 || i == 1) && gatm == 1 && sync_events != 0) {
+            channel->counter = 0;
         }
         if (channel->irq_line) {
             mask |= 1u << i;
