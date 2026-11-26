@@ -19,10 +19,36 @@ read DR         -> 41h   (reply to the address byte)
 Reading `STAT` clears the `/ACK` latch; the device state advances only on DR
 writes.
 
-## Sticky controller request
+## Controller request timing - open
+
+The five-pass request does not satisfy the BIOS acknowledge sequence. Rayman's
+`PAD_init2` probe (sideloaded `SLES_000.49`, port 1) shows:
 
 ```text
-write DR 01h, run one service pass
+0x4584  DR <- 01h                        cycle 182468588
+0x45A4  CTRL <- 3013h (CTRL.4 ACK)       182468987  (+399)
+0x45A8  I_STAT <- FFFFFF7Fh              182468988
+0x45B0  STAT -> 0007h (RX ready)
+0x45D8  DR -> FFh (Hi-Z reply)
+0x45E4  waits I_STAT bit 7; 0x4614 reads 0x1 (VBlank only)
+0x4950  timeout: reply FFh, return FFFFh
+```
+
+At the stop: `sio0.irq=0`, `ack=0`, pad phase 1, `I_STAT=0x1`,
+`STAT=0x0500`. The pad never receives `42h`, so the ID is not read and
+`PadInit` fails.
+
+The request was raised five service passes (~20 cycles) after the reply and
+cleared by the kernel's stale acknowledge. The hardware docs put IRQ7 at
+~1500 cycles after the byte. Section 3 of `tasks.md` covers the request window;
+this section is replaced with the passing trace when it lands.
+
+## Sticky request mechanics
+
+The request is sticky once raised:
+
+```text
+write DR 01h, run until the request is raised
 STAT          -> 0x0207   (bit 9 set: controller request)
 I_STAT bit 7  -> 1
 write I_STAT with bit 7 clear, run one pass
@@ -30,6 +56,8 @@ STAT bit 9    -> still 1  (request re-raised)
 CTRL = 1013h (bit 4), run one pass
 STAT bit 9    -> 0
 ```
+
+The mechanics are correct; only the five-pass timing is wrong (see above).
 
 ## Memory card packet ends
 
@@ -41,7 +69,8 @@ do not assert `/ACK`, and the following transfer gets no card response.
 
 `fields sio0` lists `irq`, `ack`, `rx_pending`, `rx`, and `irq_steps` with live
 values. `read 0x1F801044 2` returns `STAT`. The pad/card recipe in
-`docs/agent-debugging.md` runs as written.
+`docs/agent-debugging.md` runs as written. When the request window lands,
+`irq_wait_cycles` replaces `irq_steps`.
 
 ## Regression
 
@@ -55,14 +84,12 @@ exchange.
 
 ## Rayman boot - open
 
-Full disc boot with this model still reaches the same point as before:
+A full disc boot on `SCPH-102B` reaches frame 1978 with the game counter
+`0x801CE784` at 5 and the 320x256 display showing "PLEASE INSERT A STANDARD SONY
+PLAYSTATION CONTROLLER INTO PORT 1". The scanout is not black; the earlier
+capture was taken with `GP1(03h)` display off.
 
-```text
-frame ~882:  ChangeClearPAD = 1, sensor counter 0x801CE784 = 1
-             VSync: timeout repeats, no disc read after GetID
-```
-
-The synchronous pad exchange and the sticky controller request do not change the
-IRQ0 behaviour. The game's `VSync` counter is still starved by the kernel
-pad/card handler acknowledging IRQ0 before the game's `HookEntryInt` hook runs.
-That remains the open blocker tracked by `fix-card-pad-init`.
+The boot is gated by the pad probe above, not by IRQ0 starvation. The game's
+VBlank callback runs and the counter crawls rather than freezing. After the
+request window lands and `PAD_init2` detects the pad, re-measure the counter and
+`0x8914` before resuming `fix-vblank-event-dispatch`.
