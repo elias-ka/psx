@@ -1,5 +1,5 @@
 #include "base.h"
-#include "cli.h"
+#include "parse.h"
 #include "machine.h"
 #include "str_format.h"
 #include "sideload.h"

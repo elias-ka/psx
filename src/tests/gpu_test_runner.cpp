@@ -1,5 +1,5 @@
 #include "base.h"
-#include "cli.h"
+#include "parse.h"
 #include "color.h"
 #include "gpu.h"
 #include "machine.h"

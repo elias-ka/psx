@@ -18,8 +18,11 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 include(CTest)
 
-include(cmake/CompilerWarnings.cmake)
-include(cmake/CPM.cmake)
+option(PSX_BUILD_SDL "Build the SDL windowed application" ON)
 
-add_subdirectory(externals)
+include(cmake/CompilerWarnings.cmake)
+if(PSX_BUILD_SDL)
+  include(cmake/CPM.cmake)
+  add_subdirectory(externals)
+endif()
 add_subdirectory(src)

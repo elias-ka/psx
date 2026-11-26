@@ -35,7 +35,7 @@ endfunction()
 add_library(psx_core STATIC
     "core/base.h"
     "core/base.cpp"
-    "core/cli.h"
+    "core/parse.h"
     "core/pch.h"
     "core/str_format.h"
     ${PSX_PLATFORM_SOURCE}
@@ -115,6 +115,10 @@ add_library(psx_host STATIC
     "platform/debug_state.cpp"
     "platform/debug_state_schema.inc"
     "platform/host_frontend.h"
+    "platform/launch.h"
+    "platform/launch.cpp"
+    "platform/options.h"
+    "platform/options.cpp"
     "platform/session.h"
     "platform/session.cpp"
     "platform/rsp.h"
@@ -156,12 +160,19 @@ endif()
 
 add_executable(psx
     "cli/main.cpp"
-    "app/frontend_sdl.h"
-    "app/frontend_sdl.cpp"
 )
-target_include_directories(psx PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/app")
-target_link_libraries(psx PRIVATE psx_host SDL3::SDL3)
+target_link_libraries(psx PRIVATE psx_host)
 psx_set_compile_options(psx)
+
+if(PSX_BUILD_SDL)
+    add_executable(psx_sdl
+        "app/main.cpp"
+        "app/frontend_sdl.h"
+        "app/frontend_sdl.cpp"
+    )
+    target_link_libraries(psx_sdl PRIVATE psx_host SDL3::SDL3)
+    psx_set_compile_options(psx_sdl)
+endif()
 
 add_executable(psx_dbg
     "tools/debug_client.cpp"
@@ -182,10 +193,16 @@ if(BUILD_TESTING)
     add_test(NAME psx_cli_budget_negative COMMAND psx_test_cpu --budget -1)
     add_test(NAME psx_cli_manifest_missing COMMAND psx_test_cpu --manifest)
     add_test(NAME psx_cli_unknown COMMAND psx_test_cpu --bogus)
-    add_test(NAME psx_cli_scale_range COMMAND psx --scale 9)
     add_test(NAME psx_cli_help COMMAND psx --help)
+    add_test(NAME psx_cli_rejects_window_option COMMAND psx --scale 2)
+    if(PSX_BUILD_SDL)
+        add_test(NAME psx_app_scale_range COMMAND psx_sdl --scale 9)
+        add_test(NAME psx_app_help COMMAND psx_sdl --help)
+        set_tests_properties(psx_app_scale_range PROPERTIES WILL_FAIL TRUE)
+    endif()
     set_tests_properties(psx_cli_budget_trailing psx_cli_budget_negative
-                         psx_cli_manifest_missing psx_cli_unknown psx_cli_scale_range
+                         psx_cli_manifest_missing psx_cli_unknown
+                         psx_cli_rejects_window_option
                          PROPERTIES WILL_FAIL TRUE)
 endif()
 
@@ -281,6 +298,7 @@ foreach(psx_target
         psx_host
         psx_testing
         psx
+        psx_sdl
         psx_dbg
         psx_test
         psx_test_cpu

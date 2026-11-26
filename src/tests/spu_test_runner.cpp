@@ -3,7 +3,7 @@
 // tests need no host audio hardware and stay deterministic.
 
 #include "base.h"
-#include "cli.h"
+#include "parse.h"
 #include "machine.h"
 #include "runner.h"
 #include "spu.h"

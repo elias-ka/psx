@@ -1,7 +1,7 @@
 #include "sideload.h"
 #include "test_harness.h"
 
-#include "cli.h"
+#include "parse.h"
 #include "machine.h"
 #include "runner.h"
 #include "str_format.h"

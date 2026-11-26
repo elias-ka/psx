@@ -1,0 +1,183 @@
+#include "launch.h"
+
+#include "debug_server.h"
+#include "gpu.h"
+#include "machine.h"
+#include "region.h"
+#include "session.h"
+#include "str_format.h"
+
+#include <cstdio>
+#include <print>
+
+static bool load_bios(Arena* persistent, Str path, Str* bios_data) {
+    if (!file_read(persistent, path, bios_data)) {
+        std::println(stderr, "could not read BIOS: {}", path);
+        return false;
+    }
+    if (bios_data->len != (iz)BUS_BIOS_SIZE) {
+        std::println(stderr, "invalid BIOS size: expected {}, got {}", (iz)BUS_BIOS_SIZE,
+                     bios_data->len);
+        return false;
+    }
+    return true;
+}
+
+static bool read_exe(Arena* persistent, Str path, Str* exe_data) {
+    if (!file_read(persistent, path, exe_data)) {
+        std::println(stderr, "could not read EXE: {}", path);
+        return false;
+    }
+    return true;
+}
+
+bool launch_prepare(Options const& options, LaunchHost const& host, Launch* launch) {
+    CHECK(launch);
+    launch->persistent = arena_create(64 << 20);
+    Arena* persistent = launch->persistent;
+
+    Str bios_data;
+    if (options.bios.len > 0 && !load_bios(persistent, options.bios, &bios_data)) {
+        return false;
+    }
+
+    // Read the host EXE first: its header marker can name the console region.
+    Str exe_data;
+    if (options.exe.len > 0 && !read_exe(persistent, options.exe, &exe_data)) {
+        return false;
+    }
+
+    // The BIOS names the console's region; it supplies the disc default so a
+    // license-less image still reports the right one.
+    ConsoleRegion bios_region = region_from_bios(bios_data, ConsoleRegion::America);
+    if (options.cd.len > 0) {
+        Str error;
+        ConsoleRegion default_region = options.region_set ? options.region : bios_region;
+        if (!disc_load(&launch->disc, options.cd, default_region, &error)) {
+            std::println(stderr, "could not load disc {}: {}", options.cd, error);
+            return false;
+        }
+        std::println("mounted disc: {}", options.cd);
+    }
+
+    // A disc without a BIOS has no shell to load it. Host PS-EXEs keep their
+    // direct-load path, but a disc game needs the real boot sequence.
+    if (options.exe.len == 0 && launch->disc.present && bios_data.len == 0) {
+        std::println(stderr, "disc boot requires a BIOS image");
+        return false;
+    }
+
+    // Explicit selection, then the host program header, then the disc license,
+    // then the BIOS version string.
+    ConsoleRegion region = options.region_set
+                               ? options.region
+                               : (launch->disc.present ? launch->disc.region : bios_region);
+    if (!options.region_set && options.exe.len > 0) {
+        region = region_from_exe(exe_data, region);
+    }
+    std::println("console region: {}", region_name(region));
+
+    MachineConfig config{};
+    config.bios = (u8 const*)bios_data.data;
+    config.bios_len = bios_data.len;
+    config.pad_input = host.pad_input;
+    config.pad_input_ctx = host.pad_input_ctx;
+    config.disc = launch->disc.present ? &launch->disc : nullptr;
+    config.region = region;
+    config.audio_sink = host.audio_sink;
+    config.trace_cd = options.trace_cd;
+    config.card_path[0] = options.card0;
+    config.card_path[1] = options.card1;
+    if (options.card1.len > 0) {
+        config.card_present[1] = true;
+    }
+    Machine* machine = machine_create(persistent, config);
+    launch->machine = machine;
+    machine->gpu.filter_bilinear = options.bilinear_filter;
+    machine->cache.enabled = !options.no_cache;
+    machine->cache.paranoid = options.paranoid;
+
+    if (options.debug_server.len > 0) {
+        DebugServerConfig debug_config{};
+        debug_config.address = options.debug_server;
+        debug_config.wait = options.debug_wait;
+        debug_config.break_at_entry = options.break_at_entry;
+        debug_config.json = options.debug_json;
+        launch->debug = debug_server_create(persistent, machine, debug_config);
+        if (!debug_server_start(launch->debug)) {
+            return false;
+        }
+    }
+
+    if (options.trace_gpu.len > 0) {
+        char* path = str_to_cstr(persistent, options.trace_gpu);
+        machine->gpu.trace_file = std::fopen(path, "w");
+        if (!machine->gpu.trace_file) {
+            std::println(stderr, "could not open GPU trace: {}", options.trace_gpu);
+            return false;
+        }
+        // One tag per VRAM pixel, owned by the machine's persistent arena.
+        machine->gpu.pixel_tags = push_array(persistent, u16, GPU_VRAM_PIXELS);
+        machine->gpu.tag_snapshot = push_array(persistent, u16, GPU_VRAM_PIXELS);
+        machine->gpu.trace_field = options.trace_field;
+        std::println("GPU trace: {} (field {})", options.trace_gpu, options.trace_field);
+    }
+
+    // Device access trace. Assigned before the worker starts, so the device
+    // callbacks and machine_run can read it without locking; closed after the
+    // worker joins.
+    if (options.trace_dev.len > 0) {
+        char* path = str_to_cstr(persistent, options.trace_dev);
+        if (!trace_dev_open(&launch->trace_dev, path, options.trace_field)) {
+            std::println(stderr, "could not open device trace: {}", options.trace_dev);
+            return false;
+        }
+        machine->trace_dev = &launch->trace_dev;
+        std::println("device trace: {} (field {})", options.trace_dev, options.trace_field);
+    }
+
+    if (options.exe.len > 0) {
+        launch->exe_data = exe_data;
+        // A supplied BIOS boots first so the program starts with a kernel; the
+        // EXE is loaded when the boot reaches the sideload hook.
+        launch->sideload_pending = bios_data.len > 0;
+        if (launch->sideload_pending) {
+            std::println("EXE {} sideloads after BIOS boot", options.exe);
+        } else {
+            if (!session_apply_sideload(machine, exe_data, launch->debug,
+                                        options.break_at_entry)) {
+                return false;
+            }
+        }
+        launch->title = path_stem(options.exe);
+    } else if (launch->disc.present) {
+        // No host EXE: let the real BIOS shell read SYSTEM.CNF and load the
+        // disc executable through the emulated CD-ROM.
+        std::println("disc boot: BIOS shell");
+        if (launch->debug && options.break_at_entry) {
+            debug_server_arm_ram_entry(launch->debug);
+        }
+        launch->title = disc_title(&launch->disc);
+    } else {
+        std::println("loaded BIOS: {}", options.bios);
+    }
+    return true;
+}
+
+void launch_finish(Launch* launch) {
+    if (!launch) {
+        return;
+    }
+    if (launch->machine) {
+        launch->machine->trace_dev = nullptr;
+        if (launch->machine->gpu.trace_file) {
+            std::fclose(launch->machine->gpu.trace_file);
+            launch->machine->gpu.trace_file = nullptr;
+        }
+        machine_save_cards(launch->machine);
+    }
+    trace_dev_close(&launch->trace_dev);
+    debug_server_destroy(launch->debug);
+    arena_destroy(launch->persistent);
+    *launch = Launch{};
+}
