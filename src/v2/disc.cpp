@@ -551,7 +551,10 @@ bool disc_load(Disc* disc, Str path, DiscRegion default_region, Str* error) {
         return ok;
     }
 
-    u32 sector_size = str_equal_fold(extension, "iso") ? DISC_USER_DATA_SIZE : DISC_SECTOR_SIZE;
+    // A plain .iso is a Mode 1 user-data image; a raw image carries its own
+    // sector headers. ps1_docs/cdr/cdromformat.md
+    bool const user_data_image = str_equal_fold(extension, "iso");
+    u32 sector_size = user_data_image ? DISC_USER_DATA_SIZE : DISC_SECTOR_SIZE;
     if (disc->file_count >= DISC_MAX_FILES) {
         *error = "too many disc files";
         return false;
@@ -568,7 +571,7 @@ bool disc_load(Disc* disc, Str path, DiscRegion default_region, Str* error) {
     DiscTrack* track = &disc->tracks[disc->track_count++];
     mem_zero(track, (iz)sizeof(*track));
     track->number = 1;
-    track->mode = DiscTrackMode::Mode2;
+    track->mode = user_data_image ? DiscTrackMode::Mode1 : DiscTrackMode::Mode2;
     track->file_index = 0;
     track->start_lba = 0;
     track->end_lba = (u32)(file->map.size / sector_size);

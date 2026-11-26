@@ -247,9 +247,35 @@ static void cdrom_deliver_response(Cdrom* cdrom) {
     }
 }
 
+static void cdrom_reset_decoder(Cdrom* cdrom) {
+    // CHPRST resets the decoder chip only: the HC05, the spinning motor, the
+    // head position, and the active read/play phase all survive. Only the
+    // decoder-side registers and buffers return to their reset state.
+    // ps1_docs/cdr/cdromdrive.md, HCLRCTL.
+    cdrom->bank = 0;
+    cdrom->hintmsk = 0;
+    cdrom->hchpctl = 0;
+    cdrom->param_count = 0;
+    cdrom->atv[0] = 0x80;
+    cdrom->atv[1] = 0;
+    cdrom->atv[2] = 0x80;
+    cdrom->atv[3] = 0;
+    cdrom->cdda_muted = false;
+    cdrom->xa_active = false;
+    cdrom->data_len = 0;
+    cdrom->data_pos = 0;
+    cdrom->data_pending = false;
+    cdrom->data_request = false;
+    cdrom->result_count = 0;
+    cdrom->result_read = 0;
+    cdrom->cause = CDROM_CAUSE_NONE;
+    cdrom->pending_count = 0;
+    cdrom->drive_pending_count = 0;
+}
+
 static void cdrom_write_hclrctl(Cdrom* cdrom, u8 value) {
     if ((value & 0x80u) != 0) { // CHPRST resets the decoder
-        cdrom_reset(cdrom);
+        cdrom_reset_decoder(cdrom);
         return;
     }
     if ((value & 0x40u) != 0) { // CLRPRM
@@ -570,7 +596,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
     }
     case CDROM_CMD_GETLOCL: {
         bool explicit_seek = cdrom->seeking && !cdrom->read_after_seek;
-        if (!cdrom->position_valid || explicit_seek) {
+        if (!cdrom->motor_on || !cdrom->position_valid || explicit_seek) {
             cdrom_error(cdrom, cdrom->stat, 0x80);
             break;
         }
@@ -589,13 +615,15 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         break;
     }
     case CDROM_CMD_GETLOCP: {
-        if (!cdrom->position_valid || !cdrom->motor_on) {
+        // GetlocP reads subchannel Q, which works during a seek and reports the
+        // head position, one sector ahead of the last delivered data sector.
+        // It only fails while the drive is spun down.
+        // ps1_docs/cdr/cdromdrive.md, GetlocP.
+        if (!cdrom->motor_on) {
             cdrom_error(cdrom, cdrom->stat, 0x80);
             break;
         }
-        u32 lba = (cdrom->reading && cdrom->last_data_lba != 0xFFFFFFFFu)
-                      ? cdrom->last_data_lba
-                      : cdrom->position_lba;
+        u32 lba = cdrom->position_lba;
         DiscPosition position{};
         if (!disc_position(&cdrom->disc, lba, &position)) {
             cdrom_error(cdrom, cdrom->stat, 0x80);
@@ -1144,6 +1172,30 @@ static void cdrom_end_playback(Cdrom* cdrom) {
     }
 }
 
+// Setmode bit 2 enables the Play report interrupt: data-ready responses with
+// status, track, index, absolute MSF and the peak level. The hardware forwards
+// SUBQ roughly every ten frames. ps1_docs/cdr/cdromdrive.md, "Report".
+static void cdrom_push_play_report(Cdrom* cdrom) {
+    if ((cdrom->mode & 0x04u) == 0) {
+        return;
+    }
+    DiscPosition position{};
+    if (!disc_position(&cdrom->disc, cdrom->position_lba, &position)) {
+        return;
+    }
+    u8 report[8] = {
+        cdrom->stat,
+        position.track,
+        position.index,
+        position.absolute.minute,
+        position.absolute.second,
+        position.absolute.frame,
+        0,
+        0, // the emulated decoder has no analog peak detector
+    };
+    cdrom_push_drive_cause(cdrom, CDROM_CAUSE_DATA, report, 8);
+}
+
 void cdrom_cdda_frame(Cdrom* cdrom, s16* left, s16* right) {
     DCHECK(cdrom);
     *left = 0;
@@ -1167,6 +1219,9 @@ void cdrom_cdda_frame(Cdrom* cdrom, s16* left, s16* right) {
             return;
         }
         mem_copy(cdrom->cdda_sector, sector.raw, DISC_SECTOR_SIZE);
+        if ((cdrom->position_lba % 10u) == 0) {
+            cdrom_push_play_report(cdrom);
+        }
     }
 
     u32 offset = (u32)cdrom->cdda_frame * 4u;

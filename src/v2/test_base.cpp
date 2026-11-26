@@ -1098,10 +1098,11 @@ static void test_disc_cue() {
     check(error.len > 0, "bad mode sets a diagnostic");
     disc_unload(&disc);
 
-    // A plain ISO is one Mode 2 data track.
+    // A plain ISO is one Mode 1 user-data track.
     check(disc_load(&disc, str_from_cstr(iso_path), DiscRegion::America, &error), "iso loads");
     check(disc.track_count == 1 && disc.lead_out_lba == 16, "iso track and lead-out");
     check(disc.files[0].sector_size == DISC_USER_DATA_SIZE, "iso sector size");
+    check(disc.tracks[0].mode == DiscTrackMode::Mode1, "iso is mode 1");
     disc_unload(&disc);
 
     std::remove(one_path);
@@ -1548,8 +1549,13 @@ static void test_cdrom_registers() {
 
     bus_write8(&machine->bus, 0x1F801800, 1);
     bus_write8(&machine->bus, 0x1F801802, 0x1F);
+    machine->cdrom.motor_on = true;
+    machine->cdrom.stat = CDROM_STAT_MOTOR;
+    machine->cdrom.position_lba = 7;
     bus_write8(&machine->bus, 0x1F801803, 0x80);
     check((bus_read8(&machine->bus, 0x1F801800) & 3) == 0, "chprst resets the bank");
+    check(machine->cdrom.motor_on && machine->cdrom.position_lba == 7,
+          "chprst keeps the motor and position");
     bus_write8(&machine->bus, 0x1F801800, 1);
     check((bus_read8(&machine->bus, 0x1F801803) & 0x1F) == 0, "chprst clears hintmsk");
 
@@ -1853,6 +1859,22 @@ static void test_cdrom_seek_location() {
           "getlocp relative msf");
     check(position[5] == 0x00 && position[6] == 0x02 && position[7] == 0x16,
           "getlocp absolute msf");
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    // Mid-read GetlocP reports the head position, one sector past the data
+    // sector GetlocL still describes. ps1_docs/cdr/cdromdrive.md, GetlocP.
+    machine->cdrom.reading = true;
+    machine->cdrom.last_data_lba = 16;
+    machine->cdrom.position_lba = 17;
+    cdrom_send_command(machine, CDROM_CMD_GETLOCP);
+    machine_step(machine);
+    u8 head[8];
+    for (u32 i = 0; i < 8; i++) {
+        head[i] = cdrom_result(machine);
+    }
+    check(head[0] == 0x01 && head[1] == 0x01 && head[7] == 0x17,
+          "getlocp reports the head sector during a read");
     cdrom_clear_cause(machine);
     machine_step(machine);
 
@@ -2858,6 +2880,66 @@ static void test_cdda_playback() {
     cdrom_send_command(machine, CDROM_CMD_PAUSE);
     cdrom_promote(machine);
     check(!machine->cdrom.playing, "pause stops cdda playback");
+
+    arena_destroy(arena);
+}
+
+static void test_cdrom_play_report() {
+    Arena* arena = arena_create(16 << 20);
+    u8 sectors[3 * DISC_SECTOR_SIZE];
+    mem_zero(sectors, (iz)sizeof(sectors));
+
+    Disc disc{};
+    disc.present = true;
+    disc.file_count = 1;
+    disc.files[0].map.data = sectors;
+    disc.files[0].map.size = (iz)sizeof(sectors);
+    disc.files[0].sector_size = DISC_SECTOR_SIZE;
+    disc.track_count = 1;
+    disc.tracks[0].number = 2;
+    disc.tracks[0].mode = DiscTrackMode::Audio;
+    disc.tracks[0].start_lba = 0;
+    disc.tracks[0].end_lba = 3;
+    disc.tracks[0].index0_lba = 0;
+    disc.tracks[0].file_index = 0;
+    disc.lead_out_lba = 3;
+
+    MachineConfig config{};
+    config.disc = &disc;
+    Machine* machine = machine_create(arena, config);
+
+    cdrom_send_command(machine, CDROM_CMD_SETMODE);
+    cdrom_send_param(machine, 0x04); // report interrupt
+    cdrom_promote(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "report setmode acknowledges");
+    cdrom_clear_cause(machine);
+
+    cdrom_send_setloc(machine, 0x00, 0x02, 0x00); // absolute 00:02:00 is LBA 0
+    cdrom_promote(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "report setloc acknowledges");
+    cdrom_clear_cause(machine);
+
+    cdrom_send_command(machine, CDROM_CMD_PLAY);
+    cdrom_promote(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "report play acknowledges");
+    cdrom_clear_cause(machine);
+    cdrom_step(&machine->cdrom, CDROM_SEEK_CYCLES);
+    check(machine->cdrom.playing, "report playback starts");
+
+    s16 left = 0;
+    s16 right = 0;
+    cdrom_cdda_frame(&machine->cdrom, &left, &right);
+    cdrom_step(&machine->cdrom, CDROM_INTERRUPT_SPACING);
+    check(machine->cdrom.cause == CDROM_CAUSE_DATA, "play report is a data-ready cause");
+    u8 report[8];
+    for (u32 i = 0; i < 8; i++) {
+        report[i] = cdrom_result(machine);
+    }
+    check((report[0] & CDROM_STAT_PLAYING) != 0, "play report carries the playing status");
+    check(report[1] == 0x02 && report[2] == 0x01, "play report track and index");
+    check(report[3] == 0x00 && report[4] == 0x02 && report[5] == 0x00,
+          "play report absolute msf");
+    check(report[6] == 0 && report[7] == 0, "play report peak");
 
     arena_destroy(arena);
 }
@@ -4213,6 +4295,7 @@ int main() {
     test_cdrom_xa_decode();
     test_cdrom_dma();
     test_cdda_playback();
+    test_cdrom_play_report();
     test_spu_cd_audio();
     test_file_map();
     test_sio0_registers();
