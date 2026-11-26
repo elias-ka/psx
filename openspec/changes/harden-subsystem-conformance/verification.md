@@ -197,6 +197,23 @@ INDEX 00 region, so a per-track pregap reads from the next track's file and
 
 Task 4.7 (disc boot) remains; no disc image is present in `roms/`.
 
+## 7. Cleanup
+
+### Task 7.4: deliberate limitations
+
+`design.md` now has a "Deliberate non-goals" section recording the timer
+`GATM` 0/2 omission, expansion relocation/DMA5, SPU reverb and capture buffers,
+4-bit-only XA, and the remaining low-severity polish.
+
+### Task 7.5: amidog coverage
+
+The amidog ROM is already wired through its own manifest
+(`roms/tests/amidog_cpu_tests.txt`) and the `psx2_amidog_cpu` ctest target, which
+passes. `roms/tests/cpu_tests.txt` now points at that manifest instead of
+duplicating the entry, because the ROM needs a larger per-test budget than the
+shared manifest supplies.
+
+
 
 ## 5. SIO and memory cards
 

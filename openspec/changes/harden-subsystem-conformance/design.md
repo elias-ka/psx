@@ -179,3 +179,20 @@ new `.mcd` path is opt-in.
   timing; recorded as a non-goal until a title needs them.
 - Exact XA resampling ratio for 18.9 kHz material; the linear approximation is
   adequate until an audio capture comparison exists.
+
+## Deliberate non-goals
+
+These are the audit's remaining "missing" items, recorded as accepted
+limitations rather than hidden gaps:
+
+- Timer `GATM` modes 0 and 2 (pause during hblank / reset-and-pause) need
+  sub-scanline time the batched device clock does not carry; the modes are not
+  modelled.
+- Expansion-port relocation, Delay/Size windows, instruction fetch, DMA channel
+  5, and cheat devices stay out of scope; the regions remain inert open bus.
+- SPU reverb and the four capture buffers stay unimplemented; IRQ9, mixing, and
+  envelopes are covered.
+- XA-ADPCM is 4-bit only and ignores emphasis; 8-bit XA stays silent.
+- The low-severity GPU, CD, CPU/GTE, and MDEC items in tasks 7.1-7.3 are tracked
+  polish, not required for the audited boot/game paths.
+

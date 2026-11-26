@@ -145,10 +145,10 @@
   TAR/BT, GTE MTC2 landing and MAC0 truncation, and MDEC status bit 30
   (`src/v2/cpu.cpp`, `src/v2/gte.cpp`, `src/v2/mdec.cpp`). Verify with
   `psx2_test_cpu --manifest roms/tests/cpu_tests.txt cop` and the GTE manifest.
-- [ ] 7.4 Record the deliberate limitations (timer `GATM` 0/2, expansion
+- [x] 7.4 Record the deliberate limitations (timer `GATM` 0/2, expansion
   relocation/sizes, DMA5, SPU reverb/capture) in `design.md` or the owning
   spec so the audit's "missing" list is answered.
-- [ ] 7.5 Add the amidog binaries to `roms/tests/cpu_tests.txt` and verify
+- [x] 7.5 Add the amidog binaries to `roms/tests/cpu_tests.txt` and verify
   `psx2_test_cpu --manifest roms/tests/cpu_tests.txt` runs them.
 - [ ] 7.6 Reconcile the remaining spec/doc conflicts found by the audit (SPU
   disabled-vs-CD wording, GPU bit 13/Y2/bit 31, CD GetID/RESULT/partial
