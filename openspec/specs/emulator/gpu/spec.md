@@ -211,7 +211,9 @@ or modulated polygons.
 
 The GPU SHALL implement the four semi-transparency modes against the destination
 pixel in VRAM with saturating channel arithmetic, and SHALL apply blending to a
-textured pixel only when that texel's semi-transparency flag is set.
+textured pixel only when that texel's semi-transparency flag is set. Polygon,
+rectangle, line, and polyline commands SHALL blend when their primitive's
+semi-transparency bit is set.
 
 #### Scenario: All four modes
 - **WHEN** a semi-transparent primitive is drawn over an existing pixel
@@ -224,6 +226,10 @@ textured pixel only when that texel's semi-transparency flag is set.
 #### Scenario: Saturation
 - **WHEN** a blend produces a channel above its maximum or below zero
 - **THEN** the channel is clamped instead of wrapping
+
+#### Scenario: Semi-transparent line
+- **WHEN** a line command with its semi-transparency bit set crosses an existing pixel
+- **THEN** the pixel is blended with the selected mode instead of overwritten
 
 ### Requirement: Mask bit protects and marks pixels
 
@@ -285,6 +291,46 @@ word.
 #### Scenario: DREQ follows DMA direction
 - **WHEN** `GP1(04)` selects a DMA direction
 - **THEN** GPUSTAT bit 25 reports that direction's documented request state
+
+#### Scenario: Upload waiting for image data
+- **WHEN** a `0xA0` upload has consumed its parameters and is waiting for pixel words
+- **THEN** IDLE reads zero, WFEP reads one, and DREQ reads one for directions 1 and 2
+
+### Requirement: GP1(01) ends a pending CPU-to-VRAM upload
+
+Writing `GP1(01)` SHALL abandon a pending `GP0(0xA0)` upload, discard any
+buffered image words, and make the next GP0 word start a new command.
+
+#### Scenario: Upload aborted
+
+- **WHEN** an `0xA0` upload is awaiting more pixel words and software writes `GP1(01)`
+- **THEN** the upload ends and the next GP0 word is decoded as a command
+
+#### Scenario: Drawing resumes
+
+- **WHEN** an upload is aborted and software then sends a polygon command
+- **THEN** the polygon is drawn normally
+
+### Requirement: Unimplemented GP1 commands are ignored
+
+Only GP1 commands `00h` through `09h`, `10h` through `1Fh`, and the `50h`,
+`90h`, and `D0h` aliases of `GP1(10h)` SHALL act. Every other GP1 command byte
+SHALL be ignored without changing draw state, display state, or DMA direction.
+
+#### Scenario: No reset from 40h
+
+- **WHEN** software writes `GP1(40h)`
+- **THEN** draw state, display state, and DMA direction are unchanged
+
+#### Scenario: No reset from C0h
+
+- **WHEN** software writes `GP1(C0h)`
+- **THEN** the GPU does not perform a soft reset
+
+#### Scenario: Info alias still works
+
+- **WHEN** software writes `GP1(50h)` with an info subcommand
+- **THEN** GPUREAD returns the requested value as for `GP1(10h)`
 
 ### Requirement: GP0 interrupt request raises IRQ1
 

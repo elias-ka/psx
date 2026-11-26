@@ -70,7 +70,7 @@ buffered image words, and make the next GP0 word start a new command.
 
 ### Requirement: Unimplemented GP1 commands are ignored
 
-Only GP1 commands `00h` through `08h`, `10h` through `1Fh`, and the `50h`,
+Only GP1 commands `00h` through `09h`, `10h` through `1Fh`, and the `50h`,
 `90h`, and `D0h` aliases of `GP1(10h)` SHALL act. Every other GP1 command byte
 SHALL be ignored without changing draw state, display state, or DMA direction.
 
