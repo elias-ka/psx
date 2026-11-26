@@ -16,7 +16,7 @@
 }
 
 [[noreturn]] void os_oom() {
-    std::fputs("psx2: out of memory\n", stderr);
+    std::fputs("psx: out of memory\n", stderr);
     std::abort();
 }
 

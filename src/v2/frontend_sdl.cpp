@@ -251,8 +251,8 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, Str title,
     CHECK(gpu);
 
     Str window_title = title.len > 0
-                           ? str_concat(arena, str_from_cstr("psx2 | "), title)
-                           : str_from_cstr("psx2");
+                           ? str_concat(arena, str_from_cstr("psx | "), title)
+                           : str_from_cstr("psx");
     char* window_title_c = str_to_cstr(arena, window_title);
 
     Frontend* frontend = push_struct(arena, Frontend);
@@ -552,7 +552,7 @@ bool frontend_start_worker(Frontend* frontend, FrontendWorkerFn fn, void* data) 
     CHECK(fn);
     SDL_SetAtomicInt(&frontend->failed, 0);
     SDL_SetAtomicInt(&frontend->running, 1);
-    frontend->worker = SDL_CreateThread(fn, "psx2-emulation", data);
+    frontend->worker = SDL_CreateThread(fn, "psx-emulation", data);
     if (!frontend->worker) {
         SDL_SetAtomicInt(&frontend->running, 0);
         return false;

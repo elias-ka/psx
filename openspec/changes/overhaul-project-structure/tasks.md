@@ -10,11 +10,11 @@
 
 ## 2. Rename psx2 to psx
 
-- [ ] 2.1 Rename the CMake project and targets (`psx2_base`→`psx_base`, `psx2`→`psx`, `psx2_dbg`→`psx_dbg`, `psx2_test*`→`psx_test*`, `psx2_bench`→`psx_bench`); verify a full build and that `psx --help` prints the new name
-- [ ] 2.2 Replace runtime strings: diagnostics in `base.cpp`, `dma.cpp`, `machine.cpp`, the window title and thread name in `frontend_sdl.cpp`, the help text in `main.cpp`, and the prose in `mips_disasm.h` and `frontend_sdl.h`; verify `rg psx2 src` returns nothing
-- [ ] 2.3 Rename the CTest cases (`psx2_cli_*`→`psx_cli_*`) and update the `-R psx2` commands in the docs; verify `ctest --test-dir out/build/x64-windows -R psx --output-on-failure` passes
-- [ ] 2.4 Rewrite the product name and the v1/v2 description in `AGENTS.md`, `BENCHMARK.md`, `docs/*.md`, and `openspec/config.yaml`; verify every command quoted in those files runs as written and no `psx2` remains outside `openspec/changes/archive/`
-- [ ] 2.5 Rename the scratch filenames in `test_base.cpp` (`psx2_*`→`psx_*`) and rerun `psx_test`; verify it passes and `rg psx2` only matches `openspec/changes/archive/`
+- [x] 2.1 Rename the CMake project and targets (`psx2_base`→`psx_base`, `psx2`→`psx`, `psx2_dbg`→`psx_dbg`, `psx2_test*`→`psx_test*`, `psx2_bench`→`psx_bench`); verify a full build and that `psx --help` prints the new name
+- [x] 2.2 Replace runtime strings: diagnostics in `base.cpp`, `dma.cpp`, `machine.cpp`, the window title and thread name in `frontend_sdl.cpp`, the help text in `main.cpp`, and the prose in `mips_disasm.h` and `frontend_sdl.h`; verify `rg psx2 src` returns nothing
+- [x] 2.3 Rename the CTest cases (`psx2_cli_*`→`psx_cli_*`) and update the `-R psx2` commands in the docs; verify `ctest --test-dir out/build/x64-windows -R psx --output-on-failure` passes
+- [x] 2.4 Rewrite the product name and the v1/v2 description in `AGENTS.md`, `BENCHMARK.md`, `docs/*.md`, and `openspec/config.yaml`; verify every command quoted in those files runs as written and no `psx2` remains outside `openspec/changes/archive/`
+- [x] 2.5 Rename the scratch filenames in `test_base.cpp` (`psx2_*`→`psx_*`) and rerun `psx_test`; verify it passes and `rg psx2` only matches `openspec/changes/archive/`
 
 ## 3. Move sources into layer directories
 

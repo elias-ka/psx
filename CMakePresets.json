@@ -75,7 +75,7 @@
     {
       "name": "targets",
       "hidden": true,
-      "targets": ["psx2", "psx2_test", "psx2_test_cpu", "psx2_test_peterlemon", "psx2_test_gpu", "psx2_test_spu", "psx2_bench"]
+      "targets": ["psx", "psx_test", "psx_test_cpu", "psx_test_peterlemon", "psx_test_gpu", "psx_test_spu", "psx_bench"]
     },
     {
       "name": "x64-windows-rel",

@@ -1,7 +1,7 @@
-# Agent debugging with psx2_dbg
+# Agent debugging with psx_dbg
 
-`psx2_dbg` gives scripts and LLM agents a deterministic JSON interface to a
-running psx2 instance. It is separate from the LLDB endpoint: use
+`psx_dbg` gives scripts and LLM agents a deterministic JSON interface to a
+running psx instance. It is separate from the LLDB endpoint: use
 `--debug-server` for LLDB and `--debug-json` for agents, never both in one run.
 See [debugging.md](debugging.md) for LLDB.
 
@@ -12,21 +12,21 @@ is one line; every response is one JSON object on one line.
 ## Build and launch
 
 ```powershell
-cmake --build --preset x64-windows-rel --target psx2 psx2_dbg
+cmake --build --preset x64-windows-rel --target psx psx_dbg
 ```
 
 Start a headless target with the endpoint on an ephemeral port:
 
 ```powershell
-$psx2 = ".\out\build\x64-windows\src\v2\psx2.exe"
-$dbg = ".\out\build\x64-windows\src\v2\psx2_dbg.exe"
+$psx = ".\out\build\x64-windows\src\v2\psx.exe"
+$dbg = ".\out\build\x64-windows\src\v2\psx_dbg.exe"
 
-$proc = Start-Process -FilePath $psx2 -ArgumentList `
+$proc = Start-Process -FilePath $psx -ArgumentList `
   '--headless','--exe','roms/tests/bin/cpu/cop.exe',`
   '--debug-json','0','--debug-wait','--break-at-entry' `
-  -RedirectStandardOutput "$env:TEMP\psx2-agent.log" -PassThru
+  -RedirectStandardOutput "$env:TEMP\psx-agent.log" -PassThru
 Start-Sleep -Milliseconds 800
-$ready = Select-String -Path "$env:TEMP\psx2-agent.log" -Pattern 'debug-ready'
+$ready = Select-String -Path "$env:TEMP\psx-agent.log" -Pattern 'debug-ready'
 $port = [int][regex]::Match($ready.Line, '"port":(\d+)').Groups[1].Value
 $ready.Line
 ```
@@ -56,9 +56,9 @@ to its own stderr or log, never into the client's response stream.
 ## CLI contract
 
 ```text
-psx2_dbg --connect [ADDR:]PORT [--json] COMMAND [ARGS...]
-psx2_dbg help --json
-psx2_dbg schema
+psx_dbg --connect [ADDR:]PORT [--json] COMMAND [ARGS...]
+psx_dbg help --json
+psx_dbg schema
 ```
 
 Exit codes:
@@ -70,7 +70,7 @@ Exit codes:
 | 2 | Bad local arguments, connection failure, or a client read timeout. |
 
 `--connect` defaults the host to `127.0.0.1` when only a port is given.
-`psx2_dbg help --json` and `psx2_dbg schema` work without a server.
+`psx_dbg help --json` and `psx_dbg schema` work without a server.
 
 ## Protocol version and envelopes
 

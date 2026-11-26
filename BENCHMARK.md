@@ -1,6 +1,6 @@
 # Benchmark
 
-`psx2_bench` is the documented headless workload for the interpreter throughput
+`psx_bench` is the documented headless workload for the interpreter throughput
 contract in `openspec/specs/platform/build-config/spec.md`. It loads a
 self-contained PS-EXE, runs a fixed emulated-cycle budget, and reports the rate.
 
@@ -10,8 +10,8 @@ Workload: `roms/tests/PeterLemon-PSX/CPUTest/CPU/ADDU/CPUADDU.exe`
 Budget: 8,000,000 emulated cycles
 
 ```sh
-cmake --build --preset x64-windows-rel --target psx2_bench
-./out/build/x64-windows/src/v2/psx2_bench.exe --cycles 8000000
+cmake --build --preset x64-windows-rel --target psx_bench
+./out/build/x64-windows/src/v2/psx_bench.exe --cycles 8000000
 ```
 
 Reference machine (AMD Ryzen 7 4800U):
@@ -24,7 +24,7 @@ throughput is not comparable to the plain run. It is for the share breakdown
 only:
 
 ```sh
-./out/build/x64-windows/src/v2/psx2_bench.exe --cycles 8000000 --profile
+./out/build/x64-windows/src/v2/psx_bench.exe --cycles 8000000 --profile
 ```
 
 - cpu: 22.1%
@@ -42,7 +42,7 @@ The scheduled path still calls `cpu_step` for every instruction; it only
 services devices at their deadlines. This isolates the device fan-out gain.
 
 ```sh
-./out/build/x64-windows/src/v2/psx2_bench.exe --cycles 8000000 --path both
+./out/build/x64-windows/src/v2/psx_bench.exe --cycles 8000000 --path both
 ```
 
 Reference machine:
@@ -60,7 +60,7 @@ The scheduled path now executes cached RAM blocks and specializes loads whose
 delay slot does not read the destination.
 
 ```sh
-./out/build/x64-windows/src/v2/psx2_bench.exe --cycles 8000000 --path both
+./out/build/x64-windows/src/v2/psx_bench.exe --cycles 8000000 --path both
 ```
 
 Reference machine (representative run; the ratio varies with host load):
@@ -73,7 +73,7 @@ The block cache's incremental gain over the same scheduler with the
 single-step CPU (`--path nocache`) is:
 
 ```sh
-./out/build/x64-windows/src/v2/psx2_bench.exe --cycles 8000000 --path nocache
+./out/build/x64-windows/src/v2/psx_bench.exe --cycles 8000000 --path nocache
 ```
 
 - nocache: 0.176 s, 45,493,991 cycles/s
@@ -87,9 +87,9 @@ the ratio is the meaningful number.
 ## Reproducing
 
 ```sh
-cmake --build --preset x64-windows-rel --target psx2_bench
-./out/build/x64-windows/src/v2/psx2_bench.exe --cycles 8000000 --path both
-./out/build/x64-windows/src/v2/psx2_bench.exe --cycles 8000000 --path nocache
+cmake --build --preset x64-windows-rel --target psx_bench
+./out/build/x64-windows/src/v2/psx_bench.exe --cycles 8000000 --path both
+./out/build/x64-windows/src/v2/psx_bench.exe --cycles 8000000 --path nocache
 ```
 
 Workload: `roms/tests/PeterLemon-PSX/CPUTest/CPU/ADDU/CPUADDU.exe`. It is a

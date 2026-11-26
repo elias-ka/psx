@@ -424,7 +424,7 @@ void machine_save_cards(Machine* machine) {
             continue;
         }
         if (!file_write(path, data, MEMORY_CARD_SIZE)) {
-            std::println(stderr, "psx2: could not write a memory card image");
+            std::println(stderr, "psx: could not write a memory card image");
         }
     }
 }

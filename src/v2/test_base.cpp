@@ -940,11 +940,11 @@ static bool make_sized_file(char const* path, u32 size) {
 }
 
 static void test_disc_cue() {
-    char const* one_path = "psx2_cue_one.bin";
-    char const* a_path = "psx2_cue_a.bin";
-    char const* b_path = "psx2_cue_b.bin";
-    char const* cue_path = "psx2_cue_test.cue";
-    char const* iso_path = "psx2_cue_test.iso";
+    char const* one_path = "psx_cue_one.bin";
+    char const* a_path = "psx_cue_a.bin";
+    char const* b_path = "psx_cue_b.bin";
+    char const* cue_path = "psx_cue_test.cue";
+    char const* iso_path = "psx_cue_test.iso";
     check(make_sized_file(one_path, 80 * DISC_SECTOR_SIZE), "cue file one");
     check(make_sized_file(a_path, 50 * DISC_SECTOR_SIZE), "cue file a");
     check(make_sized_file(b_path, 200 * DISC_SECTOR_SIZE), "cue file b");
@@ -999,12 +999,12 @@ static void test_disc_cue() {
 
     // One file per track, the layout of common PAL per-track rips: each audio
     // file starts with a two-second INDEX 00 pregap.
-    char const* per_track_path = "psx2_cue_per_track.cue";
+    char const* per_track_path = "psx_cue_per_track.cue";
     char per_track[4096];
     iz per_track_pos = std::snprintf(per_track, sizeof(per_track), "TITLE \"Per Track\"\n");
     for (u32 i = 0; i < 14; i++) {
         char name[64];
-        std::snprintf(name, sizeof(name), "psx2_cue_track_%02u.bin", i + 1);
+        std::snprintf(name, sizeof(name), "psx_cue_track_%02u.bin", i + 1);
         u32 sectors = i == 0 ? 80 : 200 + i;
         check(make_sized_file(name, sectors * DISC_SECTOR_SIZE), "per-track file");
         if (i == 0) {
@@ -1054,11 +1054,11 @@ static void test_disc_cue() {
 
     // A declared PREGAP carries no bytes, so it is not part of the track before
     // it and the preceding track ends at its own last sector.
-    Str pregap = "FILE \"psx2_cue_a.bin\" BINARY\n"
+    Str pregap = "FILE \"psx_cue_a.bin\" BINARY\n"
                  "  TRACK 01 MODE2/2352\n"
                  "    INDEX 01 00:00:00\n"
                  "PREGAP 00:02:00\n"
-                 "FILE \"psx2_cue_b.bin\" BINARY\n"
+                 "FILE \"psx_cue_b.bin\" BINARY\n"
                  "  TRACK 02 AUDIO\n"
                  "    INDEX 01 00:00:00\n";
     check(disc_parse_cue(&disc, pregap, Str{}, DiscRegion::America, &error), "pregap cue parses");
@@ -1070,7 +1070,7 @@ static void test_disc_cue() {
     disc_unload(&disc);
 
     // A 2336-byte Mode 2 dump omits the sync bytes; the loader restores them.
-    char const* c2336_path = "psx2_cue_2336.bin";
+    char const* c2336_path = "psx_cue_2336.bin";
     std::FILE* c2336 = std::fopen(c2336_path, "wb");
     check(c2336 != nullptr, "2336 fixture create");
     u8 c2336_sector[2336] = {};
@@ -1082,7 +1082,7 @@ static void test_disc_cue() {
     }
     std::fclose(c2336);
     Str c2336_cue =
-        "FILE \"psx2_cue_2336.bin\" BINARY\n  TRACK 01 MODE2/2336\n    INDEX 01 00:00:00\n";
+        "FILE \"psx_cue_2336.bin\" BINARY\n  TRACK 01 MODE2/2336\n    INDEX 01 00:00:00\n";
     check(disc_parse_cue(&disc, c2336_cue, Str{}, DiscRegion::America, &error),
           "2336 cue parses");
     DiscSector c2336_read{};
@@ -1093,7 +1093,7 @@ static void test_disc_cue() {
     std::remove(c2336_path);
 
     // Unsupported track modes are rejected.
-    Str bad = "FILE \"psx2_cue_one.bin\" BINARY\n  TRACK 01 MODE1/1024\n    INDEX 01 00:00:00\n";
+    Str bad = "FILE \"psx_cue_one.bin\" BINARY\n  TRACK 01 MODE1/1024\n    INDEX 01 00:00:00\n";
     check(!disc_parse_cue(&disc, bad, Str{}, DiscRegion::America, &error), "bad mode rejected");
     check(error.len > 0, "bad mode sets a diagnostic");
     disc_unload(&disc);
@@ -1113,7 +1113,7 @@ static void test_disc_cue() {
     std::remove(per_track_path);
     for (u32 i = 0; i < 14; i++) {
         char name[64];
-        std::snprintf(name, sizeof(name), "psx2_cue_track_%02u.bin", i + 1);
+        std::snprintf(name, sizeof(name), "psx_cue_track_%02u.bin", i + 1);
         std::remove(name);
     }
 }
@@ -3011,7 +3011,7 @@ static void test_spu_cd_audio() {
 
 static void test_file_map() {
     // Map a small temporary file read-only and release it.
-    char const* path = "psx2_file_map_test.tmp";
+    char const* path = "psx_file_map_test.tmp";
     u8 const content[5] = {1, 2, 3, 4, 5};
     std::FILE* file = std::fopen(path, "wb");
     check(file != nullptr, "file_map temp create");
@@ -3025,7 +3025,7 @@ static void test_file_map() {
     file_unmap(&map);
     check(map.data == nullptr && map.size == 0, "file_unmap clears");
     check(std::remove(path) == 0, "file_map temp remove");
-    check(!file_map("psx2_missing_file.tmp", &map), "file_map rejects missing");
+    check(!file_map("psx_missing_file.tmp", &map), "file_map rejects missing");
 }
 
 static void test_sio0_registers() {
@@ -3089,7 +3089,7 @@ static void test_sio0_registers() {
 static void test_memory_card_image() {
     char path[512];
     char const* temp = std::getenv("TEMP");
-    std::snprintf(path, sizeof(path), "%s/psx2_card_image_test.mcd", temp ? temp : ".");
+    std::snprintf(path, sizeof(path), "%s/psx_card_image_test.mcd", temp ? temp : ".");
     std::remove(path);
 
     Arena* arena = arena_create(64 << 20);
@@ -3273,7 +3273,7 @@ static void test_memory_card_protocol() {
 }
 
 static void test_trace_dev() {
-    char const* path = "psx2_trace_dev_test.txt";
+    char const* path = "psx_trace_dev_test.txt";
     TraceDev trace{};
     check(trace_dev_open(&trace, path, 7), "trace opens");
 
@@ -4337,6 +4337,6 @@ int main() {
     test_debug_state_passive();
     test_debug_state_integration();
     test_debug_state();
-    std::println("psx2_base: ok");
+    std::println("psx_base: ok");
     return 0;
 }

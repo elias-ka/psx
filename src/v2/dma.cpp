@@ -424,7 +424,7 @@ static void dma_run_cdrom(Machine* machine) {
     }
 
     if (!machine->cdrom.data_request && !dma->cdrom_underflow_reported) {
-        std::print(stderr, "psx2: CD-ROM DMA started with no prepared sector\n");
+        std::print(stderr, "psx: CD-ROM DMA started with no prepared sector\n");
         dma->cdrom_underflow_reported = true;
     }
 

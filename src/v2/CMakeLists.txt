@@ -5,14 +5,14 @@ if(MSVC)
 endif()
 
 if(WIN32)
-    set(PSX2_PLATFORM_SOURCE "win32_base.cpp")
+    set(PSX_PLATFORM_SOURCE "win32_base.cpp")
 elseif(UNIX)
-    set(PSX2_PLATFORM_SOURCE "posix_base.cpp")
+    set(PSX_PLATFORM_SOURCE "posix_base.cpp")
 else()
-    message(FATAL_ERROR "psx2: unsupported platform")
+    message(FATAL_ERROR "psx: unsupported platform")
 endif()
 
-add_library(psx2_base STATIC
+add_library(psx_base STATIC
     "agent_protocol.h"
     "agent_protocol.cpp"
     "base.h"
@@ -76,26 +76,26 @@ add_library(psx2_base STATIC
     "trace_dev.cpp"
     "tty.h"
     "tty.cpp"
-    ${PSX2_PLATFORM_SOURCE}
+    ${PSX_PLATFORM_SOURCE}
 )
 
-target_compile_features(psx2_base PUBLIC cxx_std_23)
-target_include_directories(psx2_base PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_include_directories(psx2_base PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
+target_compile_features(psx_base PUBLIC cxx_std_23)
+target_include_directories(psx_base PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(psx_base PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
 if(MSVC)
-    target_compile_definitions(psx2_base PUBLIC _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(psx_base PUBLIC _CRT_SECURE_NO_WARNINGS)
 endif()
 if(WIN32)
-    target_link_libraries(psx2_base PUBLIC ws2_32)
+    target_link_libraries(psx_base PUBLIC ws2_32)
 endif()
 
 # v2 is deliberately C-style; C-style casts are part of the convention.
-set(PSX2_WARNINGS_CXX ${PSX_WARNINGS_CXX})
-list(REMOVE_ITEM PSX2_WARNINGS_CXX -Wold-style-cast)
+set(PSX_WARNINGS_CXX ${PSX_WARNINGS_CXX})
+list(REMOVE_ITEM PSX_WARNINGS_CXX -Wold-style-cast)
 
-function(psx2_set_compile_options target)
+function(psx_set_compile_options target)
     target_compile_options(${target} PRIVATE
-        $<$<COMPILE_LANGUAGE:CXX>:${PSX2_WARNINGS_CXX}>
+        $<$<COMPILE_LANGUAGE:CXX>:${PSX_WARNINGS_CXX}>
         $<$<CXX_COMPILER_ID:MSVC>:/EHs-c->
         $<$<CXX_COMPILER_ID:MSVC>:/GR->
         $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-exceptions>
@@ -108,18 +108,18 @@ function(psx2_set_compile_options target)
     set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO TRUE)
 endfunction()
 
-psx2_set_compile_options(psx2_base)
+psx_set_compile_options(psx_base)
 
 # Standard-library precompiled header. pch.h is intentionally free of project
 # and platform headers so editing a device header does not rebuild every TU.
-target_precompile_headers(psx2_base PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/pch.h")
+target_precompile_headers(psx_base PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/pch.h")
 
 # Developer check, not part of the default build: regenerate the debug state
 # schema into a temporary file and compare it with the committed output.
 find_program(PSX_DEBUG_PYTHON NAMES python python3)
 find_program(PSX_DEBUG_CLANGXX NAMES clang++)
 if(PSX_DEBUG_PYTHON AND PSX_DEBUG_CLANGXX)
-    add_custom_target(psx2_debug_state_check
+    add_custom_target(psx_debug_state_check
         COMMAND "${PSX_DEBUG_PYTHON}" "${CMAKE_SOURCE_DIR}/tools/gen_debug_state.py"
                 --check --clang "${PSX_DEBUG_CLANGXX}"
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
@@ -127,138 +127,138 @@ if(PSX_DEBUG_PYTHON AND PSX_DEBUG_CLANGXX)
     )
 endif()
 
-add_executable(psx2
+add_executable(psx
     "main.cpp"
     "frontend_sdl.h"
     "frontend_sdl.cpp"
 )
 
-target_link_libraries(psx2 PRIVATE psx2_base SDL3::SDL3)
-psx2_set_compile_options(psx2)
+target_link_libraries(psx PRIVATE psx_base SDL3::SDL3)
+psx_set_compile_options(psx)
 
-add_executable(psx2_dbg
+add_executable(psx_dbg
     "debug_client.cpp"
 )
-target_link_libraries(psx2_dbg PRIVATE psx2_base)
-psx2_set_compile_options(psx2_dbg)
+target_link_libraries(psx_dbg PRIVATE psx_base)
+psx_set_compile_options(psx_dbg)
 
 if(BUILD_TESTING)
-    add_executable(psx2_test
+    add_executable(psx_test
         "test_base.cpp"
     )
 
-    target_link_libraries(psx2_test PRIVATE psx2_base)
-    psx2_set_compile_options(psx2_test)
+    target_link_libraries(psx_test PRIVATE psx_base)
+    psx_set_compile_options(psx_test)
 
-    add_test(NAME psx2_base COMMAND psx2_test)
-    add_test(NAME psx2_cli_budget_trailing COMMAND psx2_test_cpu --budget 1000x)
-    add_test(NAME psx2_cli_budget_negative COMMAND psx2_test_cpu --budget -1)
-    add_test(NAME psx2_cli_manifest_missing COMMAND psx2_test_cpu --manifest)
-    add_test(NAME psx2_cli_unknown COMMAND psx2_test_cpu --bogus)
-    add_test(NAME psx2_cli_scale_range COMMAND psx2 --scale 9)
-    add_test(NAME psx2_cli_help COMMAND psx2 --help)
-    set_tests_properties(psx2_cli_budget_trailing psx2_cli_budget_negative
-                         psx2_cli_manifest_missing psx2_cli_unknown psx2_cli_scale_range
+    add_test(NAME psx_base COMMAND psx_test)
+    add_test(NAME psx_cli_budget_trailing COMMAND psx_test_cpu --budget 1000x)
+    add_test(NAME psx_cli_budget_negative COMMAND psx_test_cpu --budget -1)
+    add_test(NAME psx_cli_manifest_missing COMMAND psx_test_cpu --manifest)
+    add_test(NAME psx_cli_unknown COMMAND psx_test_cpu --bogus)
+    add_test(NAME psx_cli_scale_range COMMAND psx --scale 9)
+    add_test(NAME psx_cli_help COMMAND psx --help)
+    set_tests_properties(psx_cli_budget_trailing psx_cli_budget_negative
+                         psx_cli_manifest_missing psx_cli_unknown psx_cli_scale_range
                          PROPERTIES WILL_FAIL TRUE)
 endif()
 
-add_executable(psx2_test_cpu
+add_executable(psx_test_cpu
     "cpu_test_runner.cpp"
 )
 
-target_link_libraries(psx2_test_cpu PRIVATE psx2_base)
-psx2_set_compile_options(psx2_test_cpu)
+target_link_libraries(psx_test_cpu PRIVATE psx_base)
+psx_set_compile_options(psx_test_cpu)
 
-add_executable(psx2_test_peterlemon
+add_executable(psx_test_peterlemon
     "peterlemon_runner.cpp"
 )
 
-target_link_libraries(psx2_test_peterlemon PRIVATE psx2_base)
-psx2_set_compile_options(psx2_test_peterlemon)
+target_link_libraries(psx_test_peterlemon PRIVATE psx_base)
+psx_set_compile_options(psx_test_peterlemon)
 
-add_executable(psx2_bench
+add_executable(psx_bench
     "benchmark.cpp"
 )
 
-target_link_libraries(psx2_bench PRIVATE psx2_base)
-psx2_set_compile_options(psx2_bench)
+target_link_libraries(psx_bench PRIVATE psx_base)
+psx_set_compile_options(psx_bench)
 
-add_executable(psx2_test_gpu
+add_executable(psx_test_gpu
     "gpu_test_runner.cpp"
 )
 
-target_link_libraries(psx2_test_gpu PRIVATE psx2_base)
-target_include_directories(psx2_test_gpu SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
-psx2_set_compile_options(psx2_test_gpu)
+target_link_libraries(psx_test_gpu PRIVATE psx_base)
+target_include_directories(psx_test_gpu SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
+psx_set_compile_options(psx_test_gpu)
 
-add_executable(psx2_test_spu
+add_executable(psx_test_spu
     "spu_test_runner.cpp"
 )
 
-target_link_libraries(psx2_test_spu PRIVATE psx2_base)
-psx2_set_compile_options(psx2_test_spu)
+target_link_libraries(psx_test_spu PRIVATE psx_base)
+psx_set_compile_options(psx_test_spu)
 
 if(BUILD_TESTING)
-    add_test(NAME psx2_test_cpu_help COMMAND psx2_test_cpu --help)
+    add_test(NAME psx_test_cpu_help COMMAND psx_test_cpu --help)
     if(EXISTS "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN" AND
        EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/bin/cpu/cop.exe" AND
        EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/JaCzekanski-ps1-tests/gte/test-all/test-all.exe")
-        add_test(NAME psx2_jaczekanski_cpu COMMAND psx2_test_cpu
+        add_test(NAME psx_jaczekanski_cpu COMMAND psx_test_cpu
             --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/cpu_tests.txt")
     endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/peterlemon_cpu_tests.txt")
-        add_test(NAME psx2_peterlemon_cpu COMMAND psx2_test_peterlemon
+        add_test(NAME psx_peterlemon_cpu COMMAND psx_test_peterlemon
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/peterlemon_cpu_tests.txt")
     endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/gpu_tests.txt")
-        add_test(NAME psx2_gpu COMMAND psx2_test_gpu
+        add_test(NAME psx_gpu COMMAND psx_test_gpu
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/gpu_tests.txt")
     endif()
     # BIOS-dependent conformance ROMs boot the kernel before the PS-EXE starts.
     if(EXISTS "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN" AND
        EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/amidog/psxtest_cpu/psxtest_cpu.exe" AND
        EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/amidog_cpu_tests.txt")
-        add_test(NAME psx2_amidog_cpu COMMAND psx2_test_cpu
+        add_test(NAME psx_amidog_cpu COMMAND psx_test_cpu
             --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/amidog_cpu_tests.txt"
             --budget 200000000)
     endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN" AND
        EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/spu_tests.txt")
-        add_test(NAME psx2_spu_registers COMMAND psx2_test_cpu
+        add_test(NAME psx_spu_registers COMMAND psx_test_cpu
             --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/spu_tests.txt"
             --budget 200000000)
     endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN" AND
        EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/spu_audio_tests.txt")
-        add_test(NAME psx2_spu_audio COMMAND psx2_test_spu
+        add_test(NAME psx_spu_audio COMMAND psx_test_spu
             --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/spu_audio_tests.txt"
             --budget 400000000)
-        add_test(NAME psx2_spu_host_clock COMMAND psx2_test_spu
+        add_test(NAME psx_spu_host_clock COMMAND psx_test_spu
             --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/spu_audio_tests.txt"
             --budget 400000000
             --host-clock)
     endif()
-    add_test(NAME psx2_test_spu_help COMMAND psx2_test_spu --help)
+    add_test(NAME psx_test_spu_help COMMAND psx_test_spu --help)
 endif()
 
-# Every v2 target shares psx2_set_compile_options, so the psx2_base PCH
+# Every v2 target shares psx_set_compile_options, so the psx_base PCH
 # artifact is reusable. If a future target adds a definition, give it its own
 # PCH instead of reusing this one.
-foreach(psx2_target
-        psx2
-        psx2_dbg
-        psx2_test
-        psx2_test_cpu
-        psx2_test_peterlemon
-        psx2_bench
-        psx2_test_gpu
-        psx2_test_spu)
-    if(TARGET ${psx2_target})
-        target_precompile_headers(${psx2_target} REUSE_FROM psx2_base)
+foreach(psx_target
+        psx
+        psx_dbg
+        psx_test
+        psx_test_cpu
+        psx_test_peterlemon
+        psx_bench
+        psx_test_gpu
+        psx_test_spu)
+    if(TARGET ${psx_target})
+        target_precompile_headers(${psx_target} REUSE_FROM psx_base)
     endif()
 endforeach()

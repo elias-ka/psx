@@ -96,7 +96,7 @@ static int parse_args(int argc, char** argv, Options* options) {
             std::println("  --trace-dev PATH  log device register accesses and hot PCs for one field");
             std::println("  --trace-field N   field to dump (default 0)");
             std::println("  --debug-server [ADDR:]PORT  listen for a GDB/LLDB remote client");
-            std::println("  --debug-json [ADDR:]PORT    listen for the psx2_dbg agent client");
+            std::println("  --debug-json [ADDR:]PORT    listen for the psx_dbg agent client");
             std::println("  --debug-wait   hold the machine until the first debugger connects");
             std::println("  --break-at-entry  stop at the loaded PS-EXE/disc entry");
             std::println("  --exe PATH     load a PS-EXE instead of the shell (boots the BIOS "

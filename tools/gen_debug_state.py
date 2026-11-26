@@ -4,7 +4,7 @@
 The generator asks the installed Clang for the AST of a shim that includes
 machine.h, then emits a static table of struct/field descriptors. The table is
 compiled by the normal target compiler, so offsets and sizes come from the
-compiler that actually builds psx2.
+compiler that actually builds psx.
 
 Run from the repository root:
     python tools/gen_debug_state.py

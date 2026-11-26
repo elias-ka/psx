@@ -1,11 +1,9 @@
 schema: spec-driven
 
 context: |
-  psx is a PlayStation 1 emulator written in C++23. The original emulator
-  (`psx`, under src/common and src/core) is frozen; new emulator work belongs
-  to the v2 rewrite (`psx2`, under src/v2).
+  psx is a PlayStation 1 emulator written in C++23.
 
-  v2 constraints:
+  Constraints:
   - Arena-based memory. No general-purpose heap allocation in the core.
   - No exceptions and no RTTI.
   - Prefer plain functions and data over templates; keep templates minimal.
@@ -17,7 +15,7 @@ context: |
 
 rules:
   proposal:
-    - State which v2 subsystem is affected and what is explicitly out of scope.
+    - State which subsystem is affected and what is explicitly out of scope.
     - Reference the relevant ps1_docs pages for hardware behavior.
   specs:
     - Write requirements as testable SHALL statements with at least one scenario.
@@ -34,9 +32,8 @@ rules:
 operations:
   apply:
     guidance:
-      - Keep changes scoped to src/v2; do not modify the frozen v1 emulator
-        unless asked.
-      - Build and run the psx2 test target after changes.
+      - Keep changes scoped to the emulator sources under src/.
+      - Build and run the psx test target after changes.
   archive:
     guidance:
       - Confirm the archived specs reflect the implemented behavior.

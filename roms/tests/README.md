@@ -29,7 +29,7 @@ The emulator’s minimal GPU/VRAM path renders the font blits used by these test
 and the runner scans the PASS/FAIL column in VRAM.
 
 ```sh
-psx2_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt
+psx_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt
 ```
 
 Optional arguments:
@@ -76,23 +76,23 @@ expected log for any incomplete manifest entry.
 `amidog/psxtest_cpu/psxtest_cpu.exe` is amidog's CPU conformance ROM (1.3). It is
 a BIOS-dependent PS-EXE: it reports through the BIOS TTY and draws a result screen
 into VRAM. The harness boots the kernel and then sideloads the EXE, the same way
-`psx2` does when it is given a BIOS path and `--exe`.
+`psx` does when it is given a BIOS path and `--exe`.
 
 The ROM is not vendored. Put `psxtest_cpu.exe` and `psxtest_cpu.txt` under
 `roms/tests/amidog/psxtest_cpu/`.
 
 ```sh
-psx2_test_cpu --bios /path/to/SCPH1001.BIN --manifest roms/tests/amidog_cpu_tests.txt
+psx_test_cpu --bios /path/to/SCPH1001.BIN --manifest roms/tests/amidog_cpu_tests.txt
 ```
 
 The expected log forbids any `error` line and uses the ROM's final `Result:` line
 as the completion marker. When the ROM and BIOS are present,
-`ctest -R psx2` runs it as `psx2_amidog_cpu`.
+`ctest -R psx` runs it as `psx_amidog_cpu`.
 
 To watch the result screen:
 
 ```sh
-psx2 /path/to/SCPH1001.BIN --exe roms/tests/amidog/psxtest_cpu/psxtest_cpu.exe
+psx /path/to/SCPH1001.BIN --exe roms/tests/amidog/psxtest_cpu/psxtest_cpu.exe
 ```
 
 Each test shows three status letters: `X` exception, `F` flags, `V` value. Green
@@ -139,7 +139,7 @@ prefixes:
 ## Running the TTY harness
 
 ```sh
-psx2_test_cpu --bios /path/to/SCPH1001.BIN --manifest roms/tests/cpu_tests.txt
+psx_test_cpu --bios /path/to/SCPH1001.BIN --manifest roms/tests/cpu_tests.txt
 ```
 
 The TTY harness reports missing binaries or expected logs before trying to boot a
@@ -177,7 +177,7 @@ primitive size, and mask behavior. `exact` is used where the reference is raw VR
 or contains only exact primary colors.
 
 ```sh
-psx2_test_gpu --manifest roms/tests/gpu_tests.txt
+psx_test_gpu --manifest roms/tests/gpu_tests.txt
 ```
 
 Optional arguments:
@@ -192,5 +192,5 @@ Optional arguments:
 `RenderLine` is excluded because the rasterizer does not implement lines yet. The
 24BPP transfer test is excluded because 24-bit display output is not implemented.
 The JaCzekanski GPU suite remains deferred: it uses libpsn00b DMA, timers, and
-vblank interrupts that psx2 does not emulate yet.
+vblank interrupts that psx does not emulate yet.
 

@@ -4,12 +4,9 @@ PlayStation 1 emulator, C++23.
 
 ## Repository layout
 
-- `src/common/`, `src/core/`, `src/main.cpp` — the original emulator (`psx`).
-  Treat this as frozen. Do not modify it unless a task explicitly asks for v1
-  changes.
-- `src/v2/` — the ground-up rewrite (`psx2`). New emulator work belongs here.
+- `src/` — the emulator (`psx`). All emulator work belongs here.
 - `openspec/` — specs for intended emulator behavior and in-flight changes.
-- `.opencode/` — generated OpenSpec skills and commands for OpenCode.
+- `.agents/skills/` — generated OpenSpec skills; do not edit by hand.
 - `ps1_docs/` — local read-only psx-spx hardware reference (gitignored). Do not
   edit it or add it to the build.
 - `externals/` — third-party dependencies pulled through CPM.
@@ -17,7 +14,7 @@ PlayStation 1 emulator, C++23.
 
 ## Emulation level
 
-psx2 is a **high-level emulator**. The goal is to boot and run games, not to
+psx is a **high-level emulator**. The goal is to boot and run games, not to
 reproduce every hardware or BIOS detail.
 
 - Optimize for observable boot/game progress. Stop emulating a subsystem once
@@ -43,21 +40,18 @@ Studio developer prompt.
 
 ```sh
 cmake --preset x64-windows
-cmake --build --preset x64-windows-rel --target psx2 psx2_test psx2_test_cpu psx2_test_peterlemon
-ctest --test-dir out/build/x64-windows -R psx2 --output-on-failure
-./out/build/x64-windows/src/v2/psx2_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt
+cmake --build --preset x64-windows-rel --target psx psx_test psx_test_cpu psx_test_peterlemon
+ctest --test-dir out/build/x64-windows -R psx --output-on-failure
+./out/build/x64-windows/src/v2/psx_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt
 ```
 
 Linux:
 
 ```sh
 cmake --preset x64-linux
-cmake --build --preset x64-linux-rel --target psx2 psx2_test psx2_test_cpu psx2_test_peterlemon
-ctest --test-dir out/build/x64-linux -R psx2 --output-on-failure
+cmake --build --preset x64-linux-rel --target psx psx_test psx_test_cpu psx_test_peterlemon
+ctest --test-dir out/build/x64-linux -R psx --output-on-failure
 ```
-
-The old emulator is still built as the `psx` target. Disable v2 with
-`-DPSX_BUILD_V2=OFF` if needed.
 
 ## Testing
 
@@ -66,9 +60,9 @@ The old emulator is still built as the `psx` target. Disable v2 with
 - Do not add CPU, bus, machine, GPU, or other hardware unit tests. Validate
   hardware behavior with the test ROMs.
 - PeterLemon `CPUTest/CPU` is the primary CPU regression suite; run it with
-  `psx2_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt`.
-- JaCzekanski TTY tests remain for BIOS/TTY coverage under `psx2_test_cpu`.
-- Keep `psx2_test` focused on library behavior.
+  `psx_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt`.
+- JaCzekanski TTY tests remain for BIOS/TTY coverage under `psx_test_cpu`.
+- Keep `psx_test` focused on library behavior.
 
 ## Spec workflow
 
@@ -191,7 +185,7 @@ When implementing or debugging a hardware subsystem:
 
 Skip the `.svg` diagrams unless a visual is actually needed.
 
-## v2 conventions
+## Conventions
 
 - Types, structs, unions, and enums are `PascalCase`.
 - Functions, methods, variables, and members are `lower_case` (snake_case).
@@ -225,7 +219,7 @@ Skip the `.svg` diagrams unless a visual is actually needed.
   `DCHECK` for pointer/parameter contracts in per-access functions such as bus,
   CPU, and device read/write/step paths; do not pay for a contract check on
   every access in release. Use `NOTREACHED()` for impossible paths. Do not use
-  `<cassert>` or plain `assert` in v2.
+  `<cassert>` or plain `assert` in the emulator.
 - `std::print`, `std::println`, and `std::format` are fine for diagnostics,
   tests, CLI output, and other cold paths. Keep them out of the arena core and
   other hot paths so the foundation stays allocation-light and quick to build.
@@ -234,7 +228,7 @@ Skip the `.svg` diagrams unless a visual is actually needed.
 
 ### Data-oriented core
 
-The v2 core is data-oriented and must not use C++ exceptions or RTTI. Treat
+The core is data-oriented and must not use C++ exceptions or RTTI. Treat
 this as a hard rule.
 
 - Model state as plain structs with public fields, and keep behavior in free
@@ -243,7 +237,7 @@ this as a hard rule.
 - Do not use inheritance, virtual dispatch, pimpl, `std::unique_ptr`, or
   `std::function` in the core.
 - Do not use C++ exceptions (`throw`, `try`, `catch`) or RTTI
-  (`dynamic_cast`, `typeid`). Build v2 targets with exceptions and RTTI
+  (`dynamic_cast`, `typeid`). Build targets with exceptions and RTTI
   disabled.
 - Keep hot data contiguous and arena-owned. Avoid per-access allocation and
   pointer-chasing.

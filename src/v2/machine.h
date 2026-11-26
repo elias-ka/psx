@@ -55,7 +55,7 @@ struct MachineConfig {
     Str card_path[2] = {};
 };
 
-// Optional wall-time counters for `psx2_bench --profile`. Null on every normal
+// Optional wall-time counters for `psx_bench --profile`. Null on every normal
 // run, so the hot path pays only a pointer test per category.
 struct MachineProfile {
     u64 cpu_ns;
