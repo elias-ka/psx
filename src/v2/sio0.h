@@ -7,7 +7,7 @@
 // ps1_docs/sio/serialinterfacessio.md
 enum : u32 {
     SIO0_BASE = 0x1F801040,
-    SIO0_SIZE = 0x20,
+    SIO0_SIZE = 0x10,
     SIO0_IO_OFFSET = SIO0_BASE - 0x1F801000,
 
     SIO0_OFFSET_DR = 0x0,

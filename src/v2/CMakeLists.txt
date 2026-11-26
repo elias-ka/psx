@@ -62,6 +62,8 @@ add_library(psx2_base STATIC
     "runner.cpp"
     "sio0.h"
     "sio0.cpp"
+    "sio1.h"
+    "sio1.cpp"
     "spu.h"
     "spu.cpp"
     "stb_image_write_impl.cpp"
