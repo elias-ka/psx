@@ -775,7 +775,14 @@ void gte_write_data(Gte* gte, u32 reg, u32 value) {
     case 25:
     case 26:
     case 27:
+        // MTC2 lands in the 32-bit register; keep the wider intermediate used
+        // by the next command in step with what software wrote.
         gte->mac[reg - 24] = (s32)value;
+        if (reg == 24) {
+            gte->s_mac0 = gte->mac[0];
+        } else if (reg == 27) {
+            gte->s_mac3 = gte->mac[3];
+        }
         break;
     case 28:
         gte->irgb = (u16)(value & 0x7FFFu);
