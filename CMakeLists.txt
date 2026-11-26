@@ -16,53 +16,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(CTest)
 
-option(PSX_BUILD_V2 "Build the v2 emulator" ON)
-
 include(cmake/CompilerWarnings.cmake)
 include(cmake/CPM.cmake)
 
 add_subdirectory(externals)
-include_directories(src)
-
-set(COMMON_SRC
-  "src/common/filesystem.hpp"
-  "src/common/filesystem.cpp"
-  "src/common/mem_access.hpp"
-  "src/common/bit_ops.hpp"
-  "src/common/types.hpp"
-  "src/common/variant_helper.hpp"
-)
-
-set(CORE_SRC
-  "src/core/mips/interpreter.hpp"
-  "src/core/mips/interpreter.cpp"
-  "src/core/bios.hpp"
-  "src/core/bios.cpp"
-  "src/core/dma.hpp"
-  "src/core/dma.cpp"
-  "src/core/gpu/color.hpp"
-  "src/core/gpu/command_fifo.hpp"
-  "src/core/gpu/gpu.hpp"
-  "src/core/gpu/gpu.cpp"
-  "src/core/gpu/registers.hpp"
-  "src/core/system.hpp"
-  "src/core/system.cpp"
-)
-
-add_executable(psx
-  ${COMMON_SRC}
-  ${CORE_SRC}
-  "src/main.cpp"
-  "externals/dolphin/BitField.h"
-)
-
-target_compile_options(psx PRIVATE
-  $<$<COMPILE_LANGUAGE:CXX>:${PSX_WARNINGS_CXX}>
-)
-
-target_link_libraries(psx PRIVATE fmt::fmt spdlog::spdlog SDL3::SDL3)
-include_directories(externals)
-
-if(PSX_BUILD_V2)
-  add_subdirectory(src/v2)
-endif()
+add_subdirectory(src/v2)

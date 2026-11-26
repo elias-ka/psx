@@ -11,23 +11,6 @@ if(MSVC)
 endif()
 
 CPMAddPackage(
-  NAME fmt
-  GIT_REPOSITORY https://github.com/fmtlib/fmt
-  GIT_TAG        12.2.0
-  OPTIONS
-    "SYSTEM ON"
-)
-
-CPMAddPackage(
-  NAME spdlog
-  GIT_REPOSITORY https://github.com/gabime/spdlog
-  GIT_TAG        v1.17.0
-  OPTIONS
-    "SYSTEM ON"
-    "SPDLOG_FMT_EXTERNAL ON"
-)
-
-CPMAddPackage(
 	NAME SDL3
 	GIT_REPOSITORY https://github.com/libsdl-org/SDL
 	GIT_TAG 	     release-3.4.20
