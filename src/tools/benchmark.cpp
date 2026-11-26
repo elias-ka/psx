@@ -2,7 +2,7 @@
 #include "cli.h"
 #include "machine.h"
 #include "str_format.h"
-#include "test_harness.h"
+#include "sideload.h"
 
 #include <cstdlib>
 #include <print>

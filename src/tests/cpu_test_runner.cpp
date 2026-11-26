@@ -1,3 +1,4 @@
+#include "sideload.h"
 #include "test_harness.h"
 
 #include "cli.h"
@@ -60,7 +61,7 @@ static bool run_entry(TestHarness* harness, TestEntry const* entry, Str manifest
 int main(int argc, char** argv) {
     CommonOptions options{};
     options.manifest = "roms/tests/cpu_tests.txt";
-    options.budget = HARNESS_DEFAULT_BUDGET;
+    options.budget = SIDELOAD_BOOT_BUDGET;
 
     for (int i = 1; i < argc; i++) {
         std::string_view arg = argv[i];

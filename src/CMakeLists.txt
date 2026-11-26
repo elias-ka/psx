@@ -51,6 +51,8 @@ add_library(psx_base STATIC
     "emulator/raster.cpp"
     "emulator/region.h"
     "emulator/region.cpp"
+    "emulator/sideload.h"
+    "emulator/sideload.cpp"
     "emulator/sio0.h"
     "emulator/sio0.cpp"
     "emulator/sio1.h"

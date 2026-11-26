@@ -3,6 +3,7 @@
 #include "machine.h"
 #include "runner.h"
 #include "str_format.h"
+#include "sideload.h"
 #include "test_harness.h"
 
 #include <cstdlib>

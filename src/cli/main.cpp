@@ -4,7 +4,7 @@
 #include "frontend_sdl.h"
 #include "machine.h"
 #include "str_format.h"
-#include "test_harness.h"
+#include "sideload.h"
 #include "tty.h"
 
 #include <cstdio>
@@ -286,7 +286,7 @@ static SideloadStep sideload_step(Machine* machine, Sideload* sideload, u64 cycl
     if (!sideload->pending) {
         return SideloadStep::Continue;
     }
-    if (harness_at_sideload_hook(machine->cpu.pc)) {
+    if (sideload_at_hook(machine->cpu.pc)) {
         sideload->pending = false;
         return apply_sideload(machine, sideload->exe_data, debug, break_at_entry)
                    ? SideloadStep::Continue
@@ -308,7 +308,7 @@ static void ack_watch(Machine* machine, Sideload const* sideload) {
     if (!machine_watch_contains(machine, machine->cpu.pc)) {
         return;
     }
-    bool at_hook = harness_at_sideload_hook(machine->cpu.pc);
+    bool at_hook = sideload_at_hook(machine->cpu.pc);
     if (at_hook && sideload->pending) {
         return;
     }
@@ -380,7 +380,7 @@ struct WindowWorker {
     Sideload* sideload;
     TagDump* tag_dump;
     Tty tty{};
-    u64 boot_budget = HARNESS_DEFAULT_BUDGET;
+    u64 boot_budget = SIDELOAD_BOOT_BUDGET;
     u64 fields = 0;
     bool precise = false;
     bool break_at_entry = false;
@@ -442,7 +442,7 @@ static int run(Machine* machine, bool headless, bool no_audio, bool audio_stats,
                u32 scale, Arena* persistent, Sideload sideload, HostInput* host_input,
                TagDump* tag_dump, DebugServer* debug, bool break_at_entry) {
     Tty tty{};
-    u64 boot_budget = HARNESS_DEFAULT_BUDGET;
+    u64 boot_budget = SIDELOAD_BOOT_BUDGET;
     bool use_precise = precise || debug != nullptr;
 
     if (headless) {

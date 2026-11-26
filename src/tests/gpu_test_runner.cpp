@@ -5,6 +5,7 @@
 #include "machine.h"
 #include "runner.h"
 #include "str_format.h"
+#include "sideload.h"
 #include "test_harness.h"
 
 // Reference images are decoded at most once per test; stb's allocator is kept

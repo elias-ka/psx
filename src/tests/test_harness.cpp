@@ -1,14 +1,8 @@
 #include "test_harness.h"
 
 #include "machine.h"
+#include "sideload.h"
 #include "runner.h"
-
-#include <cstring>
-
-static u32 read_u32le(char const* p) {
-    return (u32)(u8)p[0] | ((u32)(u8)p[1] << 8) | ((u32)(u8)p[2] << 16) |
-           ((u32)(u8)p[3] << 24);
-}
 
 Str path_dir(Str path) {
     iz i = path.len;
@@ -19,62 +13,6 @@ Str path_dir(Str path) {
         i--;
     }
     return str_take_head(path, i);
-}
-
-bool psx_exe_load(Machine* machine, Str exe_data, PsxExe* out) {
-    constexpr iz HEADER_SIZE = 0x800;
-    if (exe_data.len < HEADER_SIZE) {
-        return false;
-    }
-    if (std::memcmp(exe_data.data, "PS-X EXE", 8) != 0) {
-        return false;
-    }
-
-    u32 entry = read_u32le(exe_data.data + 0x10);
-    u32 gp = read_u32le(exe_data.data + 0x14);
-    u32 load_address = read_u32le(exe_data.data + 0x18);
-    u32 size = read_u32le(exe_data.data + 0x1C);
-    u32 sp_base = read_u32le(exe_data.data + 0x30);
-    u32 sp_offset = read_u32le(exe_data.data + 0x34);
-
-    u32 physical = load_address & 0x1FFFFFFF;
-    if (physical >= BUS_RAM_SIZE || size > BUS_RAM_SIZE - physical) {
-        return false;
-    }
-    if (exe_data.len < HEADER_SIZE + (iz)size) {
-        return false;
-    }
-
-    mem_copy(machine->bus.ram + physical, exe_data.data + HEADER_SIZE, (iz)size);
-    // A host-side copy bypasses the guest flush contract; invalidate cached
-    // blocks that may cover the loaded range.
-    machine->bus.code_generation++;
-
-    Cpu* cpu = &machine->cpu;
-    cpu->gpr[28] = gp;
-    u32 sp = sp_base != 0 ? sp_base + sp_offset : 0x801FFFF0u;
-    cpu->gpr[29] = sp;
-    cpu->gpr[30] = sp;
-    cpu->gpr[0] = 0;
-    cpu->pc = entry;
-    cpu->next_pc = entry + 4;
-    cpu->current_pc = entry;
-    cpu->in_delay_slot = false;
-    cpu->delay_next = false;
-    cpu->pending_load.valid = false;
-    cpu->previous_load.valid = false;
-
-    out->entry = entry;
-    out->gp = gp;
-    out->load_address = load_address;
-    out->size = size;
-    out->sp_base = sp_base;
-    out->sp_offset = sp_offset;
-    // The BIOS would have set the region's video standard before the shell; the
-    // sideload bypasses it, so apply it here before the game's first
-    // instruction. A later GP1(08) write still wins.
-    gpu_apply_region(&machine->gpu, machine->region);
-    return true;
 }
 
 bool manifest_load(TestManifest* manifest, Str manifest_data) {
@@ -112,15 +50,9 @@ bool manifest_load(TestManifest* manifest, Str manifest_data) {
     return true;
 }
 
-// The BIOS boot sequence lands here before the shell hands off; the emulator
-// sideloads the PS-EXE at this point. This matches the v1 sideload hook.
-static constexpr u32 SIDELOAD_HOOK = 0x80030000;
-
-bool harness_at_sideload_hook(u32 pc) { return pc == SIDELOAD_HOOK; }
-
 bool harness_boot_bios(TestHarness* harness) {
     Machine* machine = harness->machine;
-    if (harness_at_sideload_hook(machine->cpu.pc)) {
+    if (sideload_at_hook(machine->cpu.pc)) {
         return true;
     }
 
@@ -129,7 +61,7 @@ bool harness_boot_bios(TestHarness* harness) {
         u64 remaining = harness->cycle_budget - (machine->cpu.cycles_total - start);
         machine_run(machine, remaining, false);
         tty_poll_bios(&harness->tty, &machine->cpu);
-        if (harness_at_sideload_hook(machine->cpu.pc)) {
+        if (sideload_at_hook(machine->cpu.pc)) {
             return true;
         }
         // The scheduled run stops before an observation PC. After the poller

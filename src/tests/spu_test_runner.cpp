@@ -8,6 +8,7 @@
 #include "runner.h"
 #include "spu.h"
 #include "str_format.h"
+#include "sideload.h"
 #include "test_harness.h"
 #include "tty.h"
 
@@ -202,7 +203,7 @@ void usage(char const* program) {    std::println("Usage: {} --bios <path> [--ma
     std::println("  --bios PATH       BIOS image used to boot the test PS-EXEs");
     std::println("  --manifest PATH   audio manifest (default roms/tests/spu_audio_tests.txt)");
     std::println("  --budget N        emulated-cycle budget per test (default {})",
-                 HARNESS_DEFAULT_BUDGET);
+                 SIDELOAD_BOOT_BUDGET);
     std::println("  --dump-wav DIR    write each capture as a 44.1 kHz stereo WAV");
     std::println("  --host-clock      drive the SPU from a synthetic 44.1 kHz consumer");
 }
@@ -211,7 +212,7 @@ struct Options {
     char const* bios = nullptr;
     char const* manifest = "roms/tests/spu_audio_tests.txt";
     char const* dump_dir = nullptr;
-    u32 budget = HARNESS_DEFAULT_BUDGET;
+    u32 budget = SIDELOAD_BOOT_BUDGET;
     bool host_clock = false;
     NameList names;
 };

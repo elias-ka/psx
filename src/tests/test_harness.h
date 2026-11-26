@@ -1,31 +1,18 @@
 #pragma once
 
 #include "base.h"
+#include "sideload.h"
 #include "tty.h"
 
 struct Machine;
 
 // Emulated-cycle budget. Tests stop at the completion marker or this budget,
 // whichever comes first.
-inline constexpr u32 HARNESS_DEFAULT_BUDGET = 200'000'000;
+inline constexpr u32 HARNESS_DEFAULT_BUDGET = SIDELOAD_BOOT_BUDGET;
 inline constexpr iz HARNESS_MANIFEST_ENTRIES = 64;
 
 // Used when a manifest entry does not declare its own completion marker.
 inline constexpr Str HARNESS_DEFAULT_MARKER = "Done.";
-
-// True when the CPU sits at the RAM address the BIOS boot sequence reaches
-// before handing off. The emulator loads a sideloaded PS-EXE there.
-// See ps1_docs/kernelbios/ for the boot/shell handoff.
-bool harness_at_sideload_hook(u32 pc);
-
-struct PsxExe {
-    u32 entry;
-    u32 gp;
-    u32 load_address;
-    u32 size;
-    u32 sp_base;
-    u32 sp_offset;
-};
 
 struct TestEntry {
     Str name;
@@ -58,7 +45,6 @@ struct TestHarness {
     iz completion_cursor;
 };
 
-[[nodiscard]] bool psx_exe_load(Machine* machine, Str exe_data, PsxExe* out);
 [[nodiscard]] bool manifest_load(TestManifest* manifest, Str manifest_data);
 
 // Directory portion of a path, without the trailing separator.
