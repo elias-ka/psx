@@ -12,7 +12,27 @@ else()
     message(FATAL_ERROR "psx: unsupported platform")
 endif()
 
-add_library(psx_base STATIC
+# The emulator is deliberately C-style; C-style casts are part of the convention.
+set(PSX_WARNINGS_CXX ${PSX_WARNINGS_CXX})
+list(REMOVE_ITEM PSX_WARNINGS_CXX -Wold-style-cast)
+
+function(psx_set_compile_options target)
+    target_compile_options(${target} PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:${PSX_WARNINGS_CXX}>
+        $<$<CXX_COMPILER_ID:MSVC>:/EHs-c->
+        $<$<CXX_COMPILER_ID:MSVC>:/GR->
+        $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-exceptions>
+        $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-rtti>
+    )
+    # Link-time optimization for the emulator and its tests only. Third-party
+    # dependencies are deliberately left out: building SDL with /GL adds minutes
+    # to a clean build for no measurable gain in the emulator's hot paths.
+    set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+    set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO TRUE)
+endfunction()
+
+# Foundation and emulated hardware. No SDL3, no window, no debug endpoint.
+add_library(psx_core STATIC
     "core/base.h"
     "core/base.cpp"
     "core/cli.h"
@@ -65,6 +85,28 @@ add_library(psx_base STATIC
     "emulator/trace_dev.cpp"
     "emulator/tty.h"
     "emulator/tty.cpp"
+)
+
+target_compile_features(psx_core PUBLIC cxx_std_23)
+target_include_directories(psx_core PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/core"
+    "${CMAKE_CURRENT_SOURCE_DIR}/emulator"
+)
+if(MSVC)
+    target_compile_definitions(psx_core PUBLIC _CRT_SECURE_NO_WARNINGS)
+endif()
+if(WIN32)
+    target_link_libraries(psx_core PUBLIC ws2_32)
+endif()
+psx_set_compile_options(psx_core)
+
+# Standard-library precompiled header. pch.h is intentionally free of project
+# and platform headers so editing a device header does not rebuild every TU.
+target_precompile_headers(psx_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core/pch.h")
+
+# Host layer: shared options and session, debug server and state, agent
+# protocol. No window; the frontends own SDL.
+add_library(psx_host STATIC
     "platform/agent_protocol.h"
     "platform/agent_protocol.cpp"
     "platform/debug_server.h"
@@ -78,51 +120,26 @@ add_library(psx_base STATIC
     "platform/rsp.h"
     "platform/rsp.cpp"
     "platform/stb_image_write_impl.cpp"
+)
+target_include_directories(psx_host PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/platform"
+)
+target_include_directories(psx_host PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
+target_link_libraries(psx_host PUBLIC psx_core)
+psx_set_compile_options(psx_host)
+
+# Manifest parsing and the PS-EXE test boot loop used by the ROM runners.
+add_library(psx_testing STATIC
     "tests/runner.h"
     "tests/runner.cpp"
     "tests/test_harness.h"
     "tests/test_harness.cpp"
 )
-
-target_compile_features(psx_base PUBLIC cxx_std_23)
-target_include_directories(psx_base PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/core"
-    "${CMAKE_CURRENT_SOURCE_DIR}/emulator"
-    "${CMAKE_CURRENT_SOURCE_DIR}/platform"
+target_include_directories(psx_testing PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
 )
-target_include_directories(psx_base PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
-if(MSVC)
-    target_compile_definitions(psx_base PUBLIC _CRT_SECURE_NO_WARNINGS)
-endif()
-if(WIN32)
-    target_link_libraries(psx_base PUBLIC ws2_32)
-endif()
-
-# The emulator is deliberately C-style; C-style casts are part of the convention.
-set(PSX_WARNINGS_CXX ${PSX_WARNINGS_CXX})
-list(REMOVE_ITEM PSX_WARNINGS_CXX -Wold-style-cast)
-
-function(psx_set_compile_options target)
-    target_compile_options(${target} PRIVATE
-        $<$<COMPILE_LANGUAGE:CXX>:${PSX_WARNINGS_CXX}>
-        $<$<CXX_COMPILER_ID:MSVC>:/EHs-c->
-        $<$<CXX_COMPILER_ID:MSVC>:/GR->
-        $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-exceptions>
-        $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-rtti>
-    )
-    # Link-time optimization for the emulator and its tests only. Third-party
-    # dependencies are deliberately left out: building SDL with /GL adds minutes
-    # to a clean build for no measurable gain in the emulator's hot paths.
-    set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
-    set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO TRUE)
-endfunction()
-
-psx_set_compile_options(psx_base)
-
-# Standard-library precompiled header. pch.h is intentionally free of project
-# and platform headers so editing a device header does not rebuild every TU.
-target_precompile_headers(psx_base PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core/pch.h")
+target_link_libraries(psx_testing PUBLIC psx_core)
+psx_set_compile_options(psx_testing)
 
 # Developer check, not part of the default build: regenerate the debug state
 # schema into a temporary file and compare it with the committed output.
@@ -143,13 +160,13 @@ add_executable(psx
     "app/frontend_sdl.cpp"
 )
 target_include_directories(psx PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/app")
-target_link_libraries(psx PRIVATE psx_base SDL3::SDL3)
+target_link_libraries(psx PRIVATE psx_host SDL3::SDL3)
 psx_set_compile_options(psx)
 
 add_executable(psx_dbg
     "tools/debug_client.cpp"
 )
-target_link_libraries(psx_dbg PRIVATE psx_base)
+target_link_libraries(psx_dbg PRIVATE psx_host)
 psx_set_compile_options(psx_dbg)
 
 if(BUILD_TESTING)
@@ -157,7 +174,7 @@ if(BUILD_TESTING)
         "tests/test_base.cpp"
     )
 
-    target_link_libraries(psx_test PRIVATE psx_base)
+    target_link_libraries(psx_test PRIVATE psx_host psx_testing)
     psx_set_compile_options(psx_test)
 
     add_test(NAME psx_base COMMAND psx_test)
@@ -176,28 +193,29 @@ add_executable(psx_test_cpu
     "tests/cpu_test_runner.cpp"
 )
 
-target_link_libraries(psx_test_cpu PRIVATE psx_base)
+target_link_libraries(psx_test_cpu PRIVATE psx_testing)
 psx_set_compile_options(psx_test_cpu)
 
 add_executable(psx_test_peterlemon
     "tests/peterlemon_runner.cpp"
 )
 
-target_link_libraries(psx_test_peterlemon PRIVATE psx_base)
+target_link_libraries(psx_test_peterlemon PRIVATE psx_testing)
 psx_set_compile_options(psx_test_peterlemon)
 
 add_executable(psx_bench
     "tools/benchmark.cpp"
 )
 
-target_link_libraries(psx_bench PRIVATE psx_base)
+target_link_libraries(psx_bench PRIVATE psx_core)
 psx_set_compile_options(psx_bench)
 
 add_executable(psx_test_gpu
     "tests/gpu_test_runner.cpp"
+    "platform/stb_image_write_impl.cpp"
 )
 
-target_link_libraries(psx_test_gpu PRIVATE psx_base)
+target_link_libraries(psx_test_gpu PRIVATE psx_testing)
 target_include_directories(psx_test_gpu SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
 psx_set_compile_options(psx_test_gpu)
 
@@ -205,7 +223,7 @@ add_executable(psx_test_spu
     "tests/spu_test_runner.cpp"
 )
 
-target_link_libraries(psx_test_spu PRIVATE psx_base)
+target_link_libraries(psx_test_spu PRIVATE psx_testing)
 psx_set_compile_options(psx_test_spu)
 
 if(BUILD_TESTING)
@@ -256,10 +274,12 @@ if(BUILD_TESTING)
     add_test(NAME psx_test_spu_help COMMAND psx_test_spu --help)
 endif()
 
-# Every target shares psx_set_compile_options, so the psx_base PCH artifact is
+# Every target shares psx_set_compile_options, so the psx_core PCH artifact is
 # reusable. If a future target adds a definition, give it its own PCH instead
 # of reusing this one.
 foreach(psx_target
+        psx_host
+        psx_testing
         psx
         psx_dbg
         psx_test
@@ -269,6 +289,6 @@ foreach(psx_target
         psx_test_gpu
         psx_test_spu)
     if(TARGET ${psx_target})
-        target_precompile_headers(${psx_target} REUSE_FROM psx_base)
+        target_precompile_headers(${psx_target} REUSE_FROM psx_core)
     endif()
 endforeach()
