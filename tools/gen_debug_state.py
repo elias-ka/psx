@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate src/v2/debug_state_schema.inc from the v2 device structs.
+"""Generate src/platform/debug_state_schema.inc from the emulator device structs.
 
 The generator asks the installed Clang for the AST of a shim that includes
 machine.h, then emits a static table of struct/field descriptors. The table is
@@ -23,8 +23,11 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT / "src" / "v2"
-DEFAULT_OUTPUT = SRC / "debug_state_schema.inc"
+SRC = ROOT / "src"
+CORE = SRC / "core"
+EMULATOR = SRC / "emulator"
+PLATFORM = SRC / "platform"
+DEFAULT_OUTPUT = PLATFORM / "debug_state_schema.inc"
 
 # Every record that has a descriptor. Add a type here and the generator will
 # emit it, or the completeness check will report the missing field.
@@ -422,7 +425,11 @@ def generate(clang: str) -> str:
                 clang,
                 "-std=c++23",
                 "-I",
-                str(SRC),
+                str(CORE),
+                "-I",
+                str(EMULATOR),
+                "-I",
+                str(PLATFORM),
                 "-Xclang",
                 "-ast-dump=json",
                 "-Xclang",

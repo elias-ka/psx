@@ -1,86 +1,91 @@
 # CMake adds /EHsc by default; drop it here so /EHs-c- below is not a
-# command-line override. This scoped change only affects src/v2 targets.
+# command-line override. This scoped change only affects src targets.
 if(MSVC)
     string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 endif()
 
 if(WIN32)
-    set(PSX_PLATFORM_SOURCE "win32_base.cpp")
+    set(PSX_PLATFORM_SOURCE "core/win32_base.cpp")
 elseif(UNIX)
-    set(PSX_PLATFORM_SOURCE "posix_base.cpp")
+    set(PSX_PLATFORM_SOURCE "core/posix_base.cpp")
 else()
     message(FATAL_ERROR "psx: unsupported platform")
 endif()
 
 add_library(psx_base STATIC
-    "agent_protocol.h"
-    "agent_protocol.cpp"
-    "base.h"
-    "base.cpp"
-    "block_cache.h"
-    "block_cache.cpp"
-    "bus.h"
-    "bus.cpp"
-    "cdrom.h"
-    "cdrom.cpp"
-    "cli.h"
-    "color.h"
-    "cpu.h"
-    "cpu.cpp"
-    "dma.h"
-    "dma.cpp"
-    "debug_server.h"
-    "debug_server.cpp"
-    "debug_state.h"
-    "debug_state.cpp"
-    "debug_state_schema.inc"
-    "rsp.h"
-    "rsp.cpp"
-    "disc.h"
-    "disc.cpp"
-    "gpu.h"
-    "gpu.cpp"
-    "mdec.h"
-    "mdec.cpp"
-    "gte.h"
-    "gte.cpp"
-    "interrupts.h"
-    "interrupts.cpp"
-    "machine.h"
-    "machine.cpp"
-    "mips_disasm.h"
-    "mips_disasm.cpp"
-    "memory_card.h"
-    "memory_card.cpp"
-    "pad.h"
-    "pch.h"
-    "raster.h"
-    "raster.cpp"
-    "region.h"
-    "region.cpp"
-    "runner.h"
-    "runner.cpp"
-    "sio0.h"
-    "sio0.cpp"
-    "sio1.h"
-    "sio1.cpp"
-    "spu.h"
-    "spu.cpp"
-    "stb_image_write_impl.cpp"
-    "timers.h"
-    "timers.cpp"
-    "test_harness.h"
-    "test_harness.cpp"
-    "str_format.h"
-    "trace_dev.h"
-    "trace_dev.cpp"
-    "tty.h"
-    "tty.cpp"
+    "core/base.h"
+    "core/base.cpp"
+    "core/cli.h"
+    "core/pch.h"
+    "core/str_format.h"
     ${PSX_PLATFORM_SOURCE}
+    "emulator/block_cache.h"
+    "emulator/block_cache.cpp"
+    "emulator/bus.h"
+    "emulator/bus.cpp"
+    "emulator/cdrom.h"
+    "emulator/cdrom.cpp"
+    "emulator/color.h"
+    "emulator/cpu.h"
+    "emulator/cpu.cpp"
+    "emulator/disc.h"
+    "emulator/disc.cpp"
+    "emulator/dma.h"
+    "emulator/dma.cpp"
+    "emulator/gpu.h"
+    "emulator/gpu.cpp"
+    "emulator/gte.h"
+    "emulator/gte.cpp"
+    "emulator/interrupts.h"
+    "emulator/interrupts.cpp"
+    "emulator/machine.h"
+    "emulator/machine.cpp"
+    "emulator/mdec.h"
+    "emulator/mdec.cpp"
+    "emulator/memory_card.h"
+    "emulator/memory_card.cpp"
+    "emulator/mips_disasm.h"
+    "emulator/mips_disasm.cpp"
+    "emulator/pad.h"
+    "emulator/raster.h"
+    "emulator/raster.cpp"
+    "emulator/region.h"
+    "emulator/region.cpp"
+    "emulator/sio0.h"
+    "emulator/sio0.cpp"
+    "emulator/sio1.h"
+    "emulator/sio1.cpp"
+    "emulator/spu.h"
+    "emulator/spu.cpp"
+    "emulator/timers.h"
+    "emulator/timers.cpp"
+    "emulator/trace_dev.h"
+    "emulator/trace_dev.cpp"
+    "emulator/tty.h"
+    "emulator/tty.cpp"
+    "platform/agent_protocol.h"
+    "platform/agent_protocol.cpp"
+    "platform/debug_server.h"
+    "platform/debug_server.cpp"
+    "platform/debug_state.h"
+    "platform/debug_state.cpp"
+    "platform/debug_state_schema.inc"
+    "platform/rsp.h"
+    "platform/rsp.cpp"
+    "platform/stb_image_write_impl.cpp"
+    "tests/runner.h"
+    "tests/runner.cpp"
+    "tests/test_harness.h"
+    "tests/test_harness.cpp"
 )
 
 target_compile_features(psx_base PUBLIC cxx_std_23)
-target_include_directories(psx_base PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(psx_base PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/core"
+    "${CMAKE_CURRENT_SOURCE_DIR}/emulator"
+    "${CMAKE_CURRENT_SOURCE_DIR}/platform"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+)
 target_include_directories(psx_base PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
 if(MSVC)
     target_compile_definitions(psx_base PUBLIC _CRT_SECURE_NO_WARNINGS)
@@ -89,7 +94,7 @@ if(WIN32)
     target_link_libraries(psx_base PUBLIC ws2_32)
 endif()
 
-# v2 is deliberately C-style; C-style casts are part of the convention.
+# The emulator is deliberately C-style; C-style casts are part of the convention.
 set(PSX_WARNINGS_CXX ${PSX_WARNINGS_CXX})
 list(REMOVE_ITEM PSX_WARNINGS_CXX -Wold-style-cast)
 
@@ -112,7 +117,7 @@ psx_set_compile_options(psx_base)
 
 # Standard-library precompiled header. pch.h is intentionally free of project
 # and platform headers so editing a device header does not rebuild every TU.
-target_precompile_headers(psx_base PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/pch.h")
+target_precompile_headers(psx_base PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core/pch.h")
 
 # Developer check, not part of the default build: regenerate the debug state
 # schema into a temporary file and compare it with the committed output.
@@ -128,23 +133,23 @@ if(PSX_DEBUG_PYTHON AND PSX_DEBUG_CLANGXX)
 endif()
 
 add_executable(psx
-    "main.cpp"
-    "frontend_sdl.h"
-    "frontend_sdl.cpp"
+    "cli/main.cpp"
+    "app/frontend_sdl.h"
+    "app/frontend_sdl.cpp"
 )
-
+target_include_directories(psx PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/app")
 target_link_libraries(psx PRIVATE psx_base SDL3::SDL3)
 psx_set_compile_options(psx)
 
 add_executable(psx_dbg
-    "debug_client.cpp"
+    "tools/debug_client.cpp"
 )
 target_link_libraries(psx_dbg PRIVATE psx_base)
 psx_set_compile_options(psx_dbg)
 
 if(BUILD_TESTING)
     add_executable(psx_test
-        "test_base.cpp"
+        "tests/test_base.cpp"
     )
 
     target_link_libraries(psx_test PRIVATE psx_base)
@@ -163,28 +168,28 @@ if(BUILD_TESTING)
 endif()
 
 add_executable(psx_test_cpu
-    "cpu_test_runner.cpp"
+    "tests/cpu_test_runner.cpp"
 )
 
 target_link_libraries(psx_test_cpu PRIVATE psx_base)
 psx_set_compile_options(psx_test_cpu)
 
 add_executable(psx_test_peterlemon
-    "peterlemon_runner.cpp"
+    "tests/peterlemon_runner.cpp"
 )
 
 target_link_libraries(psx_test_peterlemon PRIVATE psx_base)
 psx_set_compile_options(psx_test_peterlemon)
 
 add_executable(psx_bench
-    "benchmark.cpp"
+    "tools/benchmark.cpp"
 )
 
 target_link_libraries(psx_bench PRIVATE psx_base)
 psx_set_compile_options(psx_bench)
 
 add_executable(psx_test_gpu
-    "gpu_test_runner.cpp"
+    "tests/gpu_test_runner.cpp"
 )
 
 target_link_libraries(psx_test_gpu PRIVATE psx_base)
@@ -192,7 +197,7 @@ target_include_directories(psx_test_gpu SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/exte
 psx_set_compile_options(psx_test_gpu)
 
 add_executable(psx_test_spu
-    "spu_test_runner.cpp"
+    "tests/spu_test_runner.cpp"
 )
 
 target_link_libraries(psx_test_spu PRIVATE psx_base)
@@ -246,9 +251,9 @@ if(BUILD_TESTING)
     add_test(NAME psx_test_spu_help COMMAND psx_test_spu --help)
 endif()
 
-# Every v2 target shares psx_set_compile_options, so the psx_base PCH
-# artifact is reusable. If a future target adds a definition, give it its own
-# PCH instead of reusing this one.
+# Every target shares psx_set_compile_options, so the psx_base PCH artifact is
+# reusable. If a future target adds a definition, give it its own PCH instead
+# of reusing this one.
 foreach(psx_target
         psx
         psx_dbg
