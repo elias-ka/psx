@@ -102,23 +102,23 @@
 
 ## 5. SIO and memory cards
 
-- [ ] 5.1 Gate the SIO0 exchange on `CTRL.TXEN` and `/CS`, and keep a reset
+- [x] 5.1 Gate the SIO0 exchange on `CTRL.TXEN` and `/CS`, and keep a reset
   transfer inactive (`src/v2/sio0.cpp`; `ps1_docs/sio/serialinterfacessio.md`,
   "Transfers require reprogramming"). Verify with a `psx2_test` case that
   writes DR after reset and observes no reply.
-- [ ] 5.2 Verify the unsupported-card-command path replies with the flag and no
+- [x] 5.2 Verify the unsupported-card-command path replies with the flag and no
   further `/ACK` against `complete-sio0-pad-card`; fix it only if that change
   has not already done so (`src/v2/memory_card.cpp`). Verify with the existing
   bad-command test.
-- [ ] 5.3 Add `card_path[2]` and `pad_present[2]` to `MachineConfig`, load a
+- [x] 5.3 Add `card_path[2]` and `pad_present[2]` to `MachineConfig`, load a
   128 KiB image into the arena buffer at creation, and write it back on clean
   shutdown (`src/v2/machine.h`, `src/v2/machine.cpp`, `src/v2/memory_card.cpp`,
   frontend shutdown). Verify with a formatted `.mcd`: boot the BIOS card
   manager, save a block, restart, and see the block.
-- [ ] 5.4 Populate both ports independently and return `FFh`/no `/ACK` from an
+- [x] 5.4 Populate both ports independently and return `FFh`/no `/ACK` from an
   empty port (`src/v2/machine.cpp`, `src/v2/sio0.cpp`). Verify a port-1 pad
   poll and a port-2 card poll through `psx2_dbg` or the frontend.
-- [ ] 5.5 Build `psx2`, `psx2_dbg`, and `psx2_test`; run the SIO0 and
+- [x] 5.5 Build `psx2`, `psx2_dbg`, and `psx2_test`; run the SIO0 and
   memory-card tests plus `ctest -R psx2`.
 
 ## 6. Expansion port

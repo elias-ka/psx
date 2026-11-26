@@ -315,7 +315,7 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     u8* bios_ram = push_array(persistent, u8, BUS_BIOS_SIZE);
     u8* scratch = push_array(persistent, u8, BUS_SCRATCH_SIZE);
     u16* vram = push_array(persistent, u16, GPU_VRAM_PIXELS);
-    u8* card_data = push_array(persistent, u8, MEMORY_CARD_SIZE);
+    u8* card_data = push_array(persistent, u8, MEMORY_CARD_SIZE * 2);
     u8* spu_ram = push_array(persistent, u8, SPU_RAM_SIZE);
     u32* mdec_input = push_array(persistent, u32, MDEC_INPUT_WORDS);
     u8* mdec_output = push_array(persistent, u8, MDEC_OUTPUT_BYTES);
@@ -324,7 +324,6 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
         iz copy_len = config.bios_len < (iz)BUS_BIOS_SIZE ? config.bios_len : (iz)BUS_BIOS_SIZE;
         mem_copy(bios_ram, config.bios, copy_len);
     }
-    memory_card_format(card_data);
 
     bus_init(&machine->bus, persistent, ram, bios_ram, scratch);
     code_cache_init(&machine->cache, persistent);
@@ -357,10 +356,32 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     sio1_reset(&machine->sio1);
     machine->sio0.pad_input = config.pad_input;
     machine->sio0.pad_input_ctx = config.pad_input_ctx;
-    machine->sio0.port[0].pad.present = true;
-    machine->sio0.port[0].pad.buttons = PAD_BUTTONS_RELEASED;
-    machine->sio0.port[0].card.data = card_data;
-    machine->sio0.port[0].card.flag = 0x08;
+    for (u32 i = 0; i < 2; i++) {
+        Sio0Port* port = &machine->sio0.port[i];
+        machine->card_path[i] = config.card_path[i];
+        port->pad.present = config.pad_present[i];
+        port->pad.buttons = PAD_BUTTONS_RELEASED;
+        if (config.card_present[i]) {
+            port->card.data = card_data + (iz)i * MEMORY_CARD_SIZE;
+            port->card.flag = 0x08;
+            bool loaded = false;
+            if (config.card_path[i].len > 0) {
+                iz mark = arena_pos(persistent);
+                Str contents{};
+                if (file_read(persistent, config.card_path[i], &contents) &&
+                    contents.len >= (iz)MEMORY_CARD_SIZE) {
+                    mem_copy(port->card.data, contents.data, MEMORY_CARD_SIZE);
+                    loaded = true;
+                }
+                arena_pop_to(persistent, mark);
+            }
+            if (!loaded) {
+                memory_card_format(port->card.data);
+            }
+        } else {
+            port->card.data = nullptr;
+        }
+    }
     cdrom_init(&machine->cdrom, config.disc, config.region);
     machine->cdrom.trace = config.trace_cd;
     spu_init(&machine->spu, spu_ram, config.audio_sink);
@@ -385,6 +406,20 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     machine_add_watch_pc(machine, 0x9FC000B0u);
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
     return machine;
+}
+
+void machine_save_cards(Machine* machine) {
+    CHECK(machine);
+    for (u32 i = 0; i < 2; i++) {
+        Str path = machine->card_path[i];
+        u8* data = machine->sio0.port[i].card.data;
+        if (path.len <= 0 || !data) {
+            continue;
+        }
+        if (!file_write(path, data, MEMORY_CARD_SIZE)) {
+            std::println(stderr, "psx2: could not write a memory card image");
+        }
+    }
 }
 
 bool machine_add_watch_pc(Machine* machine, u32 pc) {

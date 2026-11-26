@@ -231,7 +231,10 @@ void sio0_write(Sio0* sio0, u32 offset, u32 value, u32 width) {
 
     switch (offset) {
     case SIO0_OFFSET_DR:
-        sio0_exchange(sio0, (u8)data);
+        // A transfer starts only when TXEN is set (and the port is selected).
+        if ((sio0->control & SIO0_CTRL_TXEN) != 0) {
+            sio0_exchange(sio0, (u8)data);
+        }
         break;
     case SIO0_OFFSET_MODE:
         sio0->mode = (u16)data;

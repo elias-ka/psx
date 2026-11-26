@@ -481,6 +481,7 @@ inline char* str_to_cstr(Arena* a, Str s) {
 // stdio, so keep them out of hot emulator code.
 
 [[nodiscard]] bool file_read(Arena* arena, Str path, Str* out);
+[[nodiscard]] bool file_write(Str path, u8 const* data, iz size);
 [[nodiscard]] bool file_exists(Str path);
 
 // Read-only file mapping for large media such as disc images. The mapping is

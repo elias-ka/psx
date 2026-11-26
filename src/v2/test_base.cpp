@@ -2856,7 +2856,53 @@ static void test_sio0_registers() {
     check(bus_read16(&machine->bus, 0x1F80104E) == 0, "sio0 baud reset");
     check(!machine->sio0.rx_pending, "sio0 reset aborts the transfer");
 
+    // A DR write without TXEN must not start an exchange.
+    bus_write8(&machine->bus, 0x1F801040, 0x01);
+    check(!machine->sio0.rx_pending, "sio0 needs txen to transfer");
+    bus_write16(&machine->bus, 0x1F80104A, 0x0001);
+    bus_write8(&machine->bus, 0x1F801040, 0x01);
+    check(machine->sio0.rx_pending && machine->sio0.rx == 0xFF,
+          "sio0 transfers with txen");
+
+    // Port 2 is independently populated: an empty slot times out, a card
+    // answers its address byte.
+    bus_write16(&machine->bus, 0x1F80104A, 0x2001);
+    machine->sio0.port[1].card.data = nullptr;
+    bus_write8(&machine->bus, 0x1F801040, 0x81);
+    check(!machine->sio0.ack && machine->sio0.rx == 0xFF, "empty port 2 times out");
+    machine->sio0.port[1].card.data = machine->sio0.port[0].card.data;
+    machine->sio0.port[1].card.flag = 0x08;
+    bus_write8(&machine->bus, 0x1F801040, 0x81);
+    check(machine->sio0.ack, "port 2 card acknowledges its address");
+
     arena_destroy(arena);
+}
+
+static void test_memory_card_image() {
+    char path[512];
+    char const* temp = std::getenv("TEMP");
+    std::snprintf(path, sizeof(path), "%s/psx2_card_image_test.mcd", temp ? temp : ".");
+    std::remove(path);
+
+    Arena* arena = arena_create(64 << 20);
+    MachineConfig config{};
+    config.card_path[0] = str_from_cstr(path);
+    Machine* first = machine_create(arena, config);
+    u8* card = first->sio0.port[0].card.data;
+    check(card != nullptr, "card port 1 is populated");
+    for (u32 i = 0; i < MEMORY_CARD_SECTOR_SIZE; i++) {
+        card[5 * MEMORY_CARD_SECTOR_SIZE + i] = (u8)(i ^ 0x5Au);
+    }
+    machine_save_cards(first);
+    check(file_exists(config.card_path[0]), "card image is written");
+
+    Arena* arena2 = arena_create(64 << 20);
+    Machine* second = machine_create(arena2, config);
+    check(second->sio0.port[0].card.data[5 * MEMORY_CARD_SECTOR_SIZE] == 0x5Au,
+          "card image is loaded");
+    arena_destroy(arena2);
+    arena_destroy(arena);
+    std::remove(path);
 }
 
 static void test_memory_card_format() {
@@ -4063,6 +4109,7 @@ int main() {
     test_file_map();
     test_sio0_registers();
     test_memory_card_format();
+    test_memory_card_image();
     test_memory_card_protocol();
     test_trace_dev();
     test_rsp_codec();

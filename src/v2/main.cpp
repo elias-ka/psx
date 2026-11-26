@@ -16,6 +16,8 @@ struct Options {
     Str bios;
     Str exe;
     Str cd;
+    Str card0;
+    Str card1;
     ConsoleRegion region = ConsoleRegion::America;
     bool region_set = false;
     u32 scale = 0; // 0 = largest whole multiple that fits the desktop
@@ -72,7 +74,7 @@ static int parse_args(int argc, char** argv, Options* options) {
                          "[--trace-dev PATH] "
                          "[--debug-server [ADDR:]PORT] [--debug-json [ADDR:]PORT] "
                          "[--debug-wait] [--break-at-entry] "
-                         "[--cd PATH] [--exe PATH] [--region MODE] [BIOS path]",
+                         "[--cd PATH] [--card0 PATH] [--card1 PATH] [--exe PATH] [--region MODE] [BIOS path]",
                          argv[0]);
             std::println("  --headless     run without a window");
             std::println("  --no-audio     run without opening an audio device");
@@ -84,6 +86,8 @@ static int parse_args(int argc, char** argv, Options* options) {
                          "1-8 explicit (default 0)");
             std::println("  --filter MODE  texture filtering: bilinear (default) or nearest");
             std::println("  --cd PATH      mount a disc image (.cue, .bin, or .iso)");
+            std::println("  --card0 PATH   load/save a 128 KiB memory-card image in port 1");
+            std::println("  --card1 PATH   load/save a 128 KiB memory-card image in port 2");
             std::println("  --region MODE  console region: auto, america, europe, or japan "
                          "(default auto)");
             std::println("  --trace-cd     log CD-ROM commands, responses, and sectors");
@@ -193,6 +197,16 @@ static int parse_args(int argc, char** argv, Options* options) {
                 return -1;
             }
             options->cd = str_from_cstr(argv[++i]);
+        } else if (arg == "--card0" || arg == "--card1") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "{} requires a path", arg);
+                return -1;
+            }
+            if (arg == "--card0") {
+                options->card0 = str_from_cstr(argv[++i]);
+            } else {
+                options->card1 = str_from_cstr(argv[++i]);
+            }
         } else if (arg == "--region") {
             if (i + 1 >= argc) {
                 std::println(stderr, "--region requires a mode (auto, america, europe, or japan)");
@@ -607,8 +621,14 @@ int main(int argc, char** argv) {
     config.region = region;
     config.audio_sink = &host_input.sink;
     config.trace_cd = options.trace_cd;
+    config.card_path[0] = options.card0;
+    config.card_path[1] = options.card1;
+    if (options.card1.len > 0) {
+        config.card_present[1] = true;
+    }
     Machine* machine = machine_create(persistent, config);
     DEFER(if (machine->gpu.trace_file) std::fclose(machine->gpu.trace_file));
+    DEFER(machine_save_cards(machine));
     machine->gpu.filter_bilinear = options.bilinear_filter;
     machine->cache.enabled = !options.no_cache;
     machine->cache.paranoid = options.paranoid;

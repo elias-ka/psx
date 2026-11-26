@@ -182,5 +182,41 @@ Tasks 4.4 (XA-ADPCM decode), 4.6 (2336-byte cue tracks and INDEX 00 pregaps),
 and 4.7 (disc boot) remain; the local `ps1_docs` does not carry the XA block
 layout, so that work needs its own pass and fixtures.
 
+## 5. SIO and memory cards
+
+### Task 5.1: TXEN gate
+
+`test_sio0_registers` writes DR after a reset and observes no exchange, then
+sets `CTRL.TXEN` and observes the `FFh` reply. The same test keeps the existing
+transfer, reset, mode/ctrl/baud, and status coverage.
+
+### Task 5.2: unsupported card command
+
+`memory_card.cpp` sets `ack = false` on the unsupported-command reply, so the
+flag byte is clocked out and the packet ends. `psx2_base` passes with the
+existing bad-command coverage.
+
+### Task 5.3: host card image
+
+`MachineConfig` now carries `Str card_path[2]` and `card_present[2]`;
+`machine_create` loads a 128 KiB image when the path exists and formats
+otherwise, and `machine_save_cards` writes it back. The CLI exposes
+`--card0 PATH` and `--card1 PATH`, and `main` saves on exit.
+`test_memory_card_image` writes a pattern into sector 5, saves, reloads in a
+new machine, and checks the byte and the file.
+
+### Task 5.4: independent ports
+
+`test_sio0_registers` selects port 2 with `CTRL.13`, checks an empty slot times
+out with `FFh` and no `/ACK`, then attaches a card and checks its address byte
+is acknowledged.
+
+### Task 5.5: group regression
+
+`psx2`, `psx2_dbg`, `psx2_test`, and `psx2_test_cpu` build; the full
+`ctest --test-dir out/build/x64-windows -R psx2 --output-on-failure` reports
+`100% tests passed` (16/16).
+
+
 
 

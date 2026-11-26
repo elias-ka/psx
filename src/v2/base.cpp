@@ -65,6 +65,24 @@ bool file_exists(Str path) {
     return true;
 }
 
+bool file_write(Str path, u8 const* data, iz size) {
+    if (path.len <= 0 || path.len >= 1024 || size < 0) {
+        return false;
+    }
+    char buffer[1024];
+    mem_copy(buffer, path.data, path.len);
+    buffer[path.len] = 0;
+    std::FILE* file = std::fopen(buffer, "wb");
+    if (!file) {
+        return false;
+    }
+    bool ok = size == 0 || std::fwrite(data, 1, (size_t)size, file) == (size_t)size;
+    if (std::fclose(file) != 0) {
+        ok = false;
+    }
+    return ok;
+}
+
 // Commit the part of the payload ending at `upto`. The caller guarantees
 // that base + committed is page-aligned.
 static bool os_commit(Arena* a, iz upto) {

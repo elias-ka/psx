@@ -46,6 +46,13 @@ struct MachineConfig {
     ConsoleRegion region = ConsoleRegion::America;
     SpuAudioSink* audio_sink = nullptr;
     bool trace_cd = false;
+    // Each SIO0 port is populated independently. The defaults keep the existing
+    // single-player machine: port 0 has a pad and a card, port 1 is empty.
+    bool pad_present[2] = {true, false};
+    bool card_present[2] = {true, false};
+    // Optional 128 KiB memory-card images, loaded at creation and written back
+    // by machine_save_cards.
+    Str card_path[2] = {};
 };
 
 // Optional wall-time counters for `psx2_bench --profile`. Null on every normal
@@ -72,6 +79,7 @@ struct Machine {
     // Which console the machine presents to software. Configuration, not device
     // state, so machine_reset leaves it alone.
     ConsoleRegion region;
+    Str card_path[2];
     Bus bus;
     Cpu cpu;
     CodeCache cache;
@@ -109,6 +117,10 @@ struct Machine {
 Machine* machine_create(Arena* persistent, MachineConfig const& config);
 void machine_reset(Machine* machine);
 u32 machine_step(Machine* machine);
+
+// Writes each configured memory-card image back to its host path. Called on a
+// clean shutdown; a failed write is reported on stderr.
+void machine_save_cards(Machine* machine);
 
 // Selects the SPU sample clock. Call before the first field. The setter clears
 // the cycle remainder and re-anchors the SPU cursor so a mode change cannot
