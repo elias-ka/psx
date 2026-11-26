@@ -366,7 +366,8 @@ bool frontend_wait(Frontend* frontend) {
     SDL_Event event;
     if (SDL_WaitEventTimeout(&event, 100)) {
         for (;;) {
-            if (event.type == SDL_EVENT_QUIT) {
+            if (event.type == SDL_EVENT_QUIT ||
+                event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 return false;
             }
             if (event.type == SDL_EVENT_USER) {
