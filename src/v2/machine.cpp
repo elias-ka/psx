@@ -205,7 +205,14 @@ static void machine_io_write(void* ctx, u32 offset, u32 value, u32 width) {
     }
 }
 
-static u32 machine_dummy_read(void*, u32, u32) { return 0xFF; }
+// Undriven expansion bus: every byte lane reads one. A 32-bit access therefore
+// returns FFFFFFFFh, not 000000FFh. ps1_docs/pio/expansionportpio.md
+static u32 machine_dummy_read(void*, u32, u32 width) {
+    if (width >= 4) {
+        return 0xFFFFFFFFu;
+    }
+    return width == 2 ? 0xFFFFu : 0xFFu;
+}
 
 static void machine_dummy_write(void*, u32, u32, u32) {}
 

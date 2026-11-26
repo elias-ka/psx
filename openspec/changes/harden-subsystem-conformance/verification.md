@@ -217,6 +217,22 @@ is acknowledged.
 `ctest --test-dir out/build/x64-windows -R psx2 --output-on-failure` reports
 `100% tests passed` (16/16).
 
+## 6. Expansion port
+
+### Task 6.1: width-filled open bus
+
+`psx2_dbg` reads returned `ff`, `ffff`, and `ffffffff` for 8-, 16-, and 32-bit
+accesses to `1F000000h`, plus `ffffffff` for a 32-bit read of `BFA00000h`.
+Writes remain discarded.
+
+### Task 6.2: boot independence
+
+The BIOS boots to the sideloaded `cop.exe` with the inert expansion regions
+(`psx2_test_cpu ... cop` passes). No disc image is present in `roms/`, so a full
+disc-boot trace was not repeated here; the archived `complete-cdrom`
+verification covers that path.
+
+
 
 
 

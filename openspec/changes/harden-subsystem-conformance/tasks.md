@@ -123,11 +123,11 @@
 
 ## 6. Expansion port
 
-- [ ] 6.1 Fill the dummy expansion read to the access width (`FFh`, `FFFFh`,
+- [x] 6.1 Fill the dummy expansion read to the access width (`FFh`, `FFFFh`,
   `FFFFFFFFh`) and keep writes discarded without a bus error
   (`src/v2/machine.cpp`; `ps1_docs/pio/expansionportpio.md`). Verify with
   `psx2_dbg` reads of `1F000000h`, `1F802000h`, and `BFA00000h`.
-- [ ] 6.2 Confirm the BIOS still reads the DEV0 header/POST without matching an
+- [x] 6.2 Confirm the BIOS still reads the DEV0 header/POST without matching an
   ID and that a disc boot reaches the loaded executable; record the trace in
   `verification.md`.
 
