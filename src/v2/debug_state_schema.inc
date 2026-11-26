@@ -283,6 +283,7 @@ static DebugFieldDesc const debug_fields_SpuSweep[] = {
     {"counter", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(SpuSweep, counter), sizeof(((SpuSweep *)0)->counter), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"active", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(SpuSweep, active), sizeof(((SpuSweep *)0)->active), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"exponential", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(SpuSweep, exponential), sizeof(((SpuSweep *)0)->exponential), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"negative", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(SpuSweep, negative), sizeof(((SpuSweep *)0)->negative), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
 };
 static DebugStructDesc const debug_struct_SpuSweep = {"SpuSweep", DebugSubsystem::Count, debug_fields_SpuSweep, (u32)countof(debug_fields_SpuSweep), sizeof(SpuSweep)};
 
@@ -335,6 +336,8 @@ static DebugFieldDesc const debug_fields_Spu[] = {
     {"control", DebugValueType::U16, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::SpuControl, nullptr, offsetof(Spu, control), sizeof(((Spu *)0)->control), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"status", DebugValueType::U16, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::SpuStatus, nullptr, offsetof(Spu, status), sizeof(((Spu *)0)->status), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"transfer_busy", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Spu, transfer_busy), sizeof(((Spu *)0)->transfer_busy), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"irq", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Spu, irq), sizeof(((Spu *)0)->irq), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"irq_line", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Spu, irq_line), sizeof(((Spu *)0)->irq_line), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"transfer_address", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Spu, transfer_address), sizeof(((Spu *)0)->transfer_address), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"transfer_current", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Spu, transfer_current), sizeof(((Spu *)0)->transfer_current), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"fifo", DebugValueType::U16, DebugFieldKind::Array, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Spu, fifo), sizeof(((Spu *)0)->fifo[0]), sizeof(((Spu *)0)->fifo) / (sizeof(((Spu *)0)->fifo[0])), 1, {32, 1}, nullptr, DebugSubsystem::Count},

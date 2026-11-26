@@ -236,12 +236,18 @@ static void machine_interrupts_write(void* ctx, u32 offset, u32 value, u32 width
     machine_trace_access(machine, "irq", offset, true, value);
     bool acknowledges_cdrom =
         offset == 0 && (value & (1u << INTERRUPTS_IRQ_CDROM)) == 0;
+    bool acknowledges_spu =
+        offset == 0 && (value & (1u << INTERRUPTS_IRQ_SPU)) == 0;
     interrupts_write(&machine->interrupts, offset, value, width);
 
     // IRQ2 is a level from HINTSTS. The kernel acknowledges I_STAT before it
     // clears the cause through HCLRCTL, so re-latch while the line is high.
     if (acknowledges_cdrom && cdrom_irq_level(&machine->cdrom)) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CDROM);
+    }
+    // IRQ9 is a level from STATX bit 6 while ATTR bit 6 enables it.
+    if (acknowledges_spu && spu_irq_level(&machine->spu)) {
+        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_SPU);
     }
 }
 
@@ -504,6 +510,18 @@ static void sync_cdrom_irq(Machine* machine) {
     }
 }
 
+// SPU interrupt source 9 is a level: STATX bit 6 latched while ATTR bit 6
+// enables it. ps1_docs/spu/soundprocessingunitspu.md, SPUSTAT.
+static void sync_spu_irq(Machine* machine) {
+    bool level = spu_irq_level(&machine->spu);
+    if (level && !machine->spu.irq_line) {
+        machine->spu.irq_line = true;
+        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_SPU);
+    } else if (!level) {
+        machine->spu.irq_line = false;
+    }
+}
+
 u64 machine_profile_now_ns() { return os_time_ns(); }
 
 u32 machine_step(Machine* machine) {
@@ -560,6 +578,7 @@ u32 machine_step(Machine* machine) {
     }
     cdrom_step(&machine->cdrom, cycles);
     sync_cdrom_irq(machine);
+    sync_spu_irq(machine);
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
     machine->bus.immediate = false;
     machine->scheduler_started = false;
@@ -654,6 +673,7 @@ static void machine_service_spu(Machine* machine) {
     u64 now = machine->cpu.cycles_total;
     spu_step(&machine->spu, (u32)(now - machine->spu_last_cycle));
     machine->spu_last_cycle = now;
+    sync_spu_irq(machine);
 }
 
 static void machine_service_immediate(Machine* machine) {
@@ -665,6 +685,7 @@ static void machine_service_immediate(Machine* machine) {
 
     sync_gpu_irq(machine);
     sync_cdrom_irq(machine);
+    sync_spu_irq(machine);
     machine->bus.immediate = false;
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
 }
@@ -685,6 +706,7 @@ static void machine_service_due(Machine* machine, MachineDeadlines deadlines) {
     }
     sync_gpu_irq(machine);
     sync_cdrom_irq(machine);
+    sync_spu_irq(machine);
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
 }
 

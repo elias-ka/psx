@@ -27,23 +27,23 @@
 
 ## 2. SPU: mixing, rates, interrupts, and CD input
 
-- [ ] 2.1 Widen the main-volume and CD contributions to 64 bits and clamp once
+- [x] 2.1 Widen the main-volume and CD contributions to 64 bits and clamp once
   at the output (`src/v2/spu.cpp`; `ps1_docs/spu/soundprocessingunitspu.md`,
   mixer). Verify with `psx2_test` (SPU cases) and a full-volume multi-voice WAV
   capture that shows clipping instead of sign inversion.
-- [ ] 2.2 Implement the all-ones ADSR and sweep rate before shift clamping and
+- [x] 2.2 Implement the all-ones ADSR and sweep rate before shift clamping and
   the negative-phase sweep saturation at `-8000h`, plus `VOLXL`/`VOLXR`
   readback (`src/v2/spu.cpp`). Verify with `spu_test_runner` cases for rate
   `0x7F` and a negative-phase sweep.
-- [ ] 2.3 Add interrupt source 9, STATX bits 6-10, and the voice-IRQA/transfer
+- [x] 2.3 Add interrupt source 9, STATX bits 6-10, and the voice-IRQA/transfer
   request with ATTR bit 6 acknowledge (`src/v2/spu.cpp`, `src/v2/spu.h`,
   `src/v2/interrupts.h`). Verify with `psx2_dbg fields spu` showing the IRQ
   state and a `psx2_test` case asserting `I_STAT` bit 9.
-- [ ] 2.4 Advance the CD source every output frame regardless of the I2SA enable
+- [x] 2.4 Advance the CD source every output frame regardless of the I2SA enable
   bit and zero the output of a non-playing modulator (`src/v2/spu.cpp`).
   Verify with a CD-DA WAV capture that resumes at the correct position after
   toggling the input enable.
-- [ ] 2.5 Build `psx2`, `psx2_test`, and `psx2_test_peterlemon`; run
+- [x] 2.5 Build `psx2`, `psx2_test`, and `psx2_test_peterlemon`; run
   `ctest --test-dir out/build/x64-windows -R psx2 --output-on-failure`.
 
 ## 3. GPU: upload state, mask, status, GP1 decode, lines

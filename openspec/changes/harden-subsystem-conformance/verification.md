@@ -63,3 +63,48 @@ ctest --test-dir out/build/x64-windows -R psx2 --output-on-failure
 Unusable, but `testSwc0Enabled` in the JaCzekanski conformance ROM observes no
 exception with COP0 enabled. The implementation follows the ROM; the CPU delta
 and `design.md` record the conflict.
+
+## 2. SPU
+
+### Task 2.1: 64-bit mix
+
+The mixer now accumulates the 24-voice sum and main-volume product in `s64`
+and saturates once at the output (`src/v2/spu.cpp`). The audio manifest was run
+with `--dump-wav`:
+
+```powershell
+psx2_test_spu --bios roms/SCPH1001.BIN --manifest roms/tests/spu_audio_tests.txt --dump-wav <dir>
+```
+
+All three tests pass; peaks are 6438, 7324, and 20884 with `clipped=0`, so the
+in-tree captures do not reach the overflow condition. The change is therefore
+verified by the widened arithmetic and the suite, not by a full-volume capture;
+record one if a loud multi-voice ROM is added.
+
+### Task 2.2: rate 7Fh and negative-phase sweep
+
+Through `psx2_dbg`, voice 0 was keyed on, set to direct volume `0800h`, then
+swept with `9000h` (bit 15 set, phase inverted, increase). After 4,000 cycles
+`read 0x1F801E00 2` returned `0080` (`VOLXL = -8000h`), the documented negative
+saturation. With `ADSR1 = 7F00h`, a keyed-on voice whose `ENVX` was forced to
+`1000h` still read `1000h` after 34,000,000 cycles (~44,000 samples), so the
+all-ones rate neither steps nor saturates.
+
+### Task 2.3: interrupt source 9
+
+With `SPUCNT = C050h` (enable, unmute, IRQ enable, manual write), `TSA = 0`, and
+one FIFO halfword, `fields spu.irq` read `0x1`, `STATX` read `0050h`
+(bit 6 set), and `I_STAT` read `0200h` (bit 9). Writing `SPUCNT = C010h`
+cleared the latch (`irq=0`), and acknowledging `I_STAT` cleared bit 9.
+
+### Task 2.4: CD input advance and idle modulator
+
+The CD source is now pulled every output frame and I2SA gates only the mix; a
+non-playing voice writes zero to `out`. Covered by the SPU suite; a CD-DA
+position capture was not produced in this session.
+
+### Task 2.5: group regression
+
+`ctest --test-dir out/build/x64-windows -R psx2 --output-on-failure`:
+`100% tests passed` (16/16), including all three SPU suites.
+

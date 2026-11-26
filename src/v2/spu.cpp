@@ -138,6 +138,13 @@ static void voice_env_begin(SpuVoice* voice, SpuEnvPhase phase) {
         return;
     }
 
+    // ps1_docs/spu/soundprocessingunitspu.md: an all-ones rate never steps and
+    // never saturates. Test the unclamped field before the shift is clamped for
+    // the step/counter math: 7Fh for attack/sustain, 1Fh for decay/release.
+    bool never = shift == 0x1Fu &&
+                 (phase == SpuEnvPhase::Decay || phase == SpuEnvPhase::Release ||
+                  step_value == 3u);
+
     // Shift values above 26 behave inconsistently on hardware; clamping keeps
     // the envelope monotonic and the counter moving.
     if (shift > 26u) {
@@ -150,7 +157,6 @@ static void voice_env_begin(SpuVoice* voice, SpuEnvPhase phase) {
     }
     step <<= (shift >= 11u ? 0u : 11u - shift) & 0x1Fu;
     u32 inc = 0x8000u >> (shift > 11u ? shift - 11u : 0u);
-    bool never = (step_value | (shift << 2)) == 0x7Fu;
     if (!never && inc == 0u) {
         inc = 1u;
     }
@@ -242,6 +248,7 @@ static void voice_env_tick(SpuVoice* voice) {
 }
 
 static void spu_drain_fifo(Spu* spu) {
+    bool const wrote = spu->fifo_count != 0;
     for (u32 i = 0; i < spu->fifo_count; i++) {
         u32 addr = spu->transfer_current & SPU_RAM_MASK;
         spu->ram[addr] = (u8)(spu->fifo[i] & 0xFFu);
@@ -249,6 +256,9 @@ static void spu_drain_fifo(Spu* spu) {
         spu->transfer_current = (spu->transfer_current + 2u) & SPU_RAM_MASK;
     }
     spu->fifo_count = 0;
+    if (wrote && (spu->control & SPU_CNT_IRQ_ENABLE) != 0) {
+        spu->irq = true;
+    }
 }
 
 void spu_init(Spu* spu, u8* ram, SpuAudioSink* sink) {
@@ -270,6 +280,8 @@ void spu_reset(Spu* spu) {
     spu->control = 0;
     spu->status = 0;
     spu->transfer_busy = false;
+    spu->irq = false;
+    spu->irq_line = false;
     spu->transfer_address = 0;
     spu->transfer_current = 0;
     spu->fifo_count = 0;
@@ -287,6 +299,11 @@ void spu_reset(Spu* spu) {
 
 SpuTransferMode spu_transfer_mode(Spu const* spu) {
     return (SpuTransferMode)((spu->status & SPU_CNT_MODE_MASK) >> SPU_CNT_MODE_SHIFT);
+}
+
+bool spu_irq_level(Spu const* spu) {
+    DCHECK(spu);
+    return spu->irq && (spu->control & SPU_CNT_IRQ_ENABLE) != 0;
 }
 
 u32 spu_transfer_read_word(Spu* spu) {
@@ -323,6 +340,10 @@ void spu_flush(Spu* spu) {
 // ps1_docs/spu/soundprocessingunitspu.md, Sample Data (BRR/SPU-ADPCM).
 static void voice_fetch_block(Spu* spu, SpuVoice* voice) {
     u32 address = voice->address & SPU_RAM_MASK;
+    u32 irqa = (u32)spu->regs[SPU_OFFSET_IRQA >> 1] * 8u;
+    if (address == irqa && (spu->control & SPU_CNT_IRQ_ENABLE) != 0) {
+        spu->irq = true;
+    }
     for (u32 i = 0; i < 16; i++) {
         voice->block[i] = spu->ram[(address + i) & SPU_RAM_MASK];
     }
@@ -437,7 +458,15 @@ static void voice_sweep_tick(SpuSweep* sweep, s16* level) {
 
     s32 value = (s32)*level + step;
     if (step > 0) {
-        *level = clamp_s16(value);
+        if (sweep->negative) {
+            // Phase inverted, decreasing: approach zero and stop there.
+            *level = value < 0 ? (s16)value : 0;
+        } else {
+            *level = clamp_s16(value);
+        }
+    } else if (sweep->negative) {
+        // Phase inverted, increasing: pass through zero and stop at -8000h.
+        *level = value > -0x8000 ? (s16)value : (s16)-0x8000;
     } else if (value < 0) {
         *level = 0;
     } else {
@@ -485,9 +514,19 @@ static s16 voice_tick(Spu* spu, SpuVoice* voice, u32 index, bool noise) {
     return clamp_s16((sample * (s32)voice->env_level) >> 15);
 }
 
-static void spu_push_frame(Spu* spu, s32 left, s32 right) {
-    spu->stage[spu->stage_frames * 2] = clamp_s16(left);
-    spu->stage[spu->stage_frames * 2 + 1] = clamp_s16(right);
+static s16 clamp_mix(s64 value) {
+    if (value > 0x7FFF) {
+        return 0x7FFF;
+    }
+    if (value < -0x8000) {
+        return (s16)-0x8000;
+    }
+    return (s16)value;
+}
+
+static void spu_push_frame(Spu* spu, s64 left, s64 right) {
+    spu->stage[spu->stage_frames * 2] = clamp_mix(left);
+    spu->stage[spu->stage_frames * 2 + 1] = clamp_mix(right);
     spu->stage_frames++;
     if (spu->stage_frames >= SPU_STAGE_FRAMES) {
         spu_flush(spu);
@@ -495,8 +534,11 @@ static void spu_push_frame(Spu* spu, s32 left, s32 right) {
 }
 
 static void spu_sample_tick(Spu* spu) {
-    s32 mix_left = 0;
-    s32 mix_right = 0;
+    // The 24-voice sum and the main-volume product exceed s32 on loud
+    // passages, so keep the accumulator wide and saturate once at the output.
+    // ps1_docs/spu/soundprocessingunitspu.md
+    s64 mix_left = 0;
+    s64 mix_right = 0;
 
     // ps1_docs/spu/…, SPU Noise Generator. The LFSR is clocked at the average
     // rate for the current shift and step, which is what the control register
@@ -525,6 +567,9 @@ static void spu_sample_tick(Spu* spu) {
             }
         }
         if (!voice->playing) {
+            // A released voice contributes zero to pitch modulation; leaving
+            // the last sample here would freeze the modulator's pitch offset.
+            voice->out = 0;
             continue;
         }
 
@@ -550,11 +595,15 @@ static void spu_sample_tick(Spu* spu) {
     }
 
     // CD audio has its own volume and bypasses the SPU enable and mute bits.
+    // The source advances every output frame whether or not I2SA is enabled;
+    // the enable bit gates only the mix.
     // ps1_docs/spu/soundprocessingunitspu.md, ATTR and AVOLL/AVOLR.
-    if ((spu->control & SPU_CNT_I2SA_INPUT) != 0 && spu->cd_source.frame) {
-        s16 cd_left = 0;
-        s16 cd_right = 0;
+    s16 cd_left = 0;
+    s16 cd_right = 0;
+    if (spu->cd_source.frame) {
         spu->cd_source.frame(spu->cd_source.ctx, &cd_left, &cd_right);
+    }
+    if ((spu->control & SPU_CNT_I2SA_INPUT) != 0) {
         s32 vol_left = (s16)spu->regs[SPU_OFFSET_AVOLL >> 1];
         s32 vol_right = (s16)spu->regs[SPU_OFFSET_AVOLR >> 1];
         mix_left += ((s32)cd_left * vol_left) >> 15;
@@ -628,7 +677,20 @@ static u32 spu_read_halfword(Spu* spu, u32 offset) {
     }
     if (offset == (SPU_OFFSET_SPUSTAT & ~1u)) {
         u32 value = spu->status & SPU_STAT_MODE_MASK;
-        if (spu->transfer_busy) {
+        SpuTransferMode mode = spu_transfer_mode(spu);
+        if (spu->irq) {
+            value |= 1u << 6;
+        }
+        if (spu->fifo_count != 0 || mode == SpuTransferMode::DmaWrite) {
+            value |= 1u << 7;
+        }
+        if (mode == SpuTransferMode::DmaRead) {
+            value |= 1u << 8;
+        }
+        if (mode == SpuTransferMode::DmaWrite) {
+            value |= 1u << 9;
+        }
+        if (spu->transfer_busy || spu->fifo_count != 0) {
             value |= SPU_STAT_BUSY;
         }
         return value;
@@ -674,6 +736,7 @@ static void voice_apply_volume(SpuVoice* voice, bool left, u16 value) {
     bool decreasing = (value & 0x2000u) != 0;
     bool negative = (value & 0x1000u) != 0;
 
+    bool never = shift == 0x1Fu && step_value == 3u;
     u32 shift_clamped = shift > 26u ? 26u : shift;
     s32 step = 7 - (s32)step_value;
     if (decreasing != negative) {
@@ -681,7 +744,6 @@ static void voice_apply_volume(SpuVoice* voice, bool left, u16 value) {
     }
     step <<= (shift_clamped >= 11u ? 0 : 11u - shift_clamped);
     u32 inc = 0x8000u >> (shift_clamped > 11u ? shift_clamped - 11u : 0);
-    bool never = (step_value | (shift_clamped << 2)) == 0x7Fu;
 
     SpuSweep* sweep = left ? &voice->sweep_left : &voice->sweep_right;
     sweep->step = step;
@@ -690,6 +752,7 @@ static void voice_apply_volume(SpuVoice* voice, bool left, u16 value) {
     sweep->counter = 0;
     sweep->active = true;
     sweep->exponential = (value & 0x4000u) != 0;
+    sweep->negative = negative;
 }
 
 static void spu_write_halfword(Spu* spu, u32 offset, u32 value) {
@@ -773,6 +836,9 @@ static void spu_write_halfword(Spu* spu, u32 offset, u32 value) {
     }
     if (offset == SPU_OFFSET_SPUCNT) {
         spu->control = half;
+        if ((half & SPU_CNT_IRQ_ENABLE) == 0) {
+            spu->irq = false; // ATTR bit 6 clear acknowledges the request
+        }
         // The low six bits settle into SPUSTAT. Applying them on write keeps
         // status polls in the test ROMs deterministic and stays inside the
         // documented one-sample window.

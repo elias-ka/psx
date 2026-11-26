@@ -541,6 +541,7 @@ static void dma_run_spu(Machine* machine) {
     dma->delay_words = words;
     dma->delay_bus_error = bus_error;
     dma->delay_active = true;
+    machine->spu.transfer_busy = true;
 }
 
 static u64 dma_block_words(DmaChannel const* ch) {
@@ -659,6 +660,9 @@ void dma_tick(Machine* machine, u32 cycles) {
         if (dma->delay_cycles <= cycles) {
             dma->delay_active = false;
             dma->delay_cycles = 0;
+            if (dma->delay_channel == DMA_CHANNEL_SPU) {
+                machine->spu.transfer_busy = false;
+            }
             dma_finish_channel(machine, dma->delay_channel, dma->delay_bus_error,
                                dma->delay_words);
         } else {

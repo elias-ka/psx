@@ -11,7 +11,7 @@
 //   190h          PMON0 PMON1 NON0 NON1 EON0 EON1
 //   19Ch          ENDX0 ENDX1
 //   1A2h          ESA (reverb work area, stored only)
-//   1A4h          IRQA (stored only; IRQ9 is out of scope)
+//   1A4h          IRQA (voice IRQ address, in 8-byte units)
 //   1A6h          TSA, transfer address in 8-byte units
 //   1A8h          data FIFO
 //   1AAh          SPUCNT
@@ -26,7 +26,7 @@
 // machine step's cycle count like every other device.
 //
 // Deliberate deviations from the hardware documentation:
-//   - Reverb, IRQ9, and the four capture buffers are not implemented.
+//   - Reverb and the four capture buffers are not implemented.
 //   - The DEV4_DELAY 32-bit write halfword loss is not modelled; writes are
 //     reliable.
 //   - An 8-bit write to an even address stores the byte in both halves. The
@@ -151,6 +151,7 @@ struct SpuSweep {
     u32 counter;
     bool active;
     bool exponential;
+    bool negative; // phase inversion: increase saturates at -8000h
 };
 
 struct SpuVoice {
@@ -229,6 +230,8 @@ struct Spu {
     u16 control;
     u16 status;
     bool transfer_busy;
+    bool irq;      // STATX bit 6 latch
+    bool irq_line; // machine edge detector for interrupt source 9
 
     u32 transfer_address; // TSA register, in 8-byte units
     u32 transfer_current; // internal byte address, advances during transfers
@@ -277,3 +280,6 @@ void spu_transfer_write_word(Spu* spu, u32 value);
 
 // The applied transfer mode, which gates DMA data movement.
 SpuTransferMode spu_transfer_mode(Spu const* spu);
+
+// Interrupt source 9 level: STATX bit 6 latched and ATTR bit 6 enabled.
+bool spu_irq_level(Spu const* spu);
