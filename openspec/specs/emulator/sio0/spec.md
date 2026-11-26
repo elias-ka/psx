@@ -25,80 +25,89 @@ registers, and unused SIO0 offsets SHALL have no side effects.
 - **WHEN** software stores or loads the data register with an 8-bit access
 - **THEN** the access reaches the SIO0 transfer engine as a single data byte
 
-### Requirement: Byte transfers complete after a deferred delay
+### Requirement: Byte transfers exchange in the service pass
 
-Writing DR SHALL start a transfer instead of completing it synchronously. The
-transfer SHALL complete only after its deferred delay has elapsed. The received
-byte and the `/ACK` level SHALL become observable no earlier than the firmware's
-stale-interrupt acknowledge and before its `/ACK` timeout, so a pending request
-is not cleared before it can be observed. An `I_STAT` acknowledge SHALL NOT
-complete the transfer or change device state.
+Writing DR SHALL exchange the byte with the addressed device in the same service
+pass. The device reply SHALL be readable immediately from DR; no baud-rate delay
+applies. Reading STAT SHALL NOT repeat or complete the exchange, and an `I_STAT`
+acknowledge SHALL NOT change device state.
 
-#### Scenario: Response is not immediate
+#### Scenario: Response is immediate
 
-- **WHEN** software writes a data byte and immediately reads the status register
-- **THEN** the receive-ready flag is still clear
+- **WHEN** software writes an address byte and reads DR
+- **THEN** the reply is already available
 
-#### Scenario: Response arrives before the timeout
+#### Scenario: Baud rate does not gate the exchange
 
-- **WHEN** a device answers a data byte
-- **THEN** the receive-ready flag and `/ACK` become observable within the
-  firmware's `/ACK` wait window
+- **WHEN** software writes DR with any BAUD value
+- **THEN** the reply is available without waiting for a programmed transfer window
 
-#### Scenario: Interrupt acknowledge does not complete the transfer
+#### Scenario: Status read does not repeat the exchange
 
-- **WHEN** software acknowledges `I_STAT` bit 7 while a transfer is still in flight
-- **THEN** the transfer remains active until its deferred delay elapses and the
-  transfer engine reports completion
+- **WHEN** software reads STAT between two DR writes
+- **THEN** the device state advances only on the DR writes
 
-### Requirement: The selected device drives /ACK and the sticky interrupt flag
+#### Scenario: Reply is immediate but the request is not
 
-The emulator SHALL report the live `/ACK` input in STAT bit 7 and latch an
-interrupt request in STAT bit 9. The sticky bit SHALL clear only through CTRL
-bit 4 or a port reset, and starting the next transfer SHALL release `/ACK`.
+- **WHEN** software writes an address byte and reads DR
+- **THEN** the reply is already available, and interrupt source 7 is not
+  requested until the controller transfer window has elapsed
 
-#### Scenario: ACK asserted after a matching address
+### Requirement: A device reply drives /ACK until it is read or acknowledged
+
+The emulator SHALL report the device's `/ACK` in STAT bit 7. Reading STAT SHALL
+clear that latch. A reply that does not assert `/ACK` SHALL end the packet and
+release the selected device.
+
+#### Scenario: ACK after a matching address
 
 - **WHEN** a device matches the address byte and expects another byte
-- **THEN** STAT bit 7 and STAT bit 9 both read one
+- **THEN** STAT bit 7 reads one
 
-#### Scenario: ACK released by the next byte
+#### Scenario: Status read clears the latch
 
-- **WHEN** software writes the next data byte
-- **THEN** STAT bit 7 clears until that transfer completes
+- **WHEN** software reads STAT after a device asserted `/ACK`
+- **THEN** the next STAT read shows bit 7 clear unless a new reply asserted it
 
-#### Scenario: Acknowledge clears the sticky request
+#### Scenario: Final byte releases the device
 
-- **WHEN** software writes CTRL with bit 4 set
-- **THEN** STAT bit 9 clears
+- **WHEN** a device sends the last byte of a packet
+- **THEN** it does not assert `/ACK` and the next address byte starts a new packet
 
-### Requirement: Receiving a byte raises controller interrupt source 7
+### Requirement: The controller request follows the controller transfer window
 
-When a device asserts `/ACK`, the emulator SHALL set interrupt status bit 7 once
-for that byte. The last byte of a packet SHALL NOT assert `/ACK` or set the
-interrupt. Clearing `I_STAT` bit 7 SHALL NOT request bit 7 again for the same
-byte; a later `/ACK` edge for a new byte SHALL request it again.
+When a device asserts `/ACK`, the emulator SHALL start a controller request
+window of `SIO0_TRANSFER_CYCLES` (about 1500 cycles) counted from the DR write.
+The request SHALL be raised only after the window elapses and SHALL remain
+asserted until software writes CTRL bit 4 or resets the port.
 
-#### Scenario: Intermediate byte requests an interrupt
+#### Scenario: Request after the transfer window
 
-- **WHEN** a device asserts `/ACK` after a byte
-- **THEN** `I_STAT` bit 7 is set
+- **WHEN** a device acknowledges a byte
+- **THEN** interrupt source 7 is not requested until about 1500 cycles after
+  the DR write, and is requested once the window elapses
 
-#### Scenario: Final byte stays quiet
+#### Scenario: Stale acknowledge does not cancel the request
 
-- **WHEN** the device sends the last byte of a packet
-- **THEN** `I_STAT` bit 7 is not newly set
+- **WHEN** software writes CTRL bit 4 or clears `I_STAT` bit 7 about 400 cycles
+  after the byte, before the window elapses
+- **THEN** the request still arrives when the window elapses
 
-#### Scenario: Software acknowledges the interrupt
+#### Scenario: Request is sticky
 
-- **WHEN** software writes `I_STAT` with bit 7 clear
-- **THEN** bit 7 clears, the device protocol continues unchanged, and the same
-  byte does not request bit 7 again
+- **WHEN** software clears `I_STAT` bit 7 without writing CTRL bit 4
+- **THEN** the request returns on a later service pass
 
-#### Scenario: A later byte requests again
+#### Scenario: CTRL bit 4 clears it
 
-- **WHEN** the device asserts `/ACK` for a following byte
-- **THEN** `I_STAT` bit 7 is set again
+- **WHEN** software writes CTRL bit 4
+- **THEN** the request and STAT bit 9 clear
+
+#### Scenario: Each acknowledged byte starts a window
+
+- **WHEN** a later byte asserts `/ACK`
+- **THEN** a new window starts and the request is raised again after it
+  elapses; a final byte that does not assert `/ACK` starts no window
 
 ### Requirement: Port select and /CS frame each transaction
 
