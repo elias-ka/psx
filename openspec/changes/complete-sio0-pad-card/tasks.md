@@ -69,7 +69,7 @@ VBlank measurement, separate from this change.
   in the change.
 - [x] 5.4 Record the exact commands and responses in
   `openspec/changes/complete-sio0-pad-card/verification.md`.
-- [ ] 5.5 Re-measure the VSync counter `0x801CE784` and `0x8914` after the pad is
+- [x] 5.5 Re-measure the VSync counter `0x801CE784` and `0x8914` after the pad is
   detected; record whether the counter still crawls before resuming
   `fix-vblank-event-dispatch`.
 

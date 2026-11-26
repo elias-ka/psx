@@ -80,6 +80,16 @@ A full disc boot on `SCPH-102B` reaches the language-select screen at frame
 Rayman's English/Français/Deutsch screen instead of the "insert controller"
 message.
 
-`VSync: timeout` still appears and the counter (`0x801CE784`, `0x8914`) still
-needs a numeric re-measurement; that is task 5.5 and belongs to the separate
-VBlank investigation, not this change.
+`VSync: timeout` still appears, but the game counter no longer crawls:
+
+```text
+frame 1200 (PC 801B7FCC): 0x801CE784 = 1,   0x80008914 = 1
+frame 2000 (PC 801B7FD8): 0x801CE784 = 518, 0x80008914 = 0
+```
+
+The counter advances 517 counts over 800 fields (~0.65 per field), versus the
+pre-fix crawl (~7 in 2375 frames). The `0x8914` auto-ack flag is cleared by the
+game after pad initialization and does not stop progress. `0x80079D9C` did not
+read as a monotonic counter (`0xC210C210` at frame 2000), so it is not used for
+this measurement. The game reaches the language-select screen at frame 2441.
+
