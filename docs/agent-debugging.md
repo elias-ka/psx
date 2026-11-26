@@ -22,7 +22,7 @@ $psx = ".\out\build\x64-windows\bin\psx.exe"
 $dbg = ".\out\build\x64-windows\bin\psx_dbg.exe"
 
 $proc = Start-Process -FilePath $psx -ArgumentList `
-  '--headless','--exe','roms/tests/bin/cpu/cop.exe',`
+  '--exe','roms/tests/bin/cpu/cop.exe',`
   '--debug-json','0','--debug-wait','--break-at-entry' `
   -RedirectStandardOutput "$env:TEMP\psx-agent.log" -PassThru
 Start-Sleep -Milliseconds 800

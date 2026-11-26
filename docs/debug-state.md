@@ -172,7 +172,7 @@ paths are intended to stay stable across builds.
 ## Verification
 
 ```text
-cmake --build --preset x64-windows-rel --target psx psx_test
+cmake --build --preset x64-windows-rel --target psx psx_sdl psx_test
 ctest --test-dir out/build/x64-windows -R psx --output-on-failure
 ```
 

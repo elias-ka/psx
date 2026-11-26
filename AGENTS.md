@@ -40,7 +40,7 @@ Studio developer prompt.
 
 ```sh
 cmake --preset x64-windows
-cmake --build --preset x64-windows-rel --target psx psx_test psx_test_cpu psx_test_peterlemon
+cmake --build --preset x64-windows-rel --target psx psx_sdl psx_test psx_test_cpu psx_test_peterlemon
 ctest --test-dir out/build/x64-windows -R psx --output-on-failure
 ./out/build/x64-windows/bin/psx_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt
 ```
@@ -49,9 +49,12 @@ Linux:
 
 ```sh
 cmake --preset x64-linux
-cmake --build --preset x64-linux-rel --target psx psx_test psx_test_cpu psx_test_peterlemon
+cmake --build --preset x64-linux-rel --target psx psx_sdl psx_test psx_test_cpu psx_test_peterlemon
 ctest --test-dir out/build/x64-linux -R psx --output-on-failure
 ```
+
+`psx` is the headless CLI and `psx_sdl` is the windowed application. Configure
+with `-DPSX_BUILD_SDL=OFF` to build the CLI and its tools without SDL.
 
 ## Testing
 
