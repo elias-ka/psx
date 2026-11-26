@@ -292,7 +292,7 @@ static void dispatch_write(Region* region, u32 paddr, u32 value, u32 width) {
             region->write(region->ctx, offset, value & 0xFFFF, 2);
             region->write(region->ctx, offset + 2, value >> 16, 2);
         } else {
-            region->write(region->ctx, offset, value, width);
+            region->write(region->ctx, offset, value & width_mask(width), width);
         }
         break;
     case RegionKind::Sbus8:
@@ -304,7 +304,7 @@ static void dispatch_write(Region* region, u32 paddr, u32 value, u32 width) {
             region->write(region->ctx, offset, value & 0xFF, 1);
             region->write(region->ctx, offset + 1, (value >> 8) & 0xFF, 1);
         } else {
-            region->write(region->ctx, offset, value, 1);
+            region->write(region->ctx, offset, value & 0xFF, 1);
         }
         break;
     }
@@ -390,6 +390,6 @@ bool bus_fetch_is_ram(Bus const* bus, u32 addr) {
     return value - begin >= 0x10000u;
 }
 
-void bus_write8(Bus* bus, u32 addr, u32 value) { bus_write<1>(bus, addr, value & 0xFF); }
-void bus_write16(Bus* bus, u32 addr, u32 value) { bus_write<2>(bus, addr, value & 0xFFFF); }
+void bus_write8(Bus* bus, u32 addr, u32 value) { bus_write<1>(bus, addr, value); }
+void bus_write16(Bus* bus, u32 addr, u32 value) { bus_write<2>(bus, addr, value); }
 void bus_write32(Bus* bus, u32 addr, u32 value) { bus_write<4>(bus, addr, value); }

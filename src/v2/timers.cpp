@@ -34,19 +34,6 @@ static u16 mode_value(TimerChannel const* channel) {
                  (channel->equf ? TIMER_EQUF : 0) | (channel->ovff ? TIMER_OVFF : 0));
 }
 
-static u16 register_value(TimerChannel const* channel, u32 reg) {
-    switch (reg) {
-    case 0:
-        return channel->counter;
-    case 4:
-        return mode_value(channel);
-    case 8:
-        return channel->target;
-    default:
-        return 0;
-    }
-}
-
 static void write_mode(TimerChannel* channel, u16 value) {
     channel->mode = (u16)(value & 0x3FF);
     // A mode write sets INTF, the no-request state. ps1_docs/system/timers.md
@@ -118,32 +105,18 @@ u32 timers_read(Timers* timers, u32 offset, u32 width) {
 }
 
 void timers_write(Timers* timers, u32 offset, u32 value, u32 width) {
+    (void)width;
+
+    // On-die stores latch the full bus word at the addressed word; the 16-bit
+    // register lives in bits 0-15 of that word.
+    // ps1_docs/system/partialwordwrites.md
+    u32 word = offset & ~3u;
     u32 reg = 0;
-    TimerChannel* channel = channel_for(timers, offset, &reg);
-    if (!channel || width == 0) {
+    TimerChannel* channel = channel_for(timers, word, &reg);
+    if (!channel) {
         return;
     }
-    if (width > 4) {
-        width = 4;
-    }
-    offset = reg;
-
-    for (u32 base = 0; base < TIMERS_STRIDE; base += 4) {
-        if (offset + width <= base || offset >= base + 2) {
-            continue;
-        }
-        u16 current = register_value(channel, base);
-        for (u32 i = 0; i < 2; i++) {
-            u32 position = base + i;
-            if (position < offset || position >= offset + width) {
-                continue;
-            }
-            u32 shift = (position - offset) * 8;
-            current = (u16)((current & ~(0xFFu << (i * 8))) |
-                            (((value >> shift) & 0xFF) << (i * 8)));
-        }
-        write_register(channel, base, current);
-    }
+    write_register(channel, reg, (u16)value);
 }
 
 static void timer_irq(TimerChannel* channel) {

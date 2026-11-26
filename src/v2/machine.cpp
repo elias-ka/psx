@@ -183,21 +183,24 @@ static void machine_io_write(void* ctx, u32 offset, u32 value, u32 width) {
     }
     // COM_DELAY selects the slower BIOS ROM access timing once the CD-ROM
     // code programs it. ps1_docs/cpu/cpuspecifications.md
-    if (p == 0x20) {
+    if ((p & ~3u) == 0x20) {
         bus_set_bios_cycles(&machine->bus, (value >> 16) == 0 ? 33 : 27);
     }
     if (machine_io_locked(p)) {
         machine->bus.fault = true;
         return;
     }
-    for (u32 i = 0; i < width && p + i < (u32)sizeof(machine->io_regs); i++) {
-        machine->io_regs[p + i] = (u8)(value >> (i * 8));
+    // On-die registers latch the full bus word at the addressed word, with the
+    // source shifted into the addressed byte lane. ps1_docs/system/partialwordwrites.md
+    u32 base = p & ~3u;
+    for (u32 i = 0; i < 4 && base + i < (u32)sizeof(machine->io_regs); i++) {
+        machine->io_regs[base + i] = (u8)(value >> (i * 8));
     }
     machine_trace_access(machine, "io", p, true, value);
-    if (p < MACHINE_DRAM_CTRL_OFFSET + 4 && p + width > MACHINE_DRAM_CTRL_OFFSET) {
+    if (base == MACHINE_DRAM_CTRL_OFFSET) {
         machine_apply_dram_ctrl(machine);
     }
-    if (p < MACHINE_DEV2_DELAY_OFFSET + 4 && p + width > MACHINE_DEV2_DELAY_OFFSET) {
+    if (base == MACHINE_DEV2_DELAY_OFFSET) {
         machine_apply_dev2_window(machine);
     }
 }
@@ -216,7 +219,9 @@ static u32 machine_gpu_read(void* ctx, u32 offset, u32 width) {
 static void machine_gpu_write(void* ctx, u32 offset, u32 value, u32 width) {
     Machine* machine = (Machine*)ctx;
     machine_trace_access(machine, "gpu", offset, true, value);
-    gpu_write(&machine->gpu, offset, value, width);
+    // On-die stores latch the full word: the source is already shifted into the
+    // addressed byte lane, so decode against the aligned GP0/GP1 register.
+    gpu_write(&machine->gpu, offset & ~3u, value, width);
 }
 
 static u32 machine_interrupts_read(void* ctx, u32 offset, u32 width) {

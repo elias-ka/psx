@@ -78,9 +78,9 @@ u32 dma_read(Dma* dma, u32 offset, u32 width) {
                 value = ch->chcr;
             }
         }
-    } else if (offset == DMA_DPCR_OFFSET) {
+    } else if ((offset & ~3u) == DMA_DPCR_OFFSET) {
         value = dma->control;
-    } else if (offset == DMA_DICR_OFFSET) {
+    } else if ((offset & ~3u) == DMA_DICR_OFFSET) {
         value = dma->interrupt;
     }
 
@@ -132,14 +132,14 @@ bool dma_write(Dma* dma, u32 offset, u32 value, u32 width) {
         return false;
     }
 
-    if (offset == DMA_DPCR_OFFSET) {
+    if ((offset & ~3u) == DMA_DPCR_OFFSET) {
         // ps1_docs/system/dmachannels.md: all 32 bits read back, including the
         // no-effect bit 31.
         dma->control = value;
         return false;
     }
 
-    if (offset == DMA_DICR_OFFSET) {
+    if ((offset & ~3u) == DMA_DICR_OFFSET) {
         u32 before = dma->interrupt;
         u32 stored = (before & ~DMA_DICR_WRITABLE) | (value & DMA_DICR_WRITABLE);
         // Channel flags are write-1-to-clear.
