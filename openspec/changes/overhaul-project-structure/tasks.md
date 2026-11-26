@@ -18,12 +18,12 @@
 
 ## 3. Move sources into layer directories
 
-- [ ] 3.1 Create `src/{core,emulator,platform,app,cli,tests,tools}/` and `git mv` every file into its layer using the mapping in `design.md`; verify `src/v2/` is gone and the full build succeeds
-- [ ] 3.2 Move the target definitions to `src/CMakeLists.txt`, update the root `add_subdirectory(src)`, set per-layer include directories, set `CMAKE_RUNTIME_OUTPUT_DIRECTORY` to `${CMAKE_BINARY_DIR}/bin`, and keep the single `psx_base` library plus the existing executables; verify the build produces every binary under `out/build/x64-windows/bin/`
-- [ ] 3.3 Move `pch.h` into `core/` and keep `target_precompile_headers(... REUSE_FROM psx_base)` on every target; verify the build still reuses one PCH and compiles all targets
-- [ ] 3.4 Update `tools/gen_debug_state.py`: the output path moves to `platform/debug_state_schema.inc`, and the Clang invocation passes include paths for `core/`, `emulator/`, and `platform/`; verify `python tools/gen_debug_state.py --check` passes
-- [ ] 3.5 Update the executable and source paths in `BENCHMARK.md`, `docs/*.md`, `AGENTS.md`, and `.vscode/launch.json`; verify each documented command runs from the repository root
-- [ ] 3.6 Run the full build, `ctest -R psx`, and the PeterLemon, GPU, and SPU manifests; verify all pass with no behavior change
+- [x] 3.1 Create `src/{core,emulator,platform,app,cli,tests,tools}/` and `git mv` every file into its layer using the mapping in `design.md`; verify `src/v2/` is gone and the full build succeeds
+- [x] 3.2 Move the target definitions to `src/CMakeLists.txt`, update the root `add_subdirectory(src)`, set per-layer include directories, set `CMAKE_RUNTIME_OUTPUT_DIRECTORY` to `${CMAKE_BINARY_DIR}/bin`, and keep the single `psx_base` library plus the existing executables; verify the build produces every binary under `out/build/x64-windows/bin/`
+- [x] 3.3 Move `pch.h` into `core/` and keep `target_precompile_headers(... REUSE_FROM psx_base)` on every target; verify the build still reuses one PCH and compiles all targets
+- [x] 3.4 Update `tools/gen_debug_state.py`: the output path moves to `platform/debug_state_schema.inc`, and the Clang invocation passes include paths for `core/`, `emulator/`, and `platform/`; verify `python tools/gen_debug_state.py --check` passes
+- [x] 3.5 Update the executable and source paths in `BENCHMARK.md`, `docs/*.md`, `AGENTS.md`, and `.vscode/launch.json`; verify each documented command runs from the repository root
+- [x] 3.6 Run the full build, `ctest -R psx`, and the PeterLemon, GPU, and SPU manifests; verify all pass with no behavior change
 
 ## 4. Split the core library and the peer frontends
 

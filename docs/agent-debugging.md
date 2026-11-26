@@ -18,8 +18,8 @@ cmake --build --preset x64-windows-rel --target psx psx_dbg
 Start a headless target with the endpoint on an ephemeral port:
 
 ```powershell
-$psx = ".\out\build\x64-windows\src\v2\psx.exe"
-$dbg = ".\out\build\x64-windows\src\v2\psx_dbg.exe"
+$psx = ".\out\build\x64-windows\bin\psx.exe"
+$dbg = ".\out\build\x64-windows\bin\psx_dbg.exe"
 
 $proc = Start-Process -FilePath $psx -ArgumentList `
   '--headless','--exe','roms/tests/bin/cpu/cop.exe',`

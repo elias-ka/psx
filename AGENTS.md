@@ -42,7 +42,7 @@ Studio developer prompt.
 cmake --preset x64-windows
 cmake --build --preset x64-windows-rel --target psx psx_test psx_test_cpu psx_test_peterlemon
 ctest --test-dir out/build/x64-windows -R psx --output-on-failure
-./out/build/x64-windows/src/v2/psx_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt
+./out/build/x64-windows/bin/psx_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt
 ```
 
 Linux:

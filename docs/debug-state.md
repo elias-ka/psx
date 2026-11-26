@@ -150,7 +150,7 @@ a `DebugState` and reading fields do not advance the machine.
 
 ## Regenerating the schema
 
-The checked-in `src/v2/debug_state_schema.inc` is generated from the device
+The checked-in `src/platform/debug_state_schema.inc` is generated from the device
 structs with Clang's JSON AST:
 
 ```text
