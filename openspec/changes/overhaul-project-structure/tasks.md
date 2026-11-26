@@ -37,7 +37,7 @@
 
 ## 5. Integration checks
 
-- [ ] 5.1 Configure and build from a clean tree with `x64-windows` (and `x64-linux` where available), then run `ctest -R psx`, the PeterLemon manifest, the GPU manifest, and the SPU manifest; verify all pass
+- [x] 5.1 Configure and build from a clean tree with `x64-windows` (and `x64-linux` where available), then run `ctest -R psx`, the PeterLemon manifest, the GPU manifest, and the SPU manifest; verify all pass
 - [ ] 5.2 Run a headless disc boot, a `psx_dbg` session against a headless run, and `psx_bench --cycles 8000000 --path both`; verify the disc reaches the shell, the agent client connects, and the benchmark reports a rate
 - [ ] 5.3 Run `openspec validate overhaul-project-structure --strict` and `openspec status --change overhaul-project-structure`; verify the change validates and every task is checked
 
