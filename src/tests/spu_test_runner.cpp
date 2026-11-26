@@ -176,7 +176,9 @@ bool dump_wav(Arena* arena, Str dir, Str name, Capture const* capture) {
     if (!file) {
         return false;
     }
-    DEFER(std::fclose(file));
+    DEFER({
+        std::fclose(file);
+    });
     u32 data_bytes = (u32)(capture->len * (iz)sizeof(s16));
     std::fwrite("RIFF", 1, 4, file);
     write_u32_le(file, 36u + data_bytes);
@@ -395,7 +397,9 @@ int main(int argc, char** argv) {
     }
 
     Arena* persistent = arena_create(64 << 20);
-    DEFER(arena_destroy(persistent));
+    DEFER({
+        arena_destroy(persistent);
+    });
 
     Str bios_data;
     if (!file_read(persistent, str_from_cstr(options.bios), &bios_data)) {

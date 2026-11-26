@@ -270,7 +270,9 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, Str title,
         return nullptr;
     }
     bool keep = false;
-    DEFER(if (!keep) frontend_destroy(frontend));
+    DEFER({
+        if (!keep) frontend_destroy(frontend);
+    });
 
     // Fit the window to the usable desktop: scale 0 (the default) means the
     // largest whole multiple that fits, and an explicit scale is reduced when it

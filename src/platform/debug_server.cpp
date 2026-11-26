@@ -2128,7 +2128,9 @@ static void agent_handle_line(DebugServer* server, char* line) {
             return;
         }
         Arena* scratch = arena_create((iz)area.width * area.height * 4 + (1 << 20));
-        DEFER(arena_destroy(scratch));
+        DEFER({
+            arena_destroy(scratch);
+        });
         u32* pixels = push_array(scratch, u32, (iz)area.width * area.height);
         for (u32 y = 0; y < area.height; y++) {
             gpu_display_row(&server->machine->gpu, area, y, pixels + y * area.width);

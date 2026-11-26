@@ -119,7 +119,9 @@ int main(int argc, char** argv) {
         std::println(stderr, "could not connect to {}:{}", host, port);
         return 2;
     }
-    DEFER(os_socket_close(socket));
+    DEFER({
+        os_socket_close(socket);
+    });
 
     char line[4096] = {};
     iz at = 0;

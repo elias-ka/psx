@@ -393,8 +393,12 @@ int main(int argc, char** argv) {
     // Runner-owned work arena for decoded images; cleared between tests, never
     // handed to the machine.
     Arena* scratch = arena_create(16 << 20);
-    DEFER(arena_destroy(scratch));
-    DEFER(arena_destroy(persistent));
+    DEFER({
+        arena_destroy(scratch);
+    });
+    DEFER({
+        arena_destroy(persistent);
+    });
 
     Str manifest_data;
     if (!file_read(persistent, options.manifest_path, &manifest_data)) {

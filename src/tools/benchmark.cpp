@@ -92,7 +92,9 @@ static bool load_workload(Str rom, Machine** out_machine, Arena** out_arena) {
     Arena* arena = arena_create(64 << 20);
     CHECK(arena);
     bool keep = false;
-    DEFER(if (!keep) arena_destroy(arena));
+    DEFER({
+        if (!keep) arena_destroy(arena);
+    });
 
     Machine* machine = machine_create(arena, MachineConfig{});
     Str data;
@@ -119,7 +121,9 @@ static bool run_precise(Str rom, u64 budget, bool profile, RunResult* out) {
     if (!load_workload(rom, &machine, &arena)) {
         return false;
     }
-    DEFER(arena_destroy(arena));
+    DEFER({
+        arena_destroy(arena);
+    });
 
     MachineProfile profile_data{};
     if (profile) {
@@ -145,7 +149,9 @@ static bool run_scheduled(Str rom, u64 budget, bool use_cache, RunResult* out) {
     if (!load_workload(rom, &machine, &arena)) {
         return false;
     }
-    DEFER(arena_destroy(arena));
+    DEFER({
+        arena_destroy(arena);
+    });
     machine->cache.enabled = use_cache;
 
     u64 start_cycles = machine->cpu.cycles_total;

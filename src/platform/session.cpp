@@ -99,7 +99,9 @@ static void maybe_dump_tags(Machine* machine, TagDump* dump) {
     dump->done = true;
 
     Arena* scratch = arena_create(8 << 20);
-    DEFER(arena_destroy(scratch));
+    DEFER({
+        arena_destroy(scratch);
+    });
     Str tags_path = str_concat(scratch, dump->path, str_from_cstr(".tags"));
     Str vram_path = str_concat(scratch, dump->path, str_from_cstr(".vram"));
     char* tags_c = str_to_cstr(scratch, tags_path);

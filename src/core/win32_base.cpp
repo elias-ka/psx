@@ -61,7 +61,9 @@ bool file_map(Str path, FileMap* out) {
         return false;
     }
     bool keep = false;
-    DEFER(if (!keep) CloseHandle(file));
+    DEFER({
+        if (!keep) CloseHandle(file);
+    });
 
     LARGE_INTEGER size;
     if (!GetFileSizeEx(file, &size) || size.QuadPart <= 0) {
@@ -72,13 +74,17 @@ bool file_map(Str path, FileMap* out) {
     if (!mapping) {
         return false;
     }
-    DEFER(if (!keep) CloseHandle(mapping));
+    DEFER({
+        if (!keep) CloseHandle(mapping);
+    });
 
     void* data = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
     if (!data) {
         return false;
     }
-    DEFER(if (!keep) UnmapViewOfFile(data));
+    DEFER({
+        if (!keep) UnmapViewOfFile(data);
+    });
 
     out->mapping = mapping;
     out->file = file;

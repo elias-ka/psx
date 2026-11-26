@@ -132,7 +132,9 @@ static void test_defer() {
     Arena* a = arena_create(1 << 20);
     iz pos = arena_pos(a);
     {
-        DEFER(arena_pop_to(a, pos));
+        DEFER({
+            arena_pop_to(a, pos);
+        });
         push_bytes(a, 64);
         check(arena_pos(a) > pos, "defer allocates");
     }
@@ -140,7 +142,9 @@ static void test_defer() {
 
     iz early_pos = arena_pos(a);
     auto early = [&]() -> bool {
-        DEFER(arena_pop_to(a, early_pos));
+        DEFER({
+            arena_pop_to(a, early_pos);
+        });
         push_bytes(a, 32);
         return false;
     };
@@ -150,8 +154,14 @@ static void test_defer() {
     iz order[2] = {};
     iz n = 0;
     {
-        DEFER(order[n] = 1; n++);
-        DEFER(order[n] = 2; n++);
+        DEFER({
+            order[n] = 1;
+            n++;
+        });
+        DEFER({
+            order[n] = 2;
+            n++;
+        });
     }
     check(n == 2 && order[0] == 2 && order[1] == 1, "defer LIFO");
 

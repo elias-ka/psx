@@ -208,10 +208,10 @@ Skip the `.svg` diagrams unless a visual is actually needed.
   - Use `ScratchGuard` (or `scratch_begin`/`scratch_end`) for temporary
     allocations. Guards are non-copyable/non-movable and must not outlive
     their arena.
-  - Use `DEFER(...)` for non-arena resources such as `FILE*`, OS handles, and
-    SDL objects. Declare the guard after the objects it uses, keep control flow
-    out of the body, and do not put two guards on one source line. `goto` is not
-    the house cleanup style.
+  - Use `DEFER({ ... });` for non-arena resources such as `FILE*`, OS handles,
+    and SDL objects. Always pass a braced block. Declare the guard after the
+    objects it uses, keep control flow out of the body, and do not put two
+    guards on one source line. `goto` is not the house cleanup style.
 - `Str` is a non-owning read-only byte/text view (`char const*` plus length).
   Use `str_clone`, `str_concat`, and `str_join` when bytes must live in an
   arena.

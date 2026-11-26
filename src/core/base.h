@@ -243,7 +243,8 @@ struct ScratchGuard {
 // Non-copyable and non-movable so the body cannot run twice or at the wrong
 // time. The DEFER body runs on normal return and on an early return; it must
 // not contain return/break/continue. Declare the guard after the objects it
-// uses, and do not put two guards on the same source line.
+// uses, always pass a braced block as `DEFER({ ... });`, and do not put two
+// guards on the same source line.
 namespace defer_detail {
 
 template <class F>
@@ -265,7 +266,7 @@ struct ScopedDefer {
 
 #define DEFER(...)                                                                                \
     [[maybe_unused]] const auto PSX_DEFER_CAT(defer_, __LINE__) =                                 \
-        ::defer_detail::ScopedDefer{[&]() { __VA_ARGS__; }}
+        ::defer_detail::ScopedDefer{[&]() __VA_ARGS__}
 
 // Strings
 //
