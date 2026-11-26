@@ -11,7 +11,7 @@ static inline void set_gpr(Cpu* cpu, u32 index, u32 value) {
     }
 }
 
-static void take_exception(Cpu* cpu, u32 code, u32 badvaddr) {
+static void take_exception(Cpu* cpu, u32 code, u32 badvaddr, u32 ce = 0) {
     bool delay = cpu->in_delay_slot;
     u32 epc = delay ? cpu->current_pc - 4 : cpu->current_pc;
 
@@ -26,6 +26,8 @@ static void take_exception(Cpu* cpu, u32 code, u32 badvaddr) {
 
     u32 cause = cpu->cop0[COP0_CAUSE];
     cause = (cause & ~0x7Cu) | (code << 2);
+    // CE holds the coprocessor number for a Coprocessor Unusable exception.
+    cause = (cause & ~0x30000000u) | ((ce & 3u) << 28);
     if (delay) {
         cause |= CAUSE_BD;
     } else {
@@ -51,10 +53,27 @@ static void take_exception(Cpu* cpu, u32 code, u32 badvaddr) {
     cpu->exception_taken = true;
 }
 
-static void check_interrupt(Cpu* cpu) {
+static void execute(Cpu* cpu, Bus* bus, u32 inst);
+
+// ps1_docs/cpu/cpuspecifications.md, "Interrupts vs GTE Commands": an
+// interrupt taken on a COP2 command executes the command anyway, and EPC
+// still points at it so the BIOS handler can advance past it.
+static bool is_gte_command(u32 inst) {
+    return (inst >> 26) == 0x12u && ((inst >> 21) & 0x1Fu) >= 0x10u;
+}
+
+static void check_interrupt(Cpu* cpu, Bus* bus) {
     u32 sr = cpu->cop0[COP0_SR];
     u32 cause = cpu->cop0[COP0_CAUSE];
     if ((sr & SR_IEC) && (sr & CAUSE_IP2) && (cause & CAUSE_IP2)) {
+        // A command in a branch delay slot is excluded: the documented BIOS
+        // workaround does not cover that case.
+        if (!cpu->in_delay_slot && (sr & SR_CU2) != 0) {
+            u32 inst = bus_fetch32(bus, cpu->current_pc);
+            if (!bus->fault && is_gte_command(inst)) {
+                execute(cpu, bus, inst);
+            }
+        }
         take_exception(cpu, EXC_INT, 0);
     }
 }
@@ -615,6 +634,16 @@ static void op_cop0(Cpu* cpu, Bus*, InstFields f) {
             cpu->cop0[f.rd] = get_gpr(cpu, f.rt);
         }
         break;
+    case 8: {
+        // BC0F always branches; BC0T never does.
+        // ps1_docs/cpu/cpuspecifications.md, COP0 Misc
+        if (!cop_enabled(cpu, 0)) {
+            take_exception(cpu, EXC_CPU, 0, 0);
+            break;
+        }
+        branch_set(cpu, branch_target(cpu, f), (f.rt & 1u) == 0);
+        break;
+    }
     case 16:
         if (f.funct == 0x10) {
             u32 sr = cpu->cop0[COP0_SR];
@@ -631,7 +660,7 @@ static void op_cop0(Cpu* cpu, Bus*, InstFields f) {
 
 static void op_cop1(Cpu* cpu, Bus*, InstFields f) {
     if (!cop_enabled(cpu, 1)) {
-        take_exception(cpu, EXC_CPU, 0);
+        take_exception(cpu, EXC_CPU, 0, 1);
         return;
     }
     if (f.rs == 0) {
@@ -641,7 +670,7 @@ static void op_cop1(Cpu* cpu, Bus*, InstFields f) {
 
 static void op_cop2(Cpu* cpu, Bus*, InstFields f) {
     if (!cop_enabled(cpu, 2)) {
-        take_exception(cpu, EXC_CPU, 0);
+        take_exception(cpu, EXC_CPU, 0, 2);
         return;
     }
 
@@ -678,7 +707,7 @@ static void op_cop2(Cpu* cpu, Bus*, InstFields f) {
 
 static void op_cop3(Cpu* cpu, Bus*, InstFields f) {
     if (!cop_enabled(cpu, 3)) {
-        take_exception(cpu, EXC_CPU, 0);
+        take_exception(cpu, EXC_CPU, 0, 3);
         return;
     }
     if (f.rs == 0) {
@@ -687,14 +716,17 @@ static void op_cop3(Cpu* cpu, Bus*, InstFields f) {
 }
 
 static void op_lwc(Cpu* cpu, Bus*, InstFields, u32 index) {
+    // The conformance ROM expects a no-op when the coprocessor is enabled
+    // (testSwc0Enabled); the ps1_docs line requiring an unconditional CpU
+    // conflicts with that and is recorded in design.md.
     if (!cop_enabled(cpu, index)) {
-        take_exception(cpu, EXC_CPU, 0);
+        take_exception(cpu, EXC_CPU, 0, index);
     }
 }
 
 static void op_swc(Cpu* cpu, Bus*, InstFields, u32 index) {
     if (!cop_enabled(cpu, index)) {
-        take_exception(cpu, EXC_CPU, 0);
+        take_exception(cpu, EXC_CPU, 0, index);
     }
 }
 
@@ -707,7 +739,7 @@ static void op_swc3(Cpu* c, Bus* b, InstFields f) { op_swc(c, b, f, 3); }
 
 static void op_lwc2(Cpu* cpu, Bus* bus, InstFields f) {
     if (!cop_enabled(cpu, 2)) {
-        take_exception(cpu, EXC_CPU, 0);
+        take_exception(cpu, EXC_CPU, 0, 2);
         return;
     }
 
@@ -720,7 +752,7 @@ static void op_lwc2(Cpu* cpu, Bus* bus, InstFields f) {
 
 static void op_swc2(Cpu* cpu, Bus* bus, InstFields f) {
     if (!cop_enabled(cpu, 2)) {
-        take_exception(cpu, EXC_CPU, 0);
+        take_exception(cpu, EXC_CPU, 0, 2);
         return;
     }
 
@@ -801,7 +833,8 @@ u32 cpu_step(Cpu* cpu, Bus* bus) {
     cpu->in_delay_slot = cpu->delay_next;
     cpu->delay_next = false;
 
-    cpu->cycles = bus_fetch_cycles(bus, fetch_pc);    check_interrupt(cpu);
+    cpu->cycles = bus_fetch_cycles(bus, fetch_pc);
+    check_interrupt(cpu, bus);
     if (cpu->exception_taken) {
         return cpu_finish_step(cpu);
     }
@@ -1183,7 +1216,7 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
         // EPC must identify that instruction, not the last one from the
         // previous block.
         cpu->current_pc = cpu->pc;
-        check_interrupt(cpu);
+        check_interrupt(cpu, bus);
         if (cpu->exception_taken) {
             continue;
         }

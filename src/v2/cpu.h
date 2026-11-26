@@ -77,7 +77,9 @@ struct PendingLoad {
 
 struct Cpu {
     u32 gpr[32];
-    u32 cop0[16];
+    // r16-r31 are writable garbage registers; keeping all 32 in bounds stops
+    // mtc0 from writing into the GTE. ps1_docs/cpu/cpuspecifications.md
+    u32 cop0[32];
     Gte gte;
 
     u32 hi;

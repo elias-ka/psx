@@ -87,7 +87,7 @@ static DebugStructDesc const debug_struct_PendingLoad = {"PendingLoad", DebugSub
 
 static DebugFieldDesc const debug_fields_Cpu[] = {
     {"gpr", DebugValueType::U32, DebugFieldKind::Array, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cpu, gpr), sizeof(((Cpu *)0)->gpr[0]), sizeof(((Cpu *)0)->gpr) / (sizeof(((Cpu *)0)->gpr[0])), 1, {32, 1}, nullptr, DebugSubsystem::Count},
-    {"cop0", DebugValueType::U32, DebugFieldKind::Array, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cpu, cop0), sizeof(((Cpu *)0)->cop0[0]), sizeof(((Cpu *)0)->cop0) / (sizeof(((Cpu *)0)->cop0[0])), 1, {16, 1}, nullptr, DebugSubsystem::Count},
+    {"cop0", DebugValueType::U32, DebugFieldKind::Array, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cpu, cop0), sizeof(((Cpu *)0)->cop0[0]), sizeof(((Cpu *)0)->cop0) / (sizeof(((Cpu *)0)->cop0[0])), 1, {32, 1}, nullptr, DebugSubsystem::Count},
     {"gte", DebugValueType::Struct, DebugFieldKind::Child, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cpu, gte), sizeof(((Cpu *)0)->gte), 1, 0, {0, 0}, nullptr, DebugSubsystem::Gte},
     {"hi", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cpu, hi), sizeof(((Cpu *)0)->hi), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"lo", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cpu, lo), sizeof(((Cpu *)0)->lo), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
