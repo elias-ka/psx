@@ -193,9 +193,31 @@ restores the 12 sync bytes with `data_offset` 24. `disc_track_at` includes the
 INDEX 00 region, so a per-track pregap reads from the next track's file and
 `disc_position` reports index 0 for it.
 
-### Still open
+### Task 4.7: disc boot
 
-Task 4.7 (disc boot) remains; no disc image is present in `roms/`.
+Image: `C:\Users\Elias\Downloads\Rayman (Europe) (En,Fr,De)\Rayman (Europe)
+(En,Fr,De).cue` (51 per-track files, Track 01 `MODE2/2352`, Tracks 02-51
+`AUDIO`), BIOS `roms/SCPH-102B.BIN` (Europe).
+
+```powershell
+psx2 --headless --cd "<cue>" --trace-cd --debug-json 12402 --debug-wait roms/SCPH-102B.BIN
+psx2_dbg --connect 127.0.0.1:12402 run --max-cycles 2500000000 --max-frames 2500 --timeout-ms 900000
+```
+
+The trace shows `Test(20h)`, `Nop`, `GetID` (`SCEE`), `ReadTOC`, license reads
+at `Setloc 00:02:04`/`00:02:05`, the shell `Init`, the SYSTEM.CNF directory
+reads (`00:02:16`, `00:02:18`, `00:02:22`..`00:02:25`), a second
+`ReadTOC`/`GetID`/`Init`, and the game's own data reads from `00:08:10`,
+`04:01:06`, `04:02:55`, `04:07:38` onward up to sector 18502. No INT5 or
+`40h`/`80h` errors appear.
+
+The run stopped on the wall-clock timeout at frame 2160, PC `801B7FC4` (loaded
+game RAM, not the BIOS), and the screenshot is 320x256:
+`out/evidence/rayman-final.png`. It shows Rayman's "PLEASE INSERT A STANDARD
+SONY PLAYSTATION CONTROLLER INTO PORT 1" screen, which is the game's first
+rendered frame. The controller prompt is the known pad-init issue tracked by
+`fix-card-pad-init`, not a disc-path failure.
+
 
 ## 7. Cleanup
 

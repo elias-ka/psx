@@ -96,7 +96,7 @@
   (`src/v2/disc.cpp`; `ps1_docs/cdr/cdromfileformats/diskimages.md`). Verify
   with a 2336 cue fixture and a pregap read that returns the next track's
   index 0.
-- [ ] 4.7 Boot Rayman from the disc image on `roms/SCPH-102B.BIN` past the
+- [x] 4.7 Boot Rayman from the disc image on `roms/SCPH-102B.BIN` past the
   shell, record the CD trace and first-frame evidence in `verification.md`,
   and run `ctest --test-dir out/build/x64-windows -R psx2 --output-on-failure`.
 
