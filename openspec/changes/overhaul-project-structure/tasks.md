@@ -28,7 +28,7 @@
 ## 4. Split the core library and the peer frontends
 
 - [x] 4.1 Move `PsxExe`, `psx_exe_load`, the sideload hook predicate, and the boot budget constant from `test_harness.*` into `emulator/sideload.{h,cpp}`; update the CLI, benchmark, and test callers; verify the build, `psx_test`, and the PeterLemon manifest pass
-- [ ] 4.2 Add `platform/host_frontend.h` and `platform/session.{h,cpp}` covering boot, sideload handoff, TTY flushing, tag dumping, debug stepping, and the field loop; verify a headless boot still prints BIOS TTY output and a windowed run still presents frames
+- [x] 4.2 Add `platform/host_frontend.h` and `platform/session.{h,cpp}` covering boot, sideload handoff, TTY flushing, tag dumping, debug stepping, and the field loop; verify a headless boot still prints BIOS TTY output and a windowed run still presents frames
 - [ ] 4.3 Split the library into `psx_core` (`core/` + `emulator/`), `psx_host` (`platform/`), and `psx_testing` (`tests/` harness), and fix each executable's link list; verify `psx_bench`'s link line contains no SDL3 and `psx_test` links `psx_host`
 - [ ] 4.4 Add `app/main.cpp` and `cli/main.cpp`, move `frontend_sdl.*` into `app/`, add the `psx_sdl` executable, add the `PSX_BUILD_SDL` option (default on), move option parsing and the `Options` struct into a shared `platform/options.*` with per-frontend visibility, and remove `--headless`; verify `psx --help` lists no window options, `psx_sdl --help` lists them, and `psx --scale 2` is rejected
 - [ ] 4.5 Retarget the CTest CLI cases at `psx` and `psx_sdl` (help, unknown option, missing value, invalid scale) and add a `PSX_BUILD_SDL=OFF` configure/build case for the CLI; verify `ctest -R psx` passes with SDL on and the headless-only tree builds

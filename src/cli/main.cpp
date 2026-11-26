@@ -2,10 +2,10 @@
 #include "cli.h"
 #include "debug_server.h"
 #include "frontend_sdl.h"
+#include "session.h"
 #include "machine.h"
 #include "str_format.h"
 #include "sideload.h"
-#include "tty.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -46,17 +46,6 @@ static Str prompt_bios_path(char* buffer, iz capacity) {
         return {};
     }
     return str_trim(str_from_cstr(buffer));
-}
-
-static void flush_tty(Tty* tty) {
-    if (tty->len == 0) {
-        return;
-    }
-    for (iz i = 0; i < tty->len; i++) {
-        std::fputc(tty->data[i], stdout);
-    }
-    std::fflush(stdout);
-    tty->len = 0;
 }
 
 static bool parse_scale(char const* text, u32* out) {
@@ -261,105 +250,10 @@ static bool read_exe(Arena* persistent, Str path, Str* exe_data) {
     return true;
 }
 
-// Loads the PS-EXE once the BIOS has booted far enough to provide a kernel.
-static bool apply_sideload(Machine* machine, Str exe_data, DebugServer* debug,
-                           bool break_at_entry) {
-    PsxExe exe{};
-    if (!psx_exe_load(machine, exe_data, &exe)) {
-        std::println(stderr, "invalid PS-EXE");
-        return false;
-    }
-    bool pal = (machine->gpu.status & (1u << 20)) != 0;
-    std::println("sideloaded EXE at entry {:08x} (video {})", exe.entry, pal ? "PAL" : "NTSC");
-    std::fflush(stdout);
-    if (debug && break_at_entry) {
-        debug_server_arm_entry(debug, exe.entry);
-    }
-    return true;
-}
-
-// Advances the boot-to-sideload handoff by the cycles the last run consumed.
-// The BIOS boot lands on the shared sideload hook, where the PS-EXE replaces
-// the shell.
-static SideloadStep sideload_step(Machine* machine, Sideload* sideload, u64 cycles,
-                                  u64* boot_budget, DebugServer* debug, bool break_at_entry) {
-    if (!sideload->pending) {
-        return SideloadStep::Continue;
-    }
-    if (sideload_at_hook(machine->cpu.pc)) {
-        sideload->pending = false;
-        return apply_sideload(machine, sideload->exe_data, debug, break_at_entry)
-                   ? SideloadStep::Continue
-                   : SideloadStep::Failed;
-    }
-    if (*boot_budget <= cycles) {
-        *boot_budget = 0;
-        std::println(stderr, "BIOS did not reach the sideload hook");
-        return SideloadStep::Failed;
-    }
-    *boot_budget -= cycles;
-    return SideloadStep::Continue;
-}
-
-// The scheduled run stops before an observation PC. After the poller has seen
-// it, acknowledge it so the next run executes that instruction without
-// resetting the device cursors.
-static void ack_watch(Machine* machine, Sideload const* sideload) {
-    if (!machine_watch_contains(machine, machine->cpu.pc)) {
-        return;
-    }
-    bool at_hook = sideload_at_hook(machine->cpu.pc);
-    if (at_hook && sideload->pending) {
-        return;
-    }
-    machine_ack_watch(machine);
-}
-
 struct HostInput {
     Frontend* frontend = nullptr;
     SpuAudioSink sink{};
 };
-
-// One-shot dump of the pixel writer tags and VRAM for the requested field.
-struct TagDump {
-    Str path;
-    u32 field = 0;
-    bool done = false;
-};
-
-static void maybe_dump_tags(Machine* machine, TagDump* dump) {
-    if (dump->path.len == 0 || dump->done || !machine->gpu.tag_ready) {
-        return;
-    }
-    dump->done = true;
-
-    Arena* scratch = arena_create(8 << 20);
-    DEFER(arena_destroy(scratch));
-    Str tags_path = str_concat(scratch, dump->path, str_from_cstr(".tags"));
-    Str vram_path = str_concat(scratch, dump->path, str_from_cstr(".vram"));
-    char* tags_c = str_to_cstr(scratch, tags_path);
-    char* vram_c = str_to_cstr(scratch, vram_path);
-
-    bool ok = true;
-    if (FILE* f = std::fopen(tags_c, "wb")) {
-        std::fwrite(machine->gpu.tag_snapshot, sizeof(u16), GPU_VRAM_PIXELS, f);
-        std::fclose(f);
-    } else {
-        ok = false;
-    }
-    if (FILE* f = std::fopen(vram_c, "wb")) {
-        std::fwrite(machine->gpu.vram, sizeof(u16), GPU_VRAM_PIXELS, f);
-        std::fclose(f);
-    } else {
-        ok = false;
-    }
-
-    GpuDisplayArea area = gpu_display_area(&machine->gpu);
-    std::println("trace: field {} tags {} vram {} display {},{} {}x{}", machine->gpu.field_index,
-                 ok ? "written" : "failed", ok ? "written" : "failed", area.x, area.y, area.width,
-                 area.height);
-    std::fflush(stdout);
-}
 
 // Supplied to the machine at construction. Before the window exists the BIOS is
 // already probing the ports, so report an idle controller. The worker reads the
@@ -372,105 +266,63 @@ static u16 host_pad_buttons(void* ctx) {
     return frontend_pad_state(input->frontend);
 }
 
-// Everything the worker needs to boot, emulate, and produce audio. The main
-// thread only reads `ok` after the join.
-struct WindowWorker {
-    Machine* machine;
-    Frontend* frontend;
-    Sideload* sideload;
-    TagDump* tag_dump;
-    Tty tty{};
-    u64 boot_budget = SIDELOAD_BOOT_BUDGET;
-    u64 fields = 0;
-    bool precise = false;
-    bool break_at_entry = false;
-    DebugServer* debug = nullptr;
-    bool ok = true;
+static bool null_should_continue(void*) { return true; }
+
+// The windowed host: the main thread owns the window, the worker runs the
+// session against it.
+struct WindowHost {
+    Frontend* frontend = nullptr;
+    SessionConfig* config = nullptr;
+    SessionResult result{};
 };
 
+static bool window_should_continue(void* ctx) {
+    WindowHost* host = (WindowHost*)ctx;
+    return frontend_running(host->frontend);
+}
+
+static u64 window_now_ns(void*) { return frontend_now_ns(); }
+
+static void window_pace(void*, u64 deadline_ns) { frontend_pace(deadline_ns); }
+
+static u32 window_audio_wanted(void* ctx) {
+    WindowHost* host = (WindowHost*)ctx;
+    return frontend_audio_wanted(host->frontend);
+}
+
+static void window_after_field(void* ctx) {
+    WindowHost* host = (WindowHost*)ctx;
+    frontend_capture(host->frontend);
+}
+
 static int window_worker(void* data) {
-    WindowWorker* worker = (WindowWorker*)data;
-    Machine* machine = worker->machine;
-    Frontend* frontend = worker->frontend;
-
-    while (frontend_running(frontend)) {
-        if (machine->spu_clock == SpuClock::Host) {
-            u32 wanted = frontend_audio_wanted(frontend);
-            if (wanted > 0) {
-                machine_audio_sync(machine, wanted);
-            }
-        }
-
-        u64 frame_start = frontend_now_ns();
-        do {
-            if (worker->debug) {
-                if (!frontend_running(frontend)) {
-                    return 0;
-                }
-                if (!debug_server_should_step(worker->debug)) {
-                    continue;
-                }
-            }
-            u64 cycles = worker->precise ? machine_step(machine)
-                                         : machine_run(machine, 4'000'000, true);
-            if (worker->debug) {
-                debug_server_after_step(worker->debug);
-            }
-            tty_poll_bios(&worker->tty, &machine->cpu);
-            if (sideload_step(machine, worker->sideload, cycles, &worker->boot_budget,
-                              worker->debug, worker->break_at_entry) == SideloadStep::Failed) {
-                worker->ok = false;
-                frontend_fail(frontend);
-                return 1;
-            }
-            if (!worker->precise) {
-                ack_watch(machine, worker->sideload);
-            }
-        } while (!machine->gpu.frame_ready);
-
-        machine->gpu.frame_ready = false;
-        worker->fields++;
-        flush_tty(&worker->tty);
-        maybe_dump_tags(machine, worker->tag_dump);
-        frontend_capture(frontend);
-        frontend_pace(frame_start + gpu_field_duration_ns(&machine->gpu));
+    WindowHost* host = (WindowHost*)data;
+    host->result = session_run(*host->config);
+    if (!host->result.ok) {
+        frontend_fail(host->frontend);
+        return 1;
     }
     return 0;
 }
 
 static int run(Machine* machine, bool headless, bool no_audio, bool audio_stats, bool precise,
                u32 scale, Arena* persistent, Sideload sideload, HostInput* host_input,
-               TagDump* tag_dump, DebugServer* debug, bool break_at_entry) {
-    Tty tty{};
-    u64 boot_budget = SIDELOAD_BOOT_BUDGET;
-    bool use_precise = precise || debug != nullptr;
+               Str tag_dump_path, u32 tag_dump_field, DebugServer* debug, bool break_at_entry) {
+    SessionConfig config{};
+    config.machine = machine;
+    config.debug = debug;
+    config.exe_data = sideload.exe_data;
+    config.sideload_pending = sideload.pending;
+    config.precise = precise;
+    config.break_at_entry = break_at_entry;
+    config.tag_dump_path = tag_dump_path;
+    config.tag_dump_field = tag_dump_field;
 
     if (headless) {
-        // The scheduled run stops at the BIOS TTY call sites, so the poller
-        // sees every write without single-stepping the whole boot.
-        for (;;) {
-            if (debug && !debug_server_should_step(debug)) {
-                continue;
-            }
-            u64 cycles = use_precise ? machine_step(machine)
-                                     : machine_run(machine, 4'000'000, false);
-            if (debug) {
-                debug_server_after_step(debug);
-            }
-            tty_poll_bios(&tty, &machine->cpu);
-            flush_tty(&tty);
-            if (machine->gpu.frame_ready) {
-                machine->gpu.frame_ready = false;
-                maybe_dump_tags(machine, tag_dump);
-            }
-            if (sideload_step(machine, &sideload, cycles, &boot_budget, debug, break_at_entry) ==
-                SideloadStep::Failed) {
-                return 1;
-            }
-            if (!use_precise) {
-                ack_watch(machine, &sideload);
-            }
-        }
+        config.host.should_continue = null_should_continue;
+        config.host.flush_chunks = true;
+        SessionResult result = session_run(config);
+        return result.ok ? 0 : 1;
     }
 
     Frontend* frontend =
@@ -487,17 +339,18 @@ static int run(Machine* machine, bool headless, bool no_audio, bool audio_stats,
     // field loop. Headless and --no-audio runs keep the deterministic clock.
     machine_set_spu_clock(machine, host_input->sink.queued ? SpuClock::Host : SpuClock::Cycle);
 
-    WindowWorker worker{};
-    worker.machine = machine;
-    worker.frontend = frontend;
-    worker.sideload = &sideload;
-    worker.tag_dump = tag_dump;
-    worker.boot_budget = boot_budget;
-    worker.precise = use_precise;
-    worker.break_at_entry = break_at_entry;
-    worker.debug = debug;
+    WindowHost host{};
+    host.frontend = frontend;
+    host.config = &config;
+    config.host.ctx = &host;
+    config.host.should_continue = window_should_continue;
+    config.host.stop_on_frame = true;
+    config.host.now_ns = window_now_ns;
+    config.host.pace = window_pace;
+    config.host.audio_wanted = window_audio_wanted;
+    config.host.after_field = window_after_field;
 
-    if (!frontend_start_worker(frontend, window_worker, &worker)) {
+    if (!frontend_start_worker(frontend, window_worker, &host)) {
         std::println(stderr, "could not start the emulation worker");
         frontend_destroy(frontend);
         host_input->frontend = nullptr;
@@ -526,11 +379,11 @@ static int run(Machine* machine, bool headless, bool no_audio, bool audio_stats,
                      "video={} field_ms={:.2f} frames={} fps={:.1f}",
                      wall, emulated, wall > 0.0 ? emulated / wall : 0.0,
                      machine->spu_clock == SpuClock::Host ? "host" : "cycle",
-                     pal ? "PAL" : "NTSC", field_ms, worker.fields,
-                     wall > 0.0 ? (f64)worker.fields / wall : 0.0);
+                     pal ? "PAL" : "NTSC", field_ms, host.result.fields,
+                     wall > 0.0 ? (f64)host.result.fields / wall : 0.0);
     }
     host_input->frontend = nullptr;
-    return worker.ok ? 0 : 1;
+    return host.result.ok ? 0 : 1;
 }
 
 static bool load_bios(Arena* persistent, Str path, Str* bios_data) {
@@ -647,10 +500,6 @@ int main(int argc, char** argv) {
     }
     DEFER(debug_server_destroy(debug));
 
-    TagDump tag_dump{};
-    tag_dump.path = options.tag_dump;
-    tag_dump.field = options.trace_field;
-
     if (options.trace_gpu.len > 0) {
         char* path = str_to_cstr(persistent, options.trace_gpu);
         machine->gpu.trace_file = std::fopen(path, "w");
@@ -689,7 +538,7 @@ int main(int argc, char** argv) {
         if (sideload.pending) {
             std::println("EXE {} sideloads after BIOS boot", options.exe);
         } else {
-            if (!apply_sideload(machine, sideload.exe_data, debug, options.break_at_entry)) {
+            if (!session_apply_sideload(machine, sideload.exe_data, debug, options.break_at_entry)) {
                 return 1;
             }
         }
@@ -713,7 +562,7 @@ int main(int argc, char** argv) {
 
     int result =
         run(machine, options.headless, options.no_audio, options.audio_stats, options.precise,
-            options.scale, persistent, sideload, &host_input, &tag_dump, debug,
+            options.scale, persistent, sideload, &host_input, options.tag_dump, options.trace_field, debug,
             options.break_at_entry);
     machine->trace_dev = nullptr;
     return result;
