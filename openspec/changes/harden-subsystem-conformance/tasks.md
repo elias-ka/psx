@@ -48,27 +48,27 @@
 
 ## 3. GPU: upload state, mask, status, GP1 decode, lines
 
-- [ ] 3.1 Clear `copy_active` and the copy index on GP1(01)
+- [x] 3.1 Clear `copy_active` and the copy index on GP1(01)
   (`src/v2/gpu.cpp`; `ps1_docs/gpu/display-control-commands-gp1.md`). Verify
   with a `gpu_test_runner` case that starts an `0xA0` upload, aborts it, and
   then draws a polygon.
-- [ ] 3.2 Route `0xA0` and `0x80` writes through a shared pixel writer that
+- [x] 3.2 Route `0xA0` and `0x80` writes through a shared pixel writer that
   applies set-mask and check-mask per halfword, leaving `0x02` unaffected
   (`src/v2/gpu.cpp`; `ps1_docs/gpu/rendering-attributes.md`). Verify with a
   `gpu_test_runner` masked-copy case.
-- [ ] 3.3 Report IDLE/WFEP/DREQ correctly while an upload waits for image data
+- [x] 3.3 Report IDLE/WFEP/DREQ correctly while an upload waits for image data
   (`src/v2/gpu.cpp`; `ps1_docs/gpu/status-register.md`). Verify by reading
   GPUSTAT through `psx2_dbg` during a paced upload and with a
   `gpu_test_runner` status case.
-- [ ] 3.4 Decode the full GP1 command byte, ignore `40h..FFh` except the
+- [x] 3.4 Decode the full GP1 command byte, ignore `40h..FFh` except the
   `50h/90h/D0h` info alias, and leave state untouched (`src/v2/gpu.cpp`).
   Verify that `GP1(40h)` and `GP1(C0h)` no longer reset the GPU in
   `psx2_dbg`.
-- [ ] 3.5 Blend line and polyline commands when their semi-transparency bit is
+- [x] 3.5 Blend line and polyline commands when their semi-transparency bit is
   set (`src/v2/gpu.cpp`, `src/v2/raster.cpp`;
   `ps1_docs/gpu/render-line-commands.md`). Verify with a golden-image line
   case.
-- [ ] 3.6 Build `psx2`, `psx2_dbg`, and `psx2_test`; run the GPU runner and
+- [x] 3.6 Build `psx2`, `psx2_dbg`, and `psx2_test`; run the GPU runner and
   `ctest --test-dir out/build/x64-windows -R psx2 --output-on-failure`.
 
 ## 4. CD-ROM and disc

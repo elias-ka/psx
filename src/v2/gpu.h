@@ -57,6 +57,7 @@ struct Gpu {
     // GP0 0x40-0x5F line/polyline stream.
     bool line_active;
     bool line_gouraud;
+    bool line_semi;
     bool line_expect_color;
     bool line_has_prev;
     u32 line_prev_x;

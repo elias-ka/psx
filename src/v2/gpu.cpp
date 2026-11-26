@@ -103,12 +103,14 @@ static void gpu_clear_state(Gpu* gpu) {
 
 // ps1_docs/gpu/status-register.md
 static bool gpu_packet_pending(Gpu const* gpu) {
-    return gpu->gp0_param_needed != 0 || gpu->line_active || gpu->copy_active;
+    return gpu->gp0_param_needed != 0 || gpu->line_active;
 }
 
 static void gpu_update_ready(Gpu* gpu) {
+    // During an upload the FIFO is empty and the GPU is waiting for image data:
+    // WFEP reads one, IDLE reads zero, and DREQ follows the DMA direction.
     bool wfep = !gpu_packet_pending(gpu);
-    bool idle = wfep && !gpu->read_active;
+    bool idle = wfep && !gpu->read_active && !gpu->copy_active;
     u32 status = gpu->status & ~((1u << 25) | (1u << 26) | (1u << 28));
     if (wfep) {
         status |= 1u << 28;
@@ -282,6 +284,20 @@ static void vram_put(Gpu* gpu, u32 x, u32 y, u16 color) {
     }
 }
 
+// CPU-to-VRAM and VRAM-to-VRAM transfers honour the mask bit per halfword;
+// fills use the raw writer because they ignore the mask.
+// ps1_docs/gpu/rendering-attributes.md
+static void vram_put_transfer(Gpu* gpu, u32 x, u32 y, u16 color) {
+    iz index = (iz)(y & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH + (x & (GPU_VRAM_WIDTH - 1));
+    if (gpu->mask_check && (gpu->vram[index] & 0x8000) != 0) {
+        return;
+    }
+    if (gpu->mask_set) {
+        color |= 0x8000;
+    }
+    vram_put(gpu, x, y, color);
+}
+
 static void fill_rect(Gpu* gpu, u32 x, u32 y, u32 w, u32 h, u16 color) {
     // ps1_docs/gpu/memory-transfer-commands.md
     x &= 0x3F0;
@@ -324,7 +340,7 @@ static void copy_word(Gpu* gpu, u32 word) {
         u32 px = gpu->copy_x + (gpu->copy_index % gpu->copy_w);
         u32 py = gpu->copy_y + (gpu->copy_index / gpu->copy_w);
         u16 color = (u16)(i == 0 ? word : (word >> 16));
-        vram_put(gpu, px, py, color);
+        vram_put_transfer(gpu, px, py, color);
         gpu->copy_index++;
     }
 
@@ -347,7 +363,7 @@ static void vram_copy(Gpu* gpu) {
     for (u32 y = 0; y < h; y++) {
         for (u32 x = 0; x < w; x++) {
             u16 color = gpu->vram[(iz)((sy + y) & 0x1FF) * GPU_VRAM_WIDTH + ((sx + x) & 0x3FF)];
-            vram_put(gpu, dx + x, dy + y, color);
+            vram_put_transfer(gpu, dx + x, dy + y, color);
         }
     }
 }
@@ -543,14 +559,15 @@ static void apply_draw_state(Gpu* gpu, u32 opcode) {
 }
 
 static void draw_line_segment(Gpu* gpu, s32 x0, s32 y0, s32 x1, s32 y1, u32 color0,
-                               u32 color1, bool gouraud) {
+                               u32 color1, bool gouraud, bool semi) {
     RasterState state{};
     make_raster_state(gpu, &state);
-    raster_draw_line(gpu->vram, &state, x0, y0, x1, y1, color0, color1, gouraud);
+    raster_draw_line(gpu->vram, &state, x0, y0, x1, y1, color0, color1, gouraud, semi);
 }
 
 static void decode_line(Gpu* gpu, u8 opcode) {
     bool gouraud = (opcode & 0x10) != 0;
+    bool semi = (opcode & 0x02) != 0;
     u32 color0 = gpu->gp0_command & 0xFFFFFF;
     u32 xy0 = gpu->gp0_params[0];
     s32 x0 = sign_extend_11(xy0 & 0xFFFF);
@@ -564,7 +581,7 @@ static void decode_line(Gpu* gpu, u8 opcode) {
     u32 xy1 = gpu->gp0_params[p];
     s32 x1 = sign_extend_11(xy1 & 0xFFFF);
     s32 y1 = sign_extend_11(xy1 >> 16);
-    draw_line_segment(gpu, x0, y0, x1, y1, color0, color1, gouraud);
+    draw_line_segment(gpu, x0, y0, x1, y1, color0, color1, gouraud, semi);
 }
 
 static void gp0_finalize(Gpu* gpu) {
@@ -635,6 +652,7 @@ static void gp0_start(Gpu* gpu, u32 word) {
     if (code == 2 && (opcode & 0x08)) {
         gpu->line_active = true;
         gpu->line_gouraud = (opcode & 0x10) != 0;
+        gpu->line_semi = (opcode & 0x02) != 0;
         gpu->line_expect_color = false;
         gpu->line_has_prev = false;
         gpu->line_color = word & 0xFFFFFF;
@@ -670,7 +688,8 @@ static void line_word(Gpu* gpu, u32 word) {
                           (word & 0xFFFF0000u) | (word & 0xFFFFu)};
         trace_command(gpu, gpu->line_gouraud ? 0x50 : 0x40, segment, 2);
         draw_line_segment(gpu, (s32)gpu->line_prev_x, (s32)gpu->line_prev_y, x, y,
-                          gpu->line_prev_color, gpu->line_color, gpu->line_gouraud);
+                          gpu->line_prev_color, gpu->line_color, gpu->line_gouraud,
+                          gpu->line_semi);
     }
     gpu->line_prev_x = (u32)x;
     gpu->line_prev_y = (u32)y;
@@ -779,6 +798,10 @@ static void gp1_write_command(Gpu* gpu, u32 command, u32 param) {
         gpu->gp0_param_count = 0;
         gpu->gp0_param_needed = 0;
         gpu->line_active = false;
+        // The command buffer reset also ends a cut-short CPU-to-VRAM upload.
+        // ps1_docs/gpu/display-control-commands-gp1.md
+        gpu->copy_active = false;
+        gpu->copy_index = 0;
         gpu_abort_read(gpu);
         break;
     case 0x02:
@@ -822,9 +845,18 @@ static void gp1_write_command(Gpu* gpu, u32 command, u32 param) {
 }
 
 static void gp1_write(Gpu* gpu, u32 word) {
-    u32 command = (word >> 24) & 0x3F;
-    if ((command & 0x30u) == 0x10u) {
+    u32 command = (word >> 24) & 0xFF;
+    if (command >= 0x10 && command <= 0x1F) {
         gp1_read_info(gpu, word);
+        return;
+    }
+    // 50h/90h/D0h are the only documented mirrors of the info command.
+    if (command == 0x50 || command == 0x90 || command == 0xD0) {
+        gp1_read_info(gpu, word);
+        return;
+    }
+    // 09h-0Fh and 40h-FFh are not soft resets or draw-state commands.
+    if (command > 0x08) {
         return;
     }
     gp1_write_command(gpu, command, word & 0xFFFFFF);

@@ -108,3 +108,44 @@ position capture was not produced in this session.
 `ctest --test-dir out/build/x64-windows -R psx2 --output-on-failure`:
 `100% tests passed` (16/16), including all three SPU suites.
 
+## 3. GPU
+
+All checks were driven through `psx2_dbg` writes to `1F801810`/`1F801814` and
+`vram rect` reads.
+
+### Task 3.1: GP1(01) aborts an upload
+
+After `GP0(A0)` with a 16x16 size, `GP1(01)`, then `GP0(02)` fill red, the
+pixels at `(0,0)` read 31 (`001Fh`), so the fill executed instead of being
+eaten as upload data.
+
+### Task 3.2: mask on transfers
+
+With set-mask enabled, a one-pixel `GP0(A0)` upload read back `801Fh`
+(bit 15 set). With check-mask enabled, a second upload over that pixel was
+skipped and the pixel stayed `801Fh`.
+
+### Task 3.3: status during an upload
+
+With `GP1(04)` direction 2 and a 16x16 `GP0(A0)` waiting for data, GPUSTAT read
+`52802000h`: DMD=2, WFEP=1, DREQ=1, IDLE=0.
+
+### Task 3.4: GP1 decode
+
+`GP0(E5)` set the draw offset to `(5,0)`. `GP1(10h,05h)` + GPUREAD returned
+`00000005h`; writing `GP1(40h)` and repeating the query still returned
+`00000005h`, so the command no longer aliases to a soft reset.
+
+### Task 3.5: semi-transparent line
+
+A blue `GP0(02)` fill followed by `GP0(42)` red line from `(0,0)` to `(15,0)`
+produced `3C01h` at `(0,0)` instead of opaque red `001Fh`. The value matches
+mode 0 blending with the dither offset at `(0,0)`.
+
+### Task 3.6: group regression
+
+`psx2_base` and `psx2_gpu` pass, and the full
+`ctest --test-dir out/build/x64-windows -R psx2 --output-on-failure` reports
+`100% tests passed` (16/16).
+
+

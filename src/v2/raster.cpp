@@ -682,7 +682,7 @@ static void draw_rect(u16* vram, RasterState const* state, RasterPrim const* pri
 static s32 abs_s32(s32 value) { return value < 0 ? -value : value; }
 
 void raster_draw_line(u16* vram, RasterState const* state, s32 x0, s32 y0, s32 x1, s32 y1,
-                      u32 color0, u32 color1, bool gouraud) {
+                      u32 color0, u32 color1, bool gouraud, bool semi) {
     if (!vram || !state) {
         return;
     }
@@ -712,6 +712,7 @@ void raster_draw_line(u16* vram, RasterState const* state, s32 x0, s32 y0, s32 x
     s32 g1 = (s32)((color1 >> 8) & 0xFF);
     s32 b1 = (s32)((color1 >> 16) & 0xFF);
     bool dither = (state->tpage & (1u << 9)) != 0;
+    u32 semi_mode = (state->tpage >> 5) & 3;
 
     s32 step_x = x0 < x1 ? 1 : -1;
     s32 step_y = y0 < y1 ? 1 : -1;
@@ -735,6 +736,9 @@ void raster_draw_line(u16* vram, RasterState const* state, s32 x0, s32 y0, s32 x
             if (!(state->mask_check != 0 && (dst[0] & 0x8000) != 0)) {
                 u16 color = (u16)(((u32)r >> 3) | (((u32)g >> 3) << 5) |
                                   (((u32)b >> 3) << 10));
+                if (semi) {
+                    color = blend_semi(dst[0], color, semi_mode);
+                }
                 if (state->mask_set != 0) {
                     color |= 0x8000;
                 }
