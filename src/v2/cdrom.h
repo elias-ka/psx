@@ -15,6 +15,9 @@ enum : u32 {
     CDROM_DATA_SIZE = DISC_DATA_WINDOW_SIZE,
     CDROM_RESPONSE_QUEUE = 8,
     CDROM_DRIVE_QUEUE = 4,
+    // 18 portions x 4 blocks x 2 nibbles x 28 samples is the mono maximum;
+    // the stereo buffer is half that.
+    CDROM_XA_FRAME_CAPACITY = 4032,
     CDROM_SECTOR_CYCLES = 451584, // 33.8688 MHz / 75 sectors per second
     CDROM_SEEK_CYCLES = 30000,
     CDROM_PROMOTE_CYCLES = 2000,
@@ -158,6 +161,16 @@ struct Cdrom {
     u8 cdda_sector[DISC_SECTOR_SIZE];
 
     bool trace;
+    // XA-ADPCM decode buffer, filled per real-time sector and resampled on the
+    // SPU's 44.1 kHz pulls. ps1_docs/cdr/cdromformat.md, XA Audio ADPCM.
+    s16 xa_left[CDROM_XA_FRAME_CAPACITY];
+    s16 xa_right[CDROM_XA_FRAME_CAPACITY];
+    s32 xa_old[2];
+    s32 xa_older[2];
+    u32 xa_frames;
+    u32 xa_phase;
+    u32 xa_step;
+    bool xa_active;
 };
 
 void cdrom_init(Cdrom* cdrom, Disc const* disc, ConsoleRegion region);

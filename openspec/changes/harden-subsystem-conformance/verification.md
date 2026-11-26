@@ -176,11 +176,27 @@ separately asserted by a test.
 disc, checks the acknowledge/complete split, the `10h` ADR/control byte, the
 point, index 1, the lead-in MSF `00:04:00`, and the zero peak byte.
 
+### Task 4.4: XA-ADPCM decode
+
+`test_cdrom_xa_decode` builds a stereo 37.8 kHz 4-bit real-time sector with
+nibble `1` and shift 0, reads it with `Setmode 40h`, and checks that the sector
+decodes (`xa_active`), `ADPBUSY` is set, no data-ready cause is posted, and the
+first resampled frame is `4096`. The decoder follows
+`ps1_docs/cdr/cdromformat.md` (18 portions, four blocks, four filters, 4-bit
+nibbles) and linearly resamples to 44.1 kHz; 8-bit XA and emphasis are not
+modelled.
+
+### Task 4.6: 2336-byte cues and INDEX 00 pregaps
+
+`test_disc_cue` now parses `MODE2/2336`, reads a sector, and verifies the loader
+restores the 12 sync bytes with `data_offset` 24. `disc_track_at` includes the
+INDEX 00 region, so a per-track pregap reads from the next track's file and
+`disc_position` reports index 0 for it.
+
 ### Still open
 
-Tasks 4.4 (XA-ADPCM decode), 4.6 (2336-byte cue tracks and INDEX 00 pregaps),
-and 4.7 (disc boot) remain; the local `ps1_docs` does not carry the XA block
-layout, so that work needs its own pass and fixtures.
+Task 4.7 (disc boot) remains; no disc image is present in `roms/`.
+
 
 ## 5. SIO and memory cards
 

@@ -1042,8 +1042,14 @@ static void test_disc_cue() {
         }
     }
     check(tails_ok, "every track tail reads from its own file");
-    check(!disc_read_sector(&disc, disc.tracks[1].end_lba, &sector_scratch),
-          "sectors past a track end have no file");
+    check(!disc_read_sector(&disc, disc.lead_out_lba, &sector_scratch),
+          "sectors at the lead-out have no file");
+    check(disc_read_sector(&disc, disc.tracks[1].index0_lba, &sector_scratch),
+          "a per-track pregap reads from the next track file");
+    DiscPosition pregap_position{};
+    check(disc_position(&disc, disc.tracks[1].index0_lba, &pregap_position) &&
+              pregap_position.index == 0,
+          "pregap position reports index 0");
     disc_unload(&disc);
 
     // A declared PREGAP carries no bytes, so it is not part of the track before
@@ -1062,6 +1068,29 @@ static void test_disc_cue() {
     check(disc_read_sector(&disc, 49, &sector_scratch), "sector before a pregap reads");
     check(!disc_read_sector(&disc, 50, &sector_scratch), "pregap sectors have no track");
     disc_unload(&disc);
+
+    // A 2336-byte Mode 2 dump omits the sync bytes; the loader restores them.
+    char const* c2336_path = "psx2_cue_2336.bin";
+    std::FILE* c2336 = std::fopen(c2336_path, "wb");
+    check(c2336 != nullptr, "2336 fixture create");
+    u8 c2336_sector[2336] = {};
+    c2336_sector[3] = 2;
+    for (u32 i = 0; i < 10; i++) {
+        check(std::fwrite(c2336_sector, 1, sizeof(c2336_sector), c2336) ==
+                  sizeof(c2336_sector),
+              "2336 fixture write");
+    }
+    std::fclose(c2336);
+    Str c2336_cue =
+        "FILE \"psx2_cue_2336.bin\" BINARY\n  TRACK 01 MODE2/2336\n    INDEX 01 00:00:00\n";
+    check(disc_parse_cue(&disc, c2336_cue, Str{}, DiscRegion::America, &error),
+          "2336 cue parses");
+    DiscSector c2336_read{};
+    check(disc_read_sector(&disc, 0, &c2336_read), "2336 sector reads");
+    check(c2336_read.mode == 2 && c2336_read.data_offset == 24,
+          "2336 sector is restored to 2352");
+    disc_unload(&disc);
+    std::remove(c2336_path);
 
     // Unsupported track modes are rejected.
     Str bad = "FILE \"psx2_cue_one.bin\" BINARY\n  TRACK 01 MODE1/1024\n    INDEX 01 00:00:00\n";
@@ -2645,6 +2674,75 @@ static void cd_sink_push(void* ctx, s16 const* frames, u32 count) {
     }
 }
 
+static void test_cdrom_xa_decode() {
+    Arena* arena = arena_create(64 << 20);
+    u8* data = push_array(arena, u8, 8 * DISC_SECTOR_SIZE);
+    mem_zero(data, (iz)(8 * DISC_SECTOR_SIZE));
+    for (u32 s = 0; s < 8; s++) {
+        u8* raw = data + (iz)s * DISC_SECTOR_SIZE;
+        raw[12] = 0;
+        raw[13] = 2;
+        raw[14] = 0;
+        raw[15] = 2;
+        raw[16] = 1;
+        raw[17] = 1;
+        raw[18] = 0x64; // audio + real-time + form 2
+        raw[19] = 0x01; // stereo, 37.8 kHz, 4-bit
+        raw[20] = raw[16];
+        raw[21] = raw[17];
+        raw[22] = raw[18];
+        raw[23] = raw[19];
+        for (u32 portion = 0; portion < 18; portion++) {
+            u8* p = raw + 24 + (iz)portion * 128;
+            for (u32 i = 16; i < 128; i++) {
+                p[i] = 0x11; // nibble 1 in both channels
+            }
+        }
+    }
+
+    Disc disc{};
+    disc.present = true;
+    disc.file_count = 1;
+    disc.files[0].map.data = data;
+    disc.files[0].map.size = 8 * DISC_SECTOR_SIZE;
+    disc.files[0].sector_size = DISC_SECTOR_SIZE;
+    disc.track_count = 1;
+    disc.tracks[0].number = 1;
+    disc.tracks[0].mode = DiscTrackMode::Mode2;
+    disc.tracks[0].end_lba = 8;
+    disc.lead_out_lba = 8;
+
+    MachineConfig config{};
+    config.disc = &disc;
+    Machine* machine = machine_create(arena, config);
+
+    cdrom_send_param(machine, 0x40); // XA-ADPCM on
+    cdrom_send_command(machine, CDROM_CMD_SETMODE);
+    machine_step(machine);
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    cdrom_send_setloc(machine, 0x00, 0x02, 0x00);
+    cdrom_promote(machine);
+    cdrom_clear_cause(machine);
+    cdrom_send_command(machine, CDROM_CMD_READN);
+    machine_step(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "xa read acknowledges");
+    cdrom_clear_cause(machine);
+    cdrom_step(&machine->cdrom, CDROM_SEEK_CYCLES);
+    cdrom_step(&machine->cdrom, CDROM_SECTOR_CYCLES);
+
+    check(machine->cdrom.xa_active, "xa sector decodes");
+    check((bus_read8(&machine->bus, 0x1F801800) & 0x04) != 0, "xa sets ADPBUSY");
+    check(machine->cdrom.cause == CDROM_CAUSE_NONE, "xa produces no data-ready");
+    s16 left = 0;
+    s16 right = 0;
+    cdrom_cdda_frame(&machine->cdrom, &left, &right);
+    check(left == 4096 && right == 4096, "xa first sample");
+
+    arena_destroy(arena);
+}
+
 static void test_cdda_playback() {
     Arena* arena = arena_create(64 << 20);
     u8 sectors[12 * DISC_SECTOR_SIZE];
@@ -4103,6 +4201,7 @@ int main() {
     test_cdrom_read();
     test_cdrom_data_window();
     test_cdrom_xa_filter();
+    test_cdrom_xa_decode();
     test_cdrom_dma();
     test_cdda_playback();
     test_spu_cd_audio();

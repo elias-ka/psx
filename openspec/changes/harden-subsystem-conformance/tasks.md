@@ -84,7 +84,7 @@
   acknowledge, and make `GetlocP` describe the newest decoded sector
   (`src/v2/cdrom.cpp`). Verify with `psx2_test` location cases and a two-ReadN
   trace.
-- [ ] 4.4 Decode real-time XA-ADPCM into the CD audio source, honour
+- [x] 4.4 Decode real-time XA-ADPCM into the CD audio source, honour
   `Setfilter`, and set `HSTS` bit 2 (`src/v2/cdrom.cpp`;
   `ps1_docs/cdr/cdromdrive.md`, "Playing XA-ADPCM Sectors"). Verify with a
   `--trace-cd` run of a filtered XA stream and a WAV capture that is no longer
@@ -92,7 +92,7 @@
 - [x] 4.5 Implement `GetQ` with the ten Q bytes and peak byte
   (`src/v2/cdrom.cpp`). Verify with a `psx2_test` GetQ case using a synthesised
   Q payload.
-- [ ] 4.6 Accept `MODE2/2336` cue tracks and address INDEX 00 pregaps
+- [x] 4.6 Accept `MODE2/2336` cue tracks and address INDEX 00 pregaps
   (`src/v2/disc.cpp`; `ps1_docs/cdr/cdromfileformats/diskimages.md`). Verify
   with a 2336 cue fixture and a pregap read that returns the next track's
   index 0.

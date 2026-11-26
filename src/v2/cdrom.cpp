@@ -77,6 +77,9 @@ static u8 cdrom_hsts(Cdrom const* cdrom) {
     if (cdrom->result_read < cdrom->result_count) {
         value |= 0x20; // RSLRRDY
     }
+    if (cdrom->xa_active) {
+        value |= 0x04; // ADPBUSY
+    }
     if (cdrom->data_request) {
         value |= 0x40; // DRQSTS
     }
@@ -428,6 +431,7 @@ static void cdrom_seek_complete(Cdrom* cdrom) {
         cdrom->playing = true;
         cdrom->cdda_frame = 0;
         cdrom->sector_timer = 0;
+        cdrom->xa_active = false;
         cdrom->stat = (u8)((cdrom->stat & ~(CDROM_STAT_SEEKING | CDROM_STAT_READING)) |
                            CDROM_STAT_PLAYING | CDROM_STAT_MOTOR);
         return;
@@ -440,6 +444,7 @@ static void cdrom_seek_complete(Cdrom* cdrom) {
         cdrom->reading = true;
         cdrom->sector_timer =
             (cdrom->mode & 0x80u) != 0 ? CDROM_SECTOR_CYCLES / 2 : CDROM_SECTOR_CYCLES;
+        cdrom->xa_active = false;
         cdrom->stat |= CDROM_STAT_READING;
         return;
     }
@@ -717,6 +722,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->reading = false;
         cdrom->playing = false;
         cdrom->read_after_seek = false;
+        cdrom->xa_active = false;
         cdrom->sector_timer = 0;
         cdrom->stat =
             (u8)((cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
@@ -734,6 +740,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->read_after_seek = false;
         cdrom->play_after_seek = false;
         cdrom->setloc_pending = false;
+        cdrom->xa_active = false;
         cdrom->position_valid = false;
         cdrom->motor_on = false;
         cdrom->sector_timer = 0;
@@ -761,6 +768,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->play_after_seek = false;
         cdrom->setloc_pending = false;
         cdrom->position_valid = false;
+        cdrom->xa_active = false;
         cdrom->sector_timer = 0;
         cdrom->stat = 0;
         cdrom->position_lba = 0;
@@ -853,6 +861,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->position_valid = false;
         cdrom->motor_on = true;
         cdrom->mode = 0x20;
+        cdrom->xa_active = false;
         cdrom->stat = (u8)((cdrom->stat &
                             ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
                            CDROM_STAT_MOTOR);
@@ -939,6 +948,115 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
 // Decodes the sector at the current position. Real-time XA sectors are
 // consumed without host delivery, per ps1_docs/cdr/cdromdrive.md
 // ("Data/ADPCM Sector Filtering/Delivery").
+// ps1_docs/cdr/cdromformat.md, XA Audio ADPCM. Only four filters and 4-bit
+// samples are modelled; 8-bit XA is left silent until a title needs it.
+static s16 cdda_clamp(s32 value);
+static constexpr s32 XA_POS_TABLE[4] = {0, 60, 115, 98};
+static constexpr s32 XA_NEG_TABLE[4] = {0, 0, -52, -55};
+
+static void xa_decode_block(Cdrom* cdrom, u8 const* portion, u32 block, u32 nibble,
+                            s16* out, u32 at, u32 state) {
+    u8 const header = portion[4 + block * 2 + nibble];
+    u32 shift_field = header & 0x0Fu;
+    if (shift_field > 12u) {
+        shift_field = 9u;
+    }
+    u32 const shift = 12u - shift_field;
+    u32 const filter = (header >> 4) & 3u;
+    s32 const f0 = XA_POS_TABLE[filter];
+    s32 const f1 = XA_NEG_TABLE[filter];
+    s32 old = cdrom->xa_old[state];
+    s32 older = cdrom->xa_older[state];
+
+    for (u32 j = 0; j < 28; j++) {
+        u8 const byte = portion[16 + block + j * 4];
+        s32 t = (s32)((byte >> (nibble * 4)) & 0x0Fu);
+        if (t >= 8) {
+            t -= 16;
+        }
+        s32 s = (t << shift) + ((old * f0 + older * f1 + 32) / 64);
+        if (s > 0x7FFF) {
+            s = 0x7FFF;
+        } else if (s < -0x8000) {
+            s = -0x8000;
+        }
+        out[at + j] = (s16)s;
+        older = old;
+        old = s;
+    }
+    cdrom->xa_old[state] = old;
+    cdrom->xa_older[state] = older;
+}
+
+static void cdrom_xa_decode(Cdrom* cdrom, DiscSector const* sector) {
+    cdrom->xa_active = false;
+    cdrom->xa_phase = 0;
+
+    u8 const ci = sector->raw[19];
+    bool const stereo = (ci & 0x01u) != 0;
+    bool const half_rate = (ci & 0x04u) != 0;
+    bool const eight_bit = (ci & 0x10u) != 0;
+    if (eight_bit) {
+        return;
+    }
+
+    u32 count = 0;
+    u8 const* data = sector->raw + 24;
+    for (u32 portion = 0; portion < 18; portion++) {
+        u8 const* p = data + portion * 128;
+        for (u32 block = 0; block < 4; block++) {
+            if (stereo) {
+                xa_decode_block(cdrom, p, block, 0, cdrom->xa_left, count, 0);
+                xa_decode_block(cdrom, p, block, 1, cdrom->xa_right, count, 1);
+                count += 28;
+            } else {
+                xa_decode_block(cdrom, p, block, 0, cdrom->xa_left, count, 0);
+                mem_copy(cdrom->xa_right + count, cdrom->xa_left + count,
+                         (iz)(28 * sizeof(s16)));
+                count += 28;
+                xa_decode_block(cdrom, p, block, 1, cdrom->xa_left, count, 0);
+                mem_copy(cdrom->xa_right + count, cdrom->xa_left + count,
+                         (iz)(28 * sizeof(s16)));
+                count += 28;
+            }
+        }
+    }
+
+    if (count == 0 || count > CDROM_XA_FRAME_CAPACITY) {
+        return;
+    }
+    u32 const rate = half_rate ? 18900u : 37800u;
+    cdrom->xa_step = (u32)(((u64)44100u << 16) / rate);
+    cdrom->xa_frames = count;
+    cdrom->xa_active = true;
+}
+
+static void cdrom_xa_frame(Cdrom* cdrom, s16* left, s16* right) {
+    u32 const index = cdrom->xa_phase >> 16;
+    if (index >= cdrom->xa_frames) {
+        cdrom->xa_active = false;
+        return;
+    }
+    u32 const next = index + 1u < cdrom->xa_frames ? index + 1u : index;
+    s32 const frac = (s32)(cdrom->xa_phase & 0xFFFFu);
+    s32 const l0 = cdrom->xa_left[index];
+    s32 const r0 = cdrom->xa_right[index];
+    s32 const l1 = cdrom->xa_left[next];
+    s32 const r1 = cdrom->xa_right[next];
+    s32 const l = l0 + (((l1 - l0) * frac) >> 16);
+    s32 const r = r0 + (((r1 - r0) * frac) >> 16);
+    if (!cdrom->cdda_muted) {
+        s32 const out_l = (s32)l * (s32)cdrom->atv[0] + (s32)r * (s32)cdrom->atv[3];
+        s32 const out_r = (s32)r * (s32)cdrom->atv[2] + (s32)l * (s32)cdrom->atv[1];
+        *left = cdda_clamp(out_l >> 7);
+        *right = cdda_clamp(out_r >> 7);
+    }
+    cdrom->xa_phase += cdrom->xa_step;
+    if ((cdrom->xa_phase >> 16) >= cdrom->xa_frames) {
+        cdrom->xa_active = false;
+    }
+}
+
 static void cdrom_deliver_sector(Cdrom* cdrom) {
     if (cdrom->position_lba >= cdrom->disc.lead_out_lba) {
         cdrom->reading = false;
@@ -959,15 +1077,27 @@ static void cdrom_deliver_sector(Cdrom* cdrom) {
 
     bool realtime_audio = sector.mode == 2 && (sector.submode & 0x04u) != 0 &&
                           (sector.submode & 0x40u) != 0;
+    bool const filter_match =
+        (cdrom->mode & 0x08u) == 0 ||
+        (sector.raw[16] == cdrom->filter_file && sector.raw[17] == cdrom->filter_channel);
+    bool const xa_enabled = (cdrom->mode & 0x40u) != 0;
     bool drop = false;
-    if (realtime_audio) {
-        if ((cdrom->mode & 0x40u) != 0) {
-            drop = true;
-        } else if ((cdrom->mode & 0x08u) != 0 &&
-                   (sector.raw[16] != cdrom->filter_file ||
-                    sector.raw[17] != cdrom->filter_channel)) {
-            drop = true;
+
+    if (realtime_audio && xa_enabled) {
+        if (filter_match) {
+            // Real-time XA is decoded into the CD audio path and produces no
+            // data-ready cause. ps1_docs/cdr/cdromdrive.md
+            cdrom_xa_decode(cdrom, &sector);
+            cdrom->last_data_lba = cdrom->position_lba;
+            cdrom->position_lba++;
+            if (cdrom->trace) {
+                std::println(stderr, "[cd] sector {} xa", cdrom->last_data_lba);
+            }
+            return;
         }
+        drop = true;
+    } else if (realtime_audio && !filter_match) {
+        drop = true;
     }
 
     cdrom->last_data_lba = cdrom->position_lba;
@@ -1019,6 +1149,9 @@ void cdrom_cdda_frame(Cdrom* cdrom, s16* left, s16* right) {
     *left = 0;
     *right = 0;
     if (!cdrom->playing) {
+        if (cdrom->xa_active) {
+            cdrom_xa_frame(cdrom, left, right);
+        }
         return;
     }
 

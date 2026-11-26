@@ -164,6 +164,11 @@ static bool parse_track_mode(Str text, DiscTrackMode* mode, u32* sector_size) {
         *sector_size = DISC_SECTOR_SIZE;
         return true;
     }
+    if (str_equal_fold(text, "MODE2/2336")) {
+        *mode = DiscTrackMode::Mode2;
+        *sector_size = 2336;
+        return true;
+    }
     if (str_equal_fold(text, "MODE1/2048")) {
         *mode = DiscTrackMode::Mode1;
         *sector_size = DISC_USER_DATA_SIZE;
@@ -591,7 +596,8 @@ Str disc_title(Disc const* disc) {
 iz disc_track_at(Disc const* disc, u32 lba) {
     CHECK(disc);
     for (iz i = 0; i < disc->track_count; i++) {
-        if (lba >= disc->tracks[i].start_lba && lba < disc->tracks[i].end_lba) {
+        // INDEX 00 (the pregap) belongs to the track that follows it.
+        if (lba >= disc->tracks[i].index0_lba && lba < disc->tracks[i].end_lba) {
             return i;
         }
     }
@@ -611,8 +617,14 @@ bool disc_read_sector(Disc const* disc, u32 lba, DiscSector* out) {
     DiscTrack const* track = &disc->tracks[index];
     DiscFile const* file = &disc->files[track->file_index];
     u32 sector_size = file->sector_size;
-    u64 offset = (u64)track->file_offset + (u64)(lba - track->start_lba) * sector_size;
-    if (sector_size == 0 || offset + sector_size > file->map.size) {
+    if (sector_size == 0) {
+        return false;
+    }
+    // INDEX 00 sectors sit before INDEX 01 in the same file; a negative delta
+    // walks back into the pregap. ps1_docs/cdr/cdromdrive.md, Subchannel Q.
+    s64 const delta = (s64)lba - (s64)track->start_lba;
+    s64 const offset = (s64)track->file_offset + delta * (s64)sector_size;
+    if (offset < 0 || (u64)offset + sector_size > file->map.size) {
         return false;
     }
 
@@ -645,6 +657,21 @@ bool disc_read_sector(Disc const* disc, u32 lba, DiscSector* out) {
         out->data_length = DISC_USER_DATA_SIZE;
         out->mode = (u8)track->mode;
         out->submode = 0;
+        return true;
+    }
+
+    if (sector_size == 2336) {
+        // A 2336-byte Mode 2 dump omits the 12 sync bytes. Restore them and let
+        // the header/subheader at raw[12] carry the mode and submode.
+        out->raw[0] = 0x00;
+        mem_set(out->raw + 1, 0xFF, 10);
+        out->raw[11] = 0x00;
+        mem_copy(out->raw + 12, source, 2336);
+        out->mode = out->raw[15];
+        out->data_offset = 24;
+        out->submode = out->mode == 2 ? out->raw[18] : 0;
+        out->data_length =
+            (out->mode == 2 && (out->submode & 0x20) != 0) ? 2324 : DISC_USER_DATA_SIZE;
         return true;
     }
 
