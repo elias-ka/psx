@@ -148,4 +148,39 @@ mode 0 blending with the dither offset at `(0,0)`.
 `ctest --test-dir out/build/x64-windows -R psx2 --output-on-failure` reports
 `100% tests passed` (16/16).
 
+## 4. CD-ROM (partial)
+
+### Task 4.1: Play uses the pending Setloc and seeks
+
+`test_cdda_playback` now asserts the Play acknowledge reports seeking, that
+`cdrom_step(CDROM_SEEK_CYCLES)` completes the seek and starts playing, and that
+`Play` with no track after `Setloc 00:02:11` starts at LBA 11.
+
+### Task 4.2: CDDA is Setmode bit 0
+
+`test_cdrom_command_edges` now proves that `Setmode 80h` alone leaves audio
+reads failing with `40h`, while `Setmode 01h` lets the read proceed.
+
+### Task 4.3: read continuation and location
+
+`test_cdrom_command_edges` completes the implicit ReadN seek, sends a second
+`ReadN` with no new `Setloc`, and asserts the drive stays reading without a new
+seek. `GetlocL` now uses `position_lba` when no sector has been decoded and
+rejects an explicit seek; `GetlocP` uses the newest decoded sector and rejects
+a spun-down drive. The `GetlocL`-after-ReadN-ACK path is implemented but not
+separately asserted by a test.
+
+### Task 4.5: GetQ
+
+`test_cdrom_command_edges` sends `GetQ` for ADR=1, point=02h on a two-track
+disc, checks the acknowledge/complete split, the `10h` ADR/control byte, the
+point, index 1, the lead-in MSF `00:04:00`, and the zero peak byte.
+
+### Still open
+
+Tasks 4.4 (XA-ADPCM decode), 4.6 (2336-byte cue tracks and INDEX 00 pregaps),
+and 4.7 (disc boot) remain; the local `ps1_docs` does not carry the XA block
+layout, so that work needs its own pass and fixtures.
+
+
 

@@ -73,14 +73,14 @@
 
 ## 4. CD-ROM and disc
 
-- [ ] 4.1 Make `Play` use the pending `Setloc`/current position, enter a seek
+- [x] 4.1 Make `Play` use the pending `Setloc`/current position, enter a seek
   phase, and report seeking before playing (`src/v2/cdrom.cpp`;
   `ps1_docs/cdr/cdromdrive.md`, Play/SeekP). Verify with `psx2_test` CD-ROM
   cases and a `--trace-cd` run of `Setloc`+`Play` from mid-track.
-- [ ] 4.2 Test CDDA with `Setmode` bit 0 instead of bit 7 and update
+- [x] 4.2 Test CDDA with `Setmode` bit 0 instead of bit 7 and update
   `test_cdrom_command_edges` (`src/v2/cdrom.cpp`). Verify a 1x/2x matrix where
   only bit 0 enables audio reads.
-- [ ] 4.3 Continue a read without a new `Setloc`, fix `GetlocL` after a ReadN
+- [x] 4.3 Continue a read without a new `Setloc`, fix `GetlocL` after a ReadN
   acknowledge, and make `GetlocP` describe the newest decoded sector
   (`src/v2/cdrom.cpp`). Verify with `psx2_test` location cases and a two-ReadN
   trace.
@@ -89,7 +89,7 @@
   `ps1_docs/cdr/cdromdrive.md`, "Playing XA-ADPCM Sectors"). Verify with a
   `--trace-cd` run of a filtered XA stream and a WAV capture that is no longer
   silent.
-- [ ] 4.5 Implement `GetQ` with the ten Q bytes and peak byte
+- [x] 4.5 Implement `GetQ` with the ten Q bytes and peak byte
   (`src/v2/cdrom.cpp`). Verify with a `psx2_test` GetQ case using a synthesised
   Q payload.
 - [ ] 4.6 Accept `MODE2/2336` cue tracks and address INDEX 00 pregaps

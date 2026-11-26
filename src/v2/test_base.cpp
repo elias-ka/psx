@@ -2158,7 +2158,24 @@ static void test_cdrom_command_edges() {
     cdrom_clear_cause(machine);
     machine_step(machine);
 
+    // Double speed (bit 7) alone must not enable audio reads.
     cdrom_send_param(machine, 0x80);
+    cdrom_send_command(machine, CDROM_CMD_SETMODE);
+    machine_step(machine);
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    cdrom_send_command(machine, CDROM_CMD_READN);
+    machine_step(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ERROR, "double speed does not enable cdda");
+    check(cdrom_result(machine) == (u8)(machine->cdrom.stat | CDROM_STAT_ERROR),
+          "double-speed read error status");
+    check(cdrom_result(machine) == 0x40, "double-speed read error byte 40h");
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    // CDDA is Setmode bit 0.
+    cdrom_send_param(machine, 0x01);
     cdrom_send_command(machine, CDROM_CMD_SETMODE);
     machine_step(machine);
     cdrom_clear_cause(machine);
@@ -2181,6 +2198,36 @@ static void test_cdrom_command_edges() {
     check(cdrom_result(machine) == 0x20, "motoron error byte during a read");
     check(machine->cdrom.seeking && machine->cdrom.read_after_seek,
           "motoron does not stop the read");
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    // Complete the implicit seek, then a Read without a new Setloc continues.
+    cdrom_step(&machine->cdrom, CDROM_SEEK_CYCLES);
+    check(machine->cdrom.reading && !machine->cdrom.seeking, "implicit seek completes");
+    cdrom_send_command(machine, CDROM_CMD_READN);
+    machine_step(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "read acknowledges while active");
+    check(!machine->cdrom.seeking && machine->cdrom.reading,
+          "read continues without a new setloc");
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    // GetQ returns the Lead-In SubQ for a point.
+    cdrom_send_param(machine, 0x01); // ADR=1
+    cdrom_send_param(machine, 0x02); // point = track 2
+    cdrom_send_command(machine, CDROM_CMD_GETQ);
+    machine_step(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "getq acknowledges");
+    cdrom_clear_cause(machine);
+    cdrom_promote(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_COMPLETE, "getq completes");
+    u8 q[11];
+    for (u32 i = 0; i < 11; i++) {
+        q[i] = cdrom_result(machine);
+    }
+    check(q[0] == 0x10 && q[1] == 0x02 && q[2] == 0x01, "getq adr and point");
+    check(q[7] == 0x00 && q[8] == 0x04 && q[9] == 0x00, "getq lead-in msf");
+    check(q[10] == 0, "getq peak");
     cdrom_clear_cause(machine);
     machine_step(machine);
 
@@ -2653,10 +2700,12 @@ static void test_cdda_playback() {
     cdrom_send_command(machine, CDROM_CMD_PLAY);
     cdrom_send_param(machine, 0x02); // track 2
     cdrom_promote(machine);
+    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "play acknowledges");
+    check(machine->cdrom.seeking, "play seeks before playing");
+    cdrom_clear_cause(machine);
+    cdrom_step(&machine->cdrom, CDROM_SEEK_CYCLES);
     check(machine->cdrom.playing, "cdda playback starts");
     check((machine->cdrom.stat & CDROM_STAT_PLAYING) != 0, "cdda reports playing");
-    check(machine->cdrom.cause == CDROM_CAUSE_ACK, "play acknowledges");
-    cdrom_clear_cause(machine);
 
     s16 left = 0;
     s16 right = 0;
@@ -2698,10 +2747,16 @@ static void test_cdda_playback() {
     check(machine->cdrom.cause == CDROM_CAUSE_END, "auto-pause reports the end");
     cdrom_clear_cause(machine);
 
-    cdrom_send_command(machine, CDROM_CMD_PLAY);
-    cdrom_send_param(machine, 0x02);
+    cdrom_send_setloc(machine, 0x00, 0x02, 0x11);
     cdrom_promote(machine);
     cdrom_clear_cause(machine);
+    cdrom_send_command(machine, CDROM_CMD_PLAY);
+    cdrom_promote(machine);
+    check(machine->cdrom.seeking, "play without a track uses the setloc seek");
+    cdrom_clear_cause(machine);
+    cdrom_step(&machine->cdrom, CDROM_SEEK_CYCLES);
+    check(machine->cdrom.playing && machine->cdrom.position_lba == 11,
+          "play starts at the pending setloc position");
     cdrom_send_command(machine, CDROM_CMD_PAUSE);
     cdrom_promote(machine);
     check(!machine->cdrom.playing, "pause stops cdda playback");

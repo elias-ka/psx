@@ -49,7 +49,7 @@ static constexpr CdromCommandInfo CDROM_COMMANDS[0x1F] = {
     {"GetID", 0, 0, CDROM_PICKUP_NORMAL},              // 1Ah
     {"ReadS", 0, 0, CDROM_PICKUP_NORMAL},              // 1Bh
     {"Reset", 0, 0, CDROM_PICKUP_NORMAL},              // 1Ch
-    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},              // 1Dh GetQ
+    {"GetQ", 2, 2, CDROM_PICKUP_NORMAL},               // 1Dh
     {"ReadTOC", 0, 0, CDROM_PICKUP_NORMAL},            // 1Eh
 };
 
@@ -417,6 +417,22 @@ static void cdrom_seek_complete(Cdrom* cdrom) {
     cdrom->position_lba = cdrom->target_lba;
     cdrom->position_valid = true;
 
+    if (cdrom->play_after_seek) {
+        // Play's implicit seek: no completion cause, just start playback.
+        cdrom->play_after_seek = false;
+        iz track = disc_track_at(&cdrom->disc, cdrom->target_lba);
+        if (track >= 0) {
+            cdrom->cdda_end_lba = cdrom->disc.tracks[track].end_lba;
+        }
+        cdrom->reading = false;
+        cdrom->playing = true;
+        cdrom->cdda_frame = 0;
+        cdrom->sector_timer = 0;
+        cdrom->stat = (u8)((cdrom->stat & ~(CDROM_STAT_SEEKING | CDROM_STAT_READING)) |
+                           CDROM_STAT_PLAYING | CDROM_STAT_MOTOR);
+        return;
+    }
+
     if (cdrom->read_after_seek) {
         // ReadN/ReadS seek implicitly and produce no completion cause: the
         // first data-ready follows the seek.
@@ -455,6 +471,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
             break;
         }
         cdrom->target_lba = lba;
+        cdrom->setloc_pending = true;
         u8 stat = cdrom->stat;
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
         break;
@@ -469,35 +486,58 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
             track_number = disc_from_bcd(params[0]);
         }
 
-        iz track_index = -1;
+        iz start_track = -1;
+        u32 start_lba = 0;
+        bool have_start = false;
+
         if (track_number != 0) {
             for (iz i = 0; i < cdrom->disc.track_count; i++) {
                 if (cdrom->disc.tracks[i].number == track_number) {
-                    track_index = i;
+                    start_track = i;
                     break;
                 }
             }
+            if (start_track < 0) {
+                // Parameters above the last track restart the current track.
+                if (cdrom->position_valid) {
+                    start_track = disc_track_at(&cdrom->disc, cdrom->position_lba);
+                }
+            }
+            if (start_track >= 0) {
+                start_lba = cdrom->disc.tracks[start_track].start_lba;
+                have_start = true;
+            }
+        } else if (cdrom->setloc_pending) {
+            start_lba = cdrom->target_lba;
+            start_track = disc_track_at(&cdrom->disc, start_lba);
+            have_start = true;
         } else if (cdrom->position_valid) {
-            track_index = disc_track_at(&cdrom->disc, cdrom->position_lba);
+            start_lba = cdrom->position_lba;
+            start_track = disc_track_at(&cdrom->disc, start_lba);
+            have_start = true;
         }
 
-        if (track_index < 0 ||
-            cdrom->disc.tracks[track_index].mode != DiscTrackMode::Audio) {
+        if (!have_start || start_track < 0 ||
+            cdrom->disc.tracks[start_track].mode != DiscTrackMode::Audio) {
             cdrom_error(cdrom, cdrom->stat, 0x10);
             break;
         }
 
+        // Play seeks like SeekP, then starts playback at the seeked location.
+        // ps1_docs/cdr/cdromdrive.md, Play/SeekP
+        cdrom->setloc_pending = false;
         cdrom->reading = false;
-        cdrom->seeking = false;
+        cdrom->playing = false;
+        cdrom->seeking = true;
         cdrom->read_after_seek = false;
+        cdrom->play_after_seek = true;
+        cdrom->motor_on = true;
+        cdrom->target_lba = start_lba;
+        cdrom->seek_timer = CDROM_SEEK_CYCLES;
         cdrom->sector_timer = 0;
-        cdrom->playing = true;
-        cdrom->position_lba = cdrom->disc.tracks[track_index].start_lba;
-        cdrom->cdda_end_lba = cdrom->disc.tracks[track_index].end_lba;
-        cdrom->cdda_frame = 0;
-        cdrom->position_valid = true;
-        cdrom->stat = (u8)((cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_SEEKING)) |
-                           CDROM_STAT_PLAYING | CDROM_STAT_MOTOR);
+        cdrom->stat = (u8)((cdrom->stat &
+                            ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
+                           CDROM_STAT_SEEKING | CDROM_STAT_MOTOR);
         u8 stat = cdrom->stat;
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
         break;
@@ -512,6 +552,9 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->playing = false;
         cdrom->seeking = true;
         cdrom->read_after_seek = false;
+        cdrom->play_after_seek = false;
+        cdrom->setloc_pending = false;
+        cdrom->motor_on = true;
         cdrom->seek_timer = CDROM_SEEK_CYCLES;
         cdrom->position_lba = cdrom->target_lba;
         cdrom->stat = (u8)((cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_PLAYING)) |
@@ -521,11 +564,14 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         break;
     }
     case CDROM_CMD_GETLOCL: {
-        if (!cdrom->position_valid) {
+        bool explicit_seek = cdrom->seeking && !cdrom->read_after_seek;
+        if (!cdrom->position_valid || explicit_seek) {
             cdrom_error(cdrom, cdrom->stat, 0x80);
             break;
         }
-        u32 lba = cdrom->reading ? cdrom->last_data_lba : cdrom->position_lba;
+        u32 lba = (cdrom->reading && cdrom->last_data_lba != 0xFFFFFFFFu)
+                      ? cdrom->last_data_lba
+                      : cdrom->position_lba;
         DiscSector sector{};
         if (!disc_read_sector(&cdrom->disc, lba, &sector) || sector.mode == 0) {
             cdrom_error(cdrom, cdrom->stat, 0x80);
@@ -538,8 +584,15 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         break;
     }
     case CDROM_CMD_GETLOCP: {
+        if (!cdrom->position_valid || !cdrom->motor_on) {
+            cdrom_error(cdrom, cdrom->stat, 0x80);
+            break;
+        }
+        u32 lba = (cdrom->reading && cdrom->last_data_lba != 0xFFFFFFFFu)
+                      ? cdrom->last_data_lba
+                      : cdrom->position_lba;
         DiscPosition position{};
-        if (!disc_position(&cdrom->disc, cdrom->position_lba, &position)) {
+        if (!disc_position(&cdrom->disc, lba, &position)) {
             cdrom_error(cdrom, cdrom->stat, 0x80);
             break;
         }
@@ -595,20 +648,36 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
     }
     case CDROM_CMD_READN:
     case CDROM_CMD_READS: {
-        // Audio sectors need CDDA enabled in Setmode.
+        // Audio sectors need CDDA enabled in Setmode bit 0.
         // ps1_docs/cdr/cdromdrive.md, Read Commands.
-        if ((cdrom->mode & 0x80u) == 0) {
-            iz track = disc_track_at(&cdrom->disc, cdrom->target_lba);
+        if ((cdrom->mode & 0x01u) == 0) {
+            u32 check_lba = cdrom->setloc_pending ? cdrom->target_lba : cdrom->position_lba;
+            iz track = disc_track_at(&cdrom->disc, check_lba);
             if (track >= 0 &&
                 cdrom->disc.tracks[track].mode == DiscTrackMode::Audio) {
                 cdrom_error(cdrom, cdrom->stat, 0x40);
                 break;
             }
         }
+
+        // Without an unprocessed Setloc, an active read keeps delivering.
+        if (cdrom->reading && !cdrom->setloc_pending) {
+            u8 stat = cdrom->stat;
+            cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
+            break;
+        }
+
+        if (!cdrom->setloc_pending && cdrom->position_valid) {
+            // Resume from the current/pause position.
+            cdrom->target_lba = cdrom->position_lba;
+        }
+        cdrom->setloc_pending = false;
         cdrom->playing = false;
         cdrom->reading = false;
         cdrom->seeking = true;
         cdrom->read_after_seek = true;
+        cdrom->play_after_seek = false;
+        cdrom->motor_on = true;
         cdrom->seek_timer = CDROM_SEEK_CYCLES;
         cdrom->stat = (u8)((cdrom->stat &
                             ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
@@ -663,6 +732,8 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->playing = false;
         cdrom->seeking = false;
         cdrom->read_after_seek = false;
+        cdrom->play_after_seek = false;
+        cdrom->setloc_pending = false;
         cdrom->position_valid = false;
         cdrom->motor_on = false;
         cdrom->sector_timer = 0;
@@ -687,6 +758,8 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->playing = false;
         cdrom->seeking = false;
         cdrom->read_after_seek = false;
+        cdrom->play_after_seek = false;
+        cdrom->setloc_pending = false;
         cdrom->position_valid = false;
         cdrom->sector_timer = 0;
         cdrom->stat = 0;
@@ -703,6 +776,8 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->playing = false;
         cdrom->seeking = false;
         cdrom->read_after_seek = false;
+        cdrom->play_after_seek = false;
+        cdrom->setloc_pending = false;
         cdrom->sector_timer = 0;
         cdrom->stat =
             (u8)((cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
@@ -773,6 +848,8 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->playing = false;
         cdrom->seeking = false;
         cdrom->read_after_seek = false;
+        cdrom->play_after_seek = false;
+        cdrom->setloc_pending = false;
         cdrom->position_valid = false;
         cdrom->motor_on = true;
         cdrom->mode = 0x20;
@@ -783,6 +860,55 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         u8 complete_stat = cdrom->stat;
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &ack_stat, 1);
         cdrom_push_response(cdrom, CDROM_CAUSE_COMPLETE, &complete_stat, 1);
+        break;
+    }
+    case CDROM_CMD_GETQ: {
+        u8 adr = (u8)(params[0] & 0x0Fu);
+        u8 point = params[1];
+        if (!cdrom->motor_on) {
+            cdrom_error(cdrom, cdrom->stat, 0x80);
+            break;
+        }
+        if (adr != 1) {
+            cdrom_error(cdrom, cdrom->stat, 0x10);
+            break;
+        }
+
+        u32 lba = 0;
+        u8 control = 0;
+        if (point == 0xA2) {
+            lba = cdrom->disc.lead_out_lba;
+        } else {
+            u8 number = disc_from_bcd(point);
+            iz track = -1;
+            for (iz i = 0; i < cdrom->disc.track_count; i++) {
+                if (cdrom->disc.tracks[i].number == number) {
+                    track = i;
+                    break;
+                }
+            }
+            if (track < 0) {
+                cdrom_error(cdrom, cdrom->stat, 0x10);
+                break;
+            }
+            lba = cdrom->disc.tracks[track].start_lba;
+            control = cdrom->disc.tracks[track].mode == DiscTrackMode::Audio ? 0 : 4;
+        }
+
+        DiscMsf msf = disc_lba_to_msf(lba);
+        u8 response[11] = {};
+        response[0] = (u8)((adr << 4) | control);
+        response[1] = point;
+        response[2] = 0x01;
+        // In the Lead-In the relative position is zero and bytes 7..9 carry the
+        // point's absolute address. ps1_docs/cdr/cdromdrive.md, Subchannel Q.
+        response[7] = msf.minute;
+        response[8] = msf.second;
+        response[9] = msf.frame;
+        response[10] = 0; // peak LSB
+        u8 stat = cdrom->stat;
+        cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
+        cdrom_push_response(cdrom, CDROM_CAUSE_COMPLETE, response, 11);
         break;
     }
     default: {

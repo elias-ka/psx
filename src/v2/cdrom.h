@@ -57,6 +57,7 @@ enum : u8 {
     CDROM_CMD_GETID = 0x1A,
     CDROM_CMD_READS = 0x1B,
     CDROM_CMD_RESET = 0x1C,
+    CDROM_CMD_GETQ = 0x1D,
     CDROM_CMD_READTOC = 0x1E,
 };
 
@@ -144,6 +145,8 @@ struct Cdrom {
     bool motor_on;
     bool position_valid;
     bool read_after_seek;
+    bool play_after_seek;
+    bool setloc_pending;
     // An Init completion is still queued; a further Init is dropped until it is
     // delivered. ps1_docs/cdr/cdromdrive.md, Init.
     bool init_pending;

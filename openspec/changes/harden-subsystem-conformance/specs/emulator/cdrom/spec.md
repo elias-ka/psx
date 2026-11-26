@@ -60,12 +60,11 @@ enable audio reads.
 
 ### Requirement: Location commands report the position and sector header
 
-`GetlocL` SHALL return the current data sector's 4-byte header followed by its
-4-byte subheader, or the invalid-data error when the current sector is not a
-data sector. `GetlocP` SHALL return track, index, relative MSF, and absolute MSF
-for the newest decoded sector, all in BCD. After a read command's acknowledge,
-`GetlocL` SHALL report the target sector. Both commands SHALL fail with error
-byte `80h` while the drive is spun down or seeking.
+`GetlocL` SHALL return the current data sector's header and subheader, or the
+invalid-data error. `GetlocP` SHALL return BCD track, index, relative MSF, and
+absolute MSF for the newest decoded sector. `GetlocL` SHALL report the target
+after a read acknowledge and fail with `80h` when spun down or during an
+explicit seek; `GetlocP` SHALL fail only when spun down.
 
 #### Scenario: After a seek into a data track
 
