@@ -6,7 +6,6 @@
 #include <print>
 
 enum : u32 {
-    DMA_CHANNEL_REG_MASK = 0xFu,
     DMA_CHCR_DIRECTION = 1u << 0,
     DMA_CHCR_STEP = 1u << 1,
     DMA_CHCR_SYNC_SHIFT = 9,
@@ -63,7 +62,12 @@ u32 dma_read(Dma* dma, u32 offset, u32 width) {
 
     if (offset < DMA_DPCR_OFFSET) {
         u32 channel = offset / DMA_CHANNEL_STRIDE;
-        u32 reg = offset & DMA_CHANNEL_REG_MASK;
+        // CHCR at +8h is mirrored at +Ch. ps1_docs/system/memorymap.md,
+        // ps1_docs/system/unpredictablethings.md (DMAx.CTRL/MIRR).
+        u32 reg = offset & 0xCu;
+        if (reg == 0xC) {
+            reg = 0x8;
+        }
         if (channel < DMA_CHANNEL_COUNT) {
             DmaChannel* ch = &dma->channel[channel];
             if (reg == 0x0) {
@@ -90,7 +94,10 @@ bool dma_write(Dma* dma, u32 offset, u32 value, u32 width) {
 
     if (offset < DMA_DPCR_OFFSET) {
         u32 channel = offset / DMA_CHANNEL_STRIDE;
-        u32 reg = offset & DMA_CHANNEL_REG_MASK;
+        u32 reg = offset & 0xCu;
+        if (reg == 0xC) {
+            reg = 0x8;
+        }
         if (channel >= DMA_CHANNEL_COUNT) {
             return false;
         }
@@ -126,7 +133,9 @@ bool dma_write(Dma* dma, u32 offset, u32 value, u32 width) {
     }
 
     if (offset == DMA_DPCR_OFFSET) {
-        dma->control = value & 0x7FFFFFFFu;
+        // ps1_docs/system/dmachannels.md: all 32 bits read back, including the
+        // no-effect bit 31.
+        dma->control = value;
         return false;
     }
 
@@ -308,8 +317,10 @@ static void dma_run_gpu_block(Machine* machine, bool to_device, bool update_madr
         addr = (addr + step) & 0x00FFFFFFu;
     }
 
-    if (update_madr) {
+    if (update_madr && !bus_error) {
+        // SyncMode 1 consumes the block count as it transfers.
         ch->madr = addr;
+        ch->bcr &= 0xFFFFu;
     }
     dma_finish_channel(machine, DMA_CHANNEL_GPU, bus_error,
                        word_count > 0xFFFFFFFFull ? 0xFFFFFFFFu : (u32)word_count);
@@ -440,7 +451,11 @@ static void dma_run_cdrom(Machine* machine) {
         addr = (addr + 4u) & 0x00FFFFFFu;
         words++;
     }
-    ch->madr = addr;
+    // SyncMode 0 leaves MADR and BCR as written; SyncMode 1 walks them.
+    if (sync == 1 && !bus_error) {
+        ch->madr = addr;
+        ch->bcr &= 0xFFFFu;
+    }
     if (machine->cdrom.trace) {
         std::println(stderr, "[cd] dma {} words -> {:08x}", words, addr);
     }
@@ -512,7 +527,10 @@ static void dma_run_spu(Machine* machine) {
         addr = (addr + 4u) & 0x00FFFFFFu;
         words++;
     }
-    ch->madr = addr;
+    if (sync == 1 && !bus_error) {
+        ch->madr = addr;
+        ch->bcr &= 0xFFFFu;
+    }
 
     dma->pending_mask &= ~(1u << DMA_CHANNEL_SPU);
     dma->delay_channel = DMA_CHANNEL_SPU;
@@ -579,8 +597,9 @@ static void dma_run_mdec(Machine* machine, bool to_device) {
         words++;
     }
 
-    if (sync == 1) {
+    if (sync == 1 && !bus_error) {
         ch->madr = addr;
+        ch->bcr &= 0xFFFFu;
     }
     dma_finish_channel(machine, channel, bus_error, words);
 }
