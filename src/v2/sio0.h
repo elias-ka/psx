@@ -38,9 +38,9 @@ enum : u32 {
 };
 
 // The address byte selects the device; the reply is exchanged in the same
-// service pass and the controller interrupt follows a few steps later.
-inline constexpr u8 SIO0_IRQ_STEPS_PAD = 5;
-inline constexpr u8 SIO0_IRQ_STEPS_CARD = 3;
+// service pass and the controller interrupt follows a cycle window later.
+// ps1_docs/sio/serialinterfacessio.md and controller request timing.
+inline constexpr u32 SIO0_TRANSFER_CYCLES = 1500;
 
 struct Pad {
     u16 buttons; // active low, sampled when the address byte matches
@@ -70,7 +70,7 @@ struct Sio0 {
     bool ack;        // STAT.7, live /ACK input
     bool rx_pending; // STAT.1
     u8 rx;
-    u8 irq_steps;    // steps until the ACK interrupt is requested
+    u32 irq_wait_cycles; // cycles until the ACK interrupt is requested
 
     PadInputFn pad_input;
     void* pad_input_ctx;

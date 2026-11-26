@@ -381,8 +381,24 @@ keeps a filtered trace inside the 16 KiB response limit.
 4. `pad` shows both ports, buttons, phase, and ACK state.
 5. `memcard` shows both card protocol states and directory data.
 6. A stalled pad or card packet: `fields sio0` shows `irq`, `ack`,
-   `rx_pending`, `rx`, and `irq_steps`. The live register view is
+   `rx_pending`, `rx`, and `irq_wait_cycles`. The live register view is
    `read 0x1F801044 2` (`STAT`: RX ready, `/ACK`, IRQ).
+
+### The BIOS card/pad init loop
+
+The shell waits in the routine at `0xBFC09144` for one word in
+`0xA001B9D0..0xA001B9E0` to become `1`. A pad that never answers leaves the
+loop spinning, and the game later draws "PLEASE INSERT A STANDARD SONY
+PLAYSTATION CONTROLLER".
+
+1. `bp add 0xBFC09144`, then `run --max-cycles 600000000 --max-frames 1000`.
+2. `read 0xA001B9D0 24` — the scan table; a `1` releases the loop.
+3. `fields sio0` — `irq_wait_cycles` counts down from about 1500 after an
+   acknowledged byte; `irq` stays set until `CTRL.4`.
+4. `bp add 0x80004950` — the BIOS pad-probe timeout. If it hits, the controller
+   request arrived too early and was cleared by the stale acknowledge, or the
+   pad never replied.
+
 
 ## Limits
 

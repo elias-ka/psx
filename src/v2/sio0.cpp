@@ -73,7 +73,7 @@ void sio0_reset(Sio0* sio0) {
     sio0->ack = false;
     sio0->rx_pending = false;
     sio0->rx = 0xFF;
-    sio0->irq_steps = 0;
+    sio0->irq_wait_cycles = 0;
     sio0->active = Sio0Device::None;
 
     // Inserted devices and the card image survive a machine reset.
@@ -170,7 +170,7 @@ static void sio0_exchange(Sio0* sio0, u8 byte) {
         pad_receive(&port->pad, byte, buttons);
         sio0->ack = port->pad.ack;
         if (sio0->ack) {
-            sio0->irq_steps = SIO0_IRQ_STEPS_PAD;
+            sio0->irq_wait_cycles = SIO0_TRANSFER_CYCLES;
         }
         if (!sio0->ack) {
             sio0->active = Sio0Device::None;
@@ -188,7 +188,7 @@ static void sio0_exchange(Sio0* sio0, u8 byte) {
         memory_card_receive(&port->card, byte);
         sio0->ack = port->card.ack;
         if (sio0->ack) {
-            sio0->irq_steps = SIO0_IRQ_STEPS_CARD;
+            sio0->irq_wait_cycles = SIO0_TRANSFER_CYCLES;
         }
         if (!sio0->ack) {
             sio0->active = Sio0Device::None;
@@ -252,11 +252,15 @@ void sio0_write(Sio0* sio0, u32 offset, u32 value, u32 width) {
 
 bool sio0_step(Sio0* sio0, u32 cycles) {
     DCHECK(sio0);
-    (void)cycles;
 
-    if (sio0->irq_steps > 0) {
-        sio0->irq_steps--;
-        if (sio0->irq_steps == 0) {
+    // The controller request is raised about 1500 cycles after the byte, so
+    // the kernel's stale-IRQ acknowledge (~400 cycles) cannot clear it.
+    // ps1_docs/sio/serialinterfacessio.md
+    if (sio0->irq_wait_cycles > 0) {
+        if (sio0->irq_wait_cycles > cycles) {
+            sio0->irq_wait_cycles -= cycles;
+        } else {
+            sio0->irq_wait_cycles = 0;
             sio0->irq = true;
             sio0->ack = false;
         }

@@ -74,6 +74,17 @@ guest-only, record the compatibility limitation and pause for a scope decision.
 Any trace uses the existing bounded ring in `DebugServer`; the card model stays
 in the `Machine` arena.
 
+### The controller request window is 1500 cycles
+
+The old five-step/three-step request landed about 20 cycles after the byte, so
+the kernel's stale acknowledge at ~400 cycles cleared it and nothing re-raised
+it. `sio0` now counts `SIO0_TRANSFER_CYCLES` (1500) from each acknowledged byte
+and raises the request when the countdown reaches zero. `CTRL.4` clears only a
+request that is already raised; it does not cancel a pending countdown. This is
+the fix the status note pointed at and matches `complete-sio0-pad-card` section
+3. Verified by the Rayman pad probe (`0x80004950` never hit) and the language
+select screen.
+
 ## Risks / Trade-offs
 
 - **The loop is pad init, not card init** -> The caller trace and status-writer
