@@ -133,15 +133,15 @@
 
 ## 7. Cleanup, low-severity items, and spec reconciliation
 
-- [ ] 7.1 Fix the low GPU items: clear the GP1(10) info latch on a VRAM read,
+- [x] 7.1 Fix the low GPU items: clear the GP1(10) info latch on a VRAM read,
   honour the read width on GPUREAD, latch GP1(09), gate writes on DFE in 480i,
   and buffer a partial odd-width upload row (`src/v2/gpu.cpp`,
   `src/v2/raster.cpp`). Verify with `gpu_test_runner` and `psx2_test`.
-- [ ] 7.2 Fix the low CD items: Play report packets, `GetlocP` one-sector
+- [x] 7.2 Fix the low CD items: Play report packets, `GetlocP` one-sector
   offset, stopped-motor/seek location errors, CHPRST keeping the motor, and the
   ISO mode hint (`src/v2/cdrom.cpp`, `src/v2/disc.cpp`). Verify with `psx2_test`
   and a `--trace-cd` run.
-- [ ] 7.3 Fix the low CPU/GTE/MDEC items: CAUSE software interrupt lines,
+- [x] 7.3 Fix the low CPU/GTE/MDEC items: CAUSE software interrupt lines,
   TAR/BT, GTE MTC2 landing and MAC0 truncation, and MDEC status bit 30
   (`src/v2/cpu.cpp`, `src/v2/gte.cpp`, `src/v2/mdec.cpp`). Verify with
   `psx2_test_cpu --manifest roms/tests/cpu_tests.txt cop` and the GTE manifest.
@@ -150,7 +150,7 @@
   spec so the audit's "missing" list is answered.
 - [x] 7.5 Add the amidog binaries to `roms/tests/cpu_tests.txt` and verify
   `psx2_test_cpu --manifest roms/tests/cpu_tests.txt` runs them.
-- [ ] 7.6 Reconcile the remaining spec/doc conflicts found by the audit (SPU
+- [x] 7.6 Reconcile the remaining spec/doc conflicts found by the audit (SPU
   disabled-vs-CD wording, GPU bit 13/Y2/bit 31, CD GetID/RESULT/partial
   acknowledge, bus expansion rows) as small follow-up spec edits, and record
   each decision.

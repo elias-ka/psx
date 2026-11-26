@@ -283,9 +283,59 @@ Writes remain discarded.
 ### Task 6.2: boot independence
 
 The BIOS boots to the sideloaded `cop.exe` with the inert expansion regions
-(`psx2_test_cpu ... cop` passes). No disc image is present in `roms/`, so a full
-disc-boot trace was not repeated here; the archived `complete-cdrom`
-verification covers that path.
+(`psx2_test_cpu ... cop` passes). The disc-boot path is covered by the Rayman
+run in task 4.7.
+
+## 7. Cleanup and low-severity items
+
+### Task 7.1: low GPU items
+
+`GPUREAD` applies the access width, a VRAM read clears the GP1(10) info latch,
+GP1(09) is latched, GP0(E1) DFE=0 skips rows whose parity matches GPUSTAT.31 in
+480i, and an odd-width upload row holds the halfword that starts the next row
+until the next word or GP1(01). `psx2_test_gpu --manifest
+roms/tests/gpu_tests.txt` and `psx2_test` pass; the full ctest run is 16/16.
+
+### Task 7.2: low CD items
+
+`Play` emits the Setmode bit 2 report packet (status, track, index, absolute MSF,
+peak) every ten sectors, `GetlocP` reports the head sector during a read and
+fails only while spun down, `GetlocL` also checks the motor, a CHPRST resets the
+decoder registers and buffers without stopping the motor or an active read, and
+a plain `.iso` loads as a Mode 1 track. New cases: `test_cdrom_play_report`,
+the mid-read `GetlocP` check, the CHPRST motor/position check, and the ISO mode
+assertion. CD tests pass inside `psx2_test`; a full `--trace-cd` session is not
+needed for these state-only paths.
+
+### Task 7.3: low CPU/GTE/MDEC items
+
+CAUSE bits 8-9 drive the software interrupt lines and are the only writable
+CAUSE bits; SR bits 8-9 mask them. An exception in a delay slot records
+CAUSE.BT from the branch that was taken. MTC2 to MAC0/MAC3 updates the 64-bit
+intermediates used by the next command. MDEC status bit 30 reports the 32-word
+data-in FIFO full (or the last word received). Verification:
+`psx2_test_cpu --bios roms/SCPH1001.BIN --manifest roms/tests/cpu_tests.txt`
+reports `3 ran, 3 passed` (`cop`, `code-in-io`, `gte-test-all`), and PeterLemon
+reports `29 ran, 29 passed`.
+
+### Task 7.6: spec/doc reconciliation
+
+- SPU enable and mute now explicitly gate voices only; the CD path follows I2SA.
+- GPU bit 13 keeps the held flag in 240p and the active field in 480i, changing
+  at the field boundary; the documented intra-field `Y2`-relative transition is
+  recorded as not modelled. An out-of-range `Y2` keeps one field-boundary IRQ0
+  even though the documentation reports none, so VBlank-waiting software cannot
+  hang.
+- CD `RESULT` pads to 16 bytes and repeats the response, a partial `HCLRCTL`
+  clear can leave a different INT value visible, `GetID` reports the live drive
+  status and spins the drive up, and CHPRST no longer stops an active read or
+  the motor.
+- The expansion windows are all-ones open bus; the documentation's rows do not
+  specify the undriven value, so the delta spec records all-ones.
+
+`openspec validate --all` passes, and the full `ctest -R psx2` run reports
+16/16 with the PeterLemon manifest at 29/29.
+
 
 
 

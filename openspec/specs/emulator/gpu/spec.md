@@ -373,7 +373,9 @@ occur once per field and SHALL NOT repeat for the rest of the same VBlank.
 
 The GPU SHALL request IRQ0 once per field when `Y2` is outside the current field
 length, treating the field end as the VBlank start. The request SHALL occur once
-per field and SHALL NOT repeat within the same field.
+per field and SHALL NOT repeat within the same field. The hardware documentation
+reports no IRQ in this case; the emulator keeps the field-boundary request so
+software that waits on VBlank does not hang on an out-of-range `Y2`.
 
 #### Scenario: Y2 past the last scanline
 
@@ -442,9 +444,16 @@ It SHALL read zero after the visible picture lines.
 
 ### Requirement: GPUSTAT bit 13 reports the v2 field value
 
-The GPU SHALL report GPUSTAT bit 13 as one after reset in 240p and SHALL report
-the current field value in 480i, using one for the long field and zero for the
-short field.
+The GPU SHALL report GPUSTAT bit 13 as the held field flag while interlace is
+off: one after reset and after the last interlaced frame was long, zero after
+it was short. In 480i the bit SHALL report the active field, one for the long
+field and zero for the short field, changing at the field boundary. The
+hardware's additional intra-field transition relative to `Y2` is not
+represented.
+
+#### Scenario: Held value after interlace is turned off
+- **WHEN** 480i is turned off during a short field
+- **THEN** GPUSTAT bit 13 reads zero in the following 240p frames
 
 #### Scenario: 240p reset value
 - **WHEN** the GPU is reset into 240p

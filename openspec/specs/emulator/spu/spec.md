@@ -194,20 +194,21 @@ previous voice's current output, using the documented sign and shift rule.
 
 Each voice's output SHALL be scaled by its current envelope and its left and
 right voice volumes, summed with the other voices, scaled by the main volume,
-and saturated to signed 16-bit. Output SHALL be silent while the control
-register's enable or unmute bit is clear.
+and saturated to signed 16-bit. Voice output SHALL be silent while the control
+register's enable or unmute bit is clear; the CD input path is governed
+separately by the I2SA enable bit.
 
 #### Scenario: Voice is panned left
 - **WHEN** a voice plays with full left volume and zero right volume
 - **THEN** the left frame is non-zero and the right frame is zero
 
-#### Scenario: Disabled SPU is silent
+#### Scenario: Disabled SPU silences voices
 - **WHEN** the control register has the enable bit clear
-- **THEN** every produced frame is zero
+- **THEN** every produced voice frame is zero, while CD audio still follows the I2SA enable bit
 
-#### Scenario: Muted SPU is silent
+#### Scenario: Muted SPU silences voices
 - **WHEN** the control register has the unmute bit clear
-- **THEN** every produced frame is zero
+- **THEN** every produced voice frame is zero, while CD audio still follows the I2SA enable bit
 
 #### Scenario: Mixing saturates rather than wrapping
 - **WHEN** many voices play at full volume

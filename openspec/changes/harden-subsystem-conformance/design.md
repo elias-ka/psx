@@ -193,6 +193,16 @@ limitations rather than hidden gaps:
 - SPU reverb and the four capture buffers stay unimplemented; IRQ9, mixing, and
   envelopes are covered.
 - XA-ADPCM is 4-bit only and ignores emphasis; 8-bit XA stays silent.
-- The low-severity GPU, CD, CPU/GTE, and MDEC items in tasks 7.1-7.3 are tracked
-  polish, not required for the audited boot/game paths.
+- GPUSTAT bit 13 changes at the field boundary in 480i; the documented
+  intra-field transition relative to `Y2` is not modelled. An out-of-range `Y2`
+  still produces one field-boundary IRQ0, where the documentation reports none;
+  keeping the request avoids hanging software that waits on VBlank.
+- The SPU enable and mute bits gate voices only. The CD input path follows the
+  I2SA enable bit, as the documentation describes.
+- The expansion windows are modelled as all-ones open bus. The documentation's
+  memory-map rows describe the windows but not the undriven value, so the delta
+  spec records all-ones as the chosen observable behavior.
+- The low-severity GPU, CD, CPU/GTE, and MDEC items in tasks 7.1-7.3 are fixed
+  where the conformance ROMs and existing tests cover them; the remaining
+  hardware details noted in `verification.md` are accepted polish.
 

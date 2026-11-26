@@ -35,8 +35,9 @@ The controller SHALL expose four register banks at `0x1F801800` through
 
 `HSTS` SHALL report whether the parameter FIFO is empty and ready, whether the
 result FIFO holds a byte, whether a data transfer is requested, and whether a
-command is busy. `RESULT` reads SHALL return queued response bytes and pad with
-zero after the last byte. A 32-bit `RDDATA` read SHALL return four successive
+command is busy. `RESULT` reads SHALL return queued response bytes, pad with
+zero to 16 bytes, and then repeat the same 16 bytes until a new response
+arrives. A 32-bit `RDDATA` read SHALL return four successive
 sector bytes, least significant first.
 
 #### Scenario: Parameter FIFO state
@@ -99,6 +100,11 @@ nonzero.
 
 - **WHEN** software clears the last enabled cause through `HCLRCTL`
 - **THEN** interrupt source 2 deasserts
+
+#### Scenario: Partial clear leaves the remaining bits
+
+- **WHEN** the visible acknowledge value `03h` is cleared with only `HCLRCTL` bit 0
+- **THEN** `HINTSTS` bits 0 through 2 read `02h` until the remaining bits are cleared
 
 ### Requirement: Table-of-contents commands report the disc layout
 
@@ -364,6 +370,11 @@ and completion are unaffected.
 `SCEA` for America, `SCEE` for Europe, and `SCEI` for Japan. The console region
 SHALL win when it differs from the mounted disc's license area.
 
+#### Scenario: Completion starts with the drive status
+
+- **WHEN** `GetID` completes after spinning the drive up
+- **THEN** the first completion byte is the drive status with the motor bit set
+
 #### Scenario: American image
 
 - **WHEN** `GetID` runs on a machine whose region is America
@@ -417,16 +428,22 @@ invalid-subfunction error.
 - **WHEN** software sends a Test subfunction the controller does not implement
 - **THEN** the controller posts the error cause with error byte `10h`
 
-### Requirement: A decoder reset clears controller state
+### Requirement: A decoder reset clears decoder state
 
-Setting `HCLRCTL` bit 7 or resetting the machine SHALL return the controller to
-bank 0 with empty FIFOs, no visible cause, and no active read. The disc image
-SHALL remain mounted.
+Setting `HCLRCTL` bit 7 or resetting the machine SHALL return the decoder to
+bank 0 with empty FIFOs, no visible cause, and reset audio and data buffers. The
+disc image SHALL remain mounted, and a decoder reset SHALL NOT spin down the
+motor, move the head, or stop an active read or playback.
 
 #### Scenario: Reset clears a pending cause
 
 - **WHEN** a cause is visible and software sets `HCLRCTL` bit 7
 - **THEN** `HINTSTS` reads zero and `HINTMSK` is cleared
+
+#### Scenario: Reset keeps the motor and position
+
+- **WHEN** software sets `HCLRCTL` bit 7 while the drive is reading
+- **THEN** the motor stays on, the head position is unchanged, and reading continues
 
 #### Scenario: Reset keeps the disc
 
