@@ -1,0 +1,85 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Numeric option values are complete and in range
+
+A numeric option SHALL accept only a complete base-10 token of the option's
+value type and documented range. It SHALL reject a token with trailing
+characters, a leading sign on an unsigned option, surrounding whitespace, an
+empty value, or an out-of-range value. On rejection the process SHALL print a
+diagnostic and exit with a non-zero status without starting the workload.
+
+#### Scenario: Trailing characters are rejected
+- **WHEN** the emulator or a test runner is given `--budget 1000x`
+- **THEN** it reports an invalid value and exits non-zero without running a test
+
+#### Scenario: A negative unsigned value is rejected
+- **WHEN** a runner is given `--budget -1`
+- **THEN** it reports an invalid value and exits non-zero instead of wrapping the value
+
+#### Scenario: An out-of-range value is rejected
+- **WHEN** the windowed application is given `--scale 9`
+- **THEN** it reports an invalid scale and exits non-zero
+
+#### Scenario: A valid value is accepted
+- **WHEN** the windowed application is given `--scale 2`
+- **THEN** it starts with window scale 2
+
+### Requirement: Missing values, unknown options, and help are diagnosed
+
+An option that requires a value SHALL fail when no following argument exists.
+An unknown option SHALL fail with a diagnostic. `--help` or `-h` SHALL print
+usage and exit successfully without starting the workload.
+
+#### Scenario: A missing value is rejected
+- **WHEN** a runner is given `--manifest` as the final argument
+- **THEN** it reports the missing value and exits non-zero
+
+#### Scenario: An unknown option is rejected
+- **WHEN** a runner is given `--bogus`
+- **THEN** it prints the unknown option and exits non-zero
+
+#### Scenario: Help exits successfully
+- **WHEN** the command-line executable or the windowed application is given `--help`
+- **THEN** it prints usage and exits zero without emulating or loading a ROM
+
+## ADDED Requirements
+
+### Requirement: The CLI and the windowed application are peer frontends
+
+The build SHALL provide a headless command-line executable and a windowed
+application executable over one shared option table. The CLI SHALL accept the
+options for a headless run, and the application SHALL accept the options for a
+windowed run. Neither program SHALL start the other.
+
+#### Scenario: The CLI runs headless
+- **WHEN** the command-line executable is given a disc path
+- **THEN** it emulates headless with no window and no application process
+
+#### Scenario: The application runs directly
+- **WHEN** the windowed application is given a disc path
+- **THEN** it opens the window and emulates with no command-line process
+
+#### Scenario: Shared options behave the same
+- **WHEN** an option common to both frontends is given to either one
+- **THEN** both parse it identically and reject the same invalid values
+
+### Requirement: Window-only options belong to the application
+
+The window scale, texture filter, no-audio, and audio-stats options SHALL be
+accepted by the windowed application and SHALL NOT appear in the CLI help. The
+CLI SHALL reject them as unknown options with a diagnostic and a non-zero exit
+status.
+
+#### Scenario: The application accepts window options
+- **WHEN** the windowed application is given `--scale 2`
+- **THEN** it opens the window at scale 2
+
+#### Scenario: The CLI help omits window options
+- **WHEN** the command-line executable is given `--help`
+- **THEN** the help text lists no scale, filter, no-audio, or audio-stats option
+
+#### Scenario: The CLI rejects a window option
+- **WHEN** the command-line executable is given `--scale 2`
+- **THEN** it reports an unknown option and exits non-zero without emulating
