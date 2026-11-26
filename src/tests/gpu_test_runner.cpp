@@ -1,11 +1,11 @@
 #include "base.h"
-#include "parse.h"
 #include "color.h"
 #include "gpu.h"
 #include "machine.h"
+#include "parse.h"
 #include "runner.h"
-#include "str_format.h"
 #include "sideload.h"
+#include "str_format.h"
 #include "test_harness.h"
 
 // Reference images are decoded at most once per test; stb's allocator is kept
@@ -209,8 +209,7 @@ static bool coverage_pixel(u8 const* image, u32 width, u32 height, s32 x, s32 y)
     return pixel_drawn(image + ((iz)y * (iz)width + x) * 4);
 }
 
-static bool coverage_boundary(u8 const* image, u32 width, u32 height, s32 x, s32 y,
-                              bool drawn) {
+static bool coverage_boundary(u8 const* image, u32 width, u32 height, s32 x, s32 y, bool drawn) {
     bool left = coverage_pixel(image, width, height, x - 1, y);
     bool right = coverage_pixel(image, width, height, x + 1, y);
     bool up = coverage_pixel(image, width, height, x, y - 1);
@@ -279,8 +278,8 @@ static void dump_image(Arena* arena, Str dir, Str name, u8 const* rgba, u32 widt
 
 // Runs one manifest entry end to end, prints its result line, and reports
 // whether it passed.
-static bool run_entry(Options const& options, Str base, GpuTestEntry const& entry,
-                      Machine* machine, Arena* scratch) {
+static bool run_entry(Options const& options, Str base, GpuTestEntry const& entry, Machine* machine,
+                      Arena* scratch) {
     Arena* persistent = machine->persistent;
 
     std::print("[{}] ", entry.name);
@@ -356,9 +355,8 @@ static bool run_entry(Options const& options, Str base, GpuTestEntry const& entr
                    GPU_VRAM_HEIGHT);
     }
 
-    CompareResult cmp =
-        compare_images(derived, width, height, reference, region_x, region_y, region_w, region_h,
-                       entry.coverage);
+    CompareResult cmp = compare_images(derived, width, height, reference, region_x, region_y,
+                                       region_w, region_h, entry.coverage);
     stbi_image_free(reference);
 
     if (cmp.ok) {
@@ -393,12 +391,8 @@ int main(int argc, char** argv) {
     // Runner-owned work arena for decoded images; cleared between tests, never
     // handed to the machine.
     Arena* scratch = arena_create(16 << 20);
-    DEFER({
-        arena_destroy(scratch);
-    });
-    DEFER({
-        arena_destroy(persistent);
-    });
+    DEFER({ arena_destroy(scratch); });
+    DEFER({ arena_destroy(persistent); });
 
     Str manifest_data;
     if (!file_read(persistent, options.manifest_path, &manifest_data)) {

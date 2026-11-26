@@ -260,8 +260,7 @@ static bool gpu_advance_scanline(Gpu* gpu, u32 line_half_cycles) {
                 gpu->prim_ordinal = 0;
                 mem_zero(gpu->pixel_tags, GPU_VRAM_PIXELS * (iz)sizeof(u16));
             } else if (gpu->field_index == gpu->trace_field + 1 && gpu->tag_snapshot) {
-                mem_copy(gpu->tag_snapshot, gpu->pixel_tags,
-                         GPU_VRAM_PIXELS * (iz)sizeof(u16));
+                mem_copy(gpu->tag_snapshot, gpu->pixel_tags, GPU_VRAM_PIXELS * (iz)sizeof(u16));
                 gpu->tag_ready = true;
             }
         }
@@ -591,8 +590,8 @@ static void apply_draw_state(Gpu* gpu, u32 opcode) {
     }
 }
 
-static void draw_line_segment(Gpu* gpu, s32 x0, s32 y0, s32 x1, s32 y1, u32 color0,
-                               u32 color1, bool gouraud, bool semi) {
+static void draw_line_segment(Gpu* gpu, s32 x0, s32 y0, s32 x1, s32 y1, u32 color0, u32 color1,
+                              bool gouraud, bool semi) {
     RasterState state{};
     make_raster_state(gpu, &state);
     raster_draw_line(gpu->vram, &state, x0, y0, x1, y1, color0, color1, gouraud, semi);
@@ -721,8 +720,7 @@ static void line_word(Gpu* gpu, u32 word) {
                           (word & 0xFFFF0000u) | (word & 0xFFFFu)};
         trace_command(gpu, gpu->line_gouraud ? 0x50 : 0x40, segment, 2);
         draw_line_segment(gpu, (s32)gpu->line_prev_x, (s32)gpu->line_prev_y, x, y,
-                          gpu->line_prev_color, gpu->line_color, gpu->line_gouraud,
-                          gpu->line_semi);
+                          gpu->line_prev_color, gpu->line_color, gpu->line_gouraud, gpu->line_semi);
     }
     gpu->line_prev_x = (u32)x;
     gpu->line_prev_y = (u32)y;
@@ -766,8 +764,7 @@ static void gp1_read_info(Gpu* gpu, u32 word) {
         value = ((u32)gpu->draw_area_left & 0x3FF) | (((u32)gpu->draw_area_top & 0x3FF) << 10);
         break;
     case 0x04:
-        value =
-            ((u32)gpu->draw_area_right & 0x3FF) | (((u32)gpu->draw_area_bottom & 0x3FF) << 10);
+        value = ((u32)gpu->draw_area_right & 0x3FF) | (((u32)gpu->draw_area_bottom & 0x3FF) << 10);
         break;
     case 0x05:
         value = ((u32)gpu->draw_offset_x & 0x7FF) | (((u32)gpu->draw_offset_y & 0x7FF) << 11);

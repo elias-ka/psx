@@ -13,8 +13,7 @@ struct DebugServerConfig {
     bool json = false;
 };
 
-DebugServer* debug_server_create(Arena* arena, Machine* machine,
-                                 DebugServerConfig const& config);
+DebugServer* debug_server_create(Arena* arena, Machine* machine, DebugServerConfig const& config);
 bool debug_server_start(DebugServer* server);
 void debug_server_destroy(DebugServer* server);
 

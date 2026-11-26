@@ -32,7 +32,7 @@ enum class SideloadStep {
 
 // Loads the PS-EXE once the BIOS has booted far enough to provide a kernel.
 bool session_apply_sideload(Machine* machine, Str exe_data, DebugServer* debug,
-                           bool break_at_entry) {
+                            bool break_at_entry) {
     PsxExe exe{};
     if (!psx_exe_load(machine, exe_data, &exe)) {
         std::println(stderr, "invalid PS-EXE");
@@ -51,8 +51,7 @@ bool session_apply_sideload(Machine* machine, Str exe_data, DebugServer* debug,
 // The BIOS boot lands on the shared sideload hook, where the PS-EXE replaces
 // the shell.
 static SideloadStep sideload_step(Machine* machine, SideloadState* sideload, u64 cycles,
-                                  u64* boot_budget, DebugServer* debug,
-                                  bool break_at_entry) {
+                                  u64* boot_budget, DebugServer* debug, bool break_at_entry) {
     if (!sideload->pending) {
         return SideloadStep::Continue;
     }
@@ -99,9 +98,7 @@ static void maybe_dump_tags(Machine* machine, TagDump* dump) {
     dump->done = true;
 
     Arena* scratch = arena_create(8 << 20);
-    DEFER({
-        arena_destroy(scratch);
-    });
+    DEFER({ arena_destroy(scratch); });
     Str tags_path = str_concat(scratch, dump->path, str_from_cstr(".tags"));
     Str vram_path = str_concat(scratch, dump->path, str_from_cstr(".vram"));
     char* tags_c = str_to_cstr(scratch, tags_path);
@@ -160,9 +157,8 @@ SessionResult session_run(SessionConfig const& config) {
             if (debug && !debug_server_should_step(debug)) {
                 continue;
             }
-            u64 cycles = use_precise
-                             ? machine_step(machine)
-                             : machine_run(machine, 4'000'000, host.stop_on_frame);
+            u64 cycles = use_precise ? machine_step(machine)
+                                     : machine_run(machine, 4'000'000, host.stop_on_frame);
             if (debug) {
                 debug_server_after_step(debug);
             }

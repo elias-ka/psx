@@ -20,37 +20,37 @@ struct CdromCommandInfo {
 };
 
 static constexpr CdromCommandInfo CDROM_COMMANDS[0x1F] = {
-    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},              // 00h Sync
-    {"Nop", 0, 0, CDROM_PICKUP_NORMAL},                // 01h
-    {"Setloc", 3, 3, CDROM_PICKUP_NORMAL},             // 02h
-    {"Play", 0, 1, CDROM_PICKUP_NORMAL},               // 03h
-    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},              // 04h Forward
-    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},              // 05h Backward
-    {"ReadN", 0, 0, CDROM_PICKUP_NORMAL},              // 06h
-    {"MotorOn", 0, 0, CDROM_PICKUP_NORMAL},            // 07h
-    {"Stop", 0, 0, CDROM_PICKUP_NORMAL},               // 08h
-    {"Pause", 0, 0, CDROM_PICKUP_NORMAL},              // 09h
-    {"Init", 0, 0, CDROM_PICKUP_INIT},                 // 0Ah
-    {"Mute", 0, 0, CDROM_PICKUP_NORMAL},               // 0Bh
-    {"Demute", 0, 0, CDROM_PICKUP_NORMAL},             // 0Ch
-    {"Setfilter", 2, 2, CDROM_PICKUP_NORMAL},          // 0Dh
-    {"Setmode", 1, 1, CDROM_PICKUP_NORMAL},            // 0Eh
-    {"Getparam", 0, 0, CDROM_PICKUP_NORMAL},           // 0Fh
-    {"GetlocL", 0, 0, CDROM_PICKUP_NORMAL},            // 10h
-    {"GetlocP", 0, 0, CDROM_PICKUP_NORMAL},            // 11h
-    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},              // 12h ReadT
-    {"GetTN", 0, 0, CDROM_PICKUP_NORMAL},              // 13h
-    {"GetTD", 1, 1, CDROM_PICKUP_NORMAL},              // 14h
-    {"SeekL", 0, 0, CDROM_PICKUP_NORMAL},              // 15h
-    {"SeekP", 0, 0, CDROM_PICKUP_NORMAL},              // 16h
-    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},              // 17h SetClock
-    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},              // 18h GetClock
-    {"Test", 1, 16, CDROM_PICKUP_NORMAL},              // 19h
-    {"GetID", 0, 0, CDROM_PICKUP_NORMAL},              // 1Ah
-    {"ReadS", 0, 0, CDROM_PICKUP_NORMAL},              // 1Bh
-    {"Reset", 0, 0, CDROM_PICKUP_NORMAL},              // 1Ch
-    {"GetQ", 2, 2, CDROM_PICKUP_NORMAL},               // 1Dh
-    {"ReadTOC", 0, 0, CDROM_PICKUP_NORMAL},            // 1Eh
+    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},     // 00h Sync
+    {"Nop", 0, 0, CDROM_PICKUP_NORMAL},       // 01h
+    {"Setloc", 3, 3, CDROM_PICKUP_NORMAL},    // 02h
+    {"Play", 0, 1, CDROM_PICKUP_NORMAL},      // 03h
+    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},     // 04h Forward
+    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},     // 05h Backward
+    {"ReadN", 0, 0, CDROM_PICKUP_NORMAL},     // 06h
+    {"MotorOn", 0, 0, CDROM_PICKUP_NORMAL},   // 07h
+    {"Stop", 0, 0, CDROM_PICKUP_NORMAL},      // 08h
+    {"Pause", 0, 0, CDROM_PICKUP_NORMAL},     // 09h
+    {"Init", 0, 0, CDROM_PICKUP_INIT},        // 0Ah
+    {"Mute", 0, 0, CDROM_PICKUP_NORMAL},      // 0Bh
+    {"Demute", 0, 0, CDROM_PICKUP_NORMAL},    // 0Ch
+    {"Setfilter", 2, 2, CDROM_PICKUP_NORMAL}, // 0Dh
+    {"Setmode", 1, 1, CDROM_PICKUP_NORMAL},   // 0Eh
+    {"Getparam", 0, 0, CDROM_PICKUP_NORMAL},  // 0Fh
+    {"GetlocL", 0, 0, CDROM_PICKUP_NORMAL},   // 10h
+    {"GetlocP", 0, 0, CDROM_PICKUP_NORMAL},   // 11h
+    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},     // 12h ReadT
+    {"GetTN", 0, 0, CDROM_PICKUP_NORMAL},     // 13h
+    {"GetTD", 1, 1, CDROM_PICKUP_NORMAL},     // 14h
+    {"SeekL", 0, 0, CDROM_PICKUP_NORMAL},     // 15h
+    {"SeekP", 0, 0, CDROM_PICKUP_NORMAL},     // 16h
+    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},     // 17h SetClock
+    {nullptr, 0, 0, CDROM_PICKUP_NORMAL},     // 18h GetClock
+    {"Test", 1, 16, CDROM_PICKUP_NORMAL},     // 19h
+    {"GetID", 0, 0, CDROM_PICKUP_NORMAL},     // 1Ah
+    {"ReadS", 0, 0, CDROM_PICKUP_NORMAL},     // 1Bh
+    {"Reset", 0, 0, CDROM_PICKUP_NORMAL},     // 1Ch
+    {"GetQ", 2, 2, CDROM_PICKUP_NORMAL},      // 1Dh
+    {"ReadTOC", 0, 0, CDROM_PICKUP_NORMAL},   // 1Eh
 };
 
 static CdromCommandInfo const& cdrom_command_info(u8 command) {
@@ -99,7 +99,8 @@ static u8 cdrom_read_result(Cdrom* cdrom) {
     u32 index = (u32)cdrom->result_read % 16u;
     cdrom->result_read++;
     return index < cdrom->result_count ? cdrom->result[index] : 0;
-}static u8 cdrom_read_data(Cdrom* cdrom) {
+}
+static u8 cdrom_read_data(Cdrom* cdrom) {
     if (cdrom->data_request && cdrom->data_pos < cdrom->data_len) {
         u8 value = cdrom->data[cdrom->data_pos++];
         if (cdrom->data_pos >= cdrom->data_len) {
@@ -165,8 +166,8 @@ u32 cdrom_read(Cdrom* cdrom, u32 offset, u32 width) {
     return value;
 }
 
-[[maybe_unused]] static void cdrom_store_response(CdromResponse* response, u8 cause, u8 const* bytes,
-                                                  u8 count) {
+[[maybe_unused]] static void cdrom_store_response(CdromResponse* response, u8 cause,
+                                                  u8 const* bytes, u8 count) {
     if (count > CDROM_RESULT_SIZE) {
         count = CDROM_RESULT_SIZE;
     }
@@ -579,9 +580,9 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->target_lba = start_lba;
         cdrom->seek_timer = CDROM_SEEK_CYCLES;
         cdrom->sector_timer = 0;
-        cdrom->stat = (u8)((cdrom->stat &
-                            ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
-                           CDROM_STAT_SEEKING | CDROM_STAT_MOTOR);
+        cdrom->stat =
+            (u8)((cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
+                 CDROM_STAT_SEEKING | CDROM_STAT_MOTOR);
         u8 stat = cdrom->stat;
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
         break;
@@ -613,9 +614,8 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
             cdrom_error(cdrom, cdrom->stat, 0x80);
             break;
         }
-        u32 lba = (cdrom->reading && cdrom->last_data_lba != 0xFFFFFFFFu)
-                      ? cdrom->last_data_lba
-                      : cdrom->position_lba;
+        u32 lba = (cdrom->reading && cdrom->last_data_lba != 0xFFFFFFFFu) ? cdrom->last_data_lba
+                                                                          : cdrom->position_lba;
         DiscSector sector{};
         if (!disc_read_sector(&cdrom->disc, lba, &sector) || sector.mode == 0) {
             cdrom_error(cdrom, cdrom->stat, 0x80);
@@ -642,14 +642,10 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
             cdrom_error(cdrom, cdrom->stat, 0x80);
             break;
         }
-        u8 response[8] = {position.track,
-                          position.index,
-                          position.relative.minute,
-                          position.relative.second,
-                          position.relative.frame,
-                          position.absolute.minute,
-                          position.absolute.second,
-                          position.absolute.frame};
+        u8 response[8] = {position.track,           position.index,
+                          position.relative.minute, position.relative.second,
+                          position.relative.frame,  position.absolute.minute,
+                          position.absolute.second, position.absolute.frame};
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, response, 8);
         break;
     }
@@ -699,8 +695,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         if ((cdrom->mode & 0x01u) == 0) {
             u32 check_lba = cdrom->setloc_pending ? cdrom->target_lba : cdrom->position_lba;
             iz track = disc_track_at(&cdrom->disc, check_lba);
-            if (track >= 0 &&
-                cdrom->disc.tracks[track].mode == DiscTrackMode::Audio) {
+            if (track >= 0 && cdrom->disc.tracks[track].mode == DiscTrackMode::Audio) {
                 cdrom_error(cdrom, cdrom->stat, 0x40);
                 break;
             }
@@ -725,9 +720,9 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->play_after_seek = false;
         cdrom->motor_on = true;
         cdrom->seek_timer = CDROM_SEEK_CYCLES;
-        cdrom->stat = (u8)((cdrom->stat &
-                            ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
-                           CDROM_STAT_SEEKING | CDROM_STAT_MOTOR);
+        cdrom->stat =
+            (u8)((cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
+                 CDROM_STAT_SEEKING | CDROM_STAT_MOTOR);
         u8 stat = cdrom->stat;
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
         break;
@@ -785,9 +780,8 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->position_valid = false;
         cdrom->motor_on = false;
         cdrom->sector_timer = 0;
-        cdrom->stat = (u8)(cdrom->stat &
-                           ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING |
-                             CDROM_STAT_MOTOR));
+        cdrom->stat = (u8)(cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_PLAYING |
+                                           CDROM_STAT_SEEKING | CDROM_STAT_MOTOR));
         cdrom->position_lba = 0;
         u8 complete_stat = cdrom->stat;
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &ack_stat, 1);
@@ -908,9 +902,9 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->motor_on = true;
         cdrom->mode = 0x20;
         cdrom->xa_active = false;
-        cdrom->stat = (u8)((cdrom->stat &
-                            ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
-                           CDROM_STAT_MOTOR);
+        cdrom->stat =
+            (u8)((cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
+                 CDROM_STAT_MOTOR);
         cdrom->init_pending = true;
         u8 complete_stat = cdrom->stat;
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &ack_stat, 1);
@@ -1000,8 +994,8 @@ static s16 cdda_clamp(s32 value);
 static constexpr s32 XA_POS_TABLE[4] = {0, 60, 115, 98};
 static constexpr s32 XA_NEG_TABLE[4] = {0, 0, -52, -55};
 
-static void xa_decode_block(Cdrom* cdrom, u8 const* portion, u32 block, u32 nibble,
-                            s16* out, u32 at, u32 state) {
+static void xa_decode_block(Cdrom* cdrom, u8 const* portion, u32 block, u32 nibble, s16* out,
+                            u32 at, u32 state) {
     u8 const header = portion[4 + block * 2 + nibble];
     u32 shift_field = header & 0x0Fu;
     if (shift_field > 12u) {
@@ -1057,12 +1051,10 @@ static void cdrom_xa_decode(Cdrom* cdrom, DiscSector const* sector) {
                 count += 28;
             } else {
                 xa_decode_block(cdrom, p, block, 0, cdrom->xa_left, count, 0);
-                mem_copy(cdrom->xa_right + count, cdrom->xa_left + count,
-                         (iz)(28 * sizeof(s16)));
+                mem_copy(cdrom->xa_right + count, cdrom->xa_left + count, (iz)(28 * sizeof(s16)));
                 count += 28;
                 xa_decode_block(cdrom, p, block, 1, cdrom->xa_left, count, 0);
-                mem_copy(cdrom->xa_right + count, cdrom->xa_left + count,
-                         (iz)(28 * sizeof(s16)));
+                mem_copy(cdrom->xa_right + count, cdrom->xa_left + count, (iz)(28 * sizeof(s16)));
                 count += 28;
             }
         }
@@ -1121,8 +1113,8 @@ static void cdrom_deliver_sector(Cdrom* cdrom) {
         return;
     }
 
-    bool realtime_audio = sector.mode == 2 && (sector.submode & 0x04u) != 0 &&
-                          (sector.submode & 0x40u) != 0;
+    bool realtime_audio =
+        sector.mode == 2 && (sector.submode & 0x04u) != 0 && (sector.submode & 0x40u) != 0;
     bool const filter_match =
         (cdrom->mode & 0x08u) == 0 ||
         (sector.raw[16] == cdrom->filter_file && sector.raw[17] == cdrom->filter_channel);
@@ -1231,8 +1223,7 @@ void cdrom_cdda_frame(Cdrom* cdrom, s16* left, s16* right) {
             return;
         }
         DiscSector sector{};
-        if (!disc_read_sector(&cdrom->disc, cdrom->position_lba, &sector) ||
-            sector.mode != 0) {
+        if (!disc_read_sector(&cdrom->disc, cdrom->position_lba, &sector) || sector.mode != 0) {
             cdrom_end_playback(cdrom);
             return;
         }
@@ -1243,10 +1234,8 @@ void cdrom_cdda_frame(Cdrom* cdrom, s16* left, s16* right) {
     }
 
     u32 offset = (u32)cdrom->cdda_frame * 4u;
-    s16 l = (s16)((u16)cdrom->cdda_sector[offset] |
-                  ((u16)cdrom->cdda_sector[offset + 1] << 8));
-    s16 r = (s16)((u16)cdrom->cdda_sector[offset + 2] |
-                  ((u16)cdrom->cdda_sector[offset + 3] << 8));
+    s16 l = (s16)((u16)cdrom->cdda_sector[offset] | ((u16)cdrom->cdda_sector[offset + 1] << 8));
+    s16 r = (s16)((u16)cdrom->cdda_sector[offset + 2] | ((u16)cdrom->cdda_sector[offset + 3] << 8));
     if (!cdrom->cdda_muted) {
         s32 out_l = (s32)l * (s32)cdrom->atv[0] + (s32)r * (s32)cdrom->atv[3];
         s32 out_r = (s32)r * (s32)cdrom->atv[2] + (s32)l * (s32)cdrom->atv[1];

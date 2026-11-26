@@ -50,7 +50,8 @@ static void print_help(char const* program, bool app) {
     std::println("  --debug-json [ADDR:]PORT    listen for the psx_dbg agent client");
     std::println("  --debug-wait   hold the machine until the first debugger connects");
     std::println("  --break-at-entry  stop at the loaded PS-EXE/disc entry");
-    std::println("  --exe PATH     load a PS-EXE instead of the shell (boots the BIOS first when a BIOS path is given)");
+    std::println("  --exe PATH     load a PS-EXE instead of the shell (boots the BIOS first when a "
+                 "BIOS path is given)");
 }
 
 // Returns 1 when help was printed, -1 on error, and 0 to continue.

@@ -91,9 +91,7 @@ static void branch_set(Cpu* cpu, u32 target, bool take) {
     }
 }
 
-static u32 branch_target(Cpu* cpu, InstFields f) {
-    return cpu->current_pc + 4 + (imm_se(f) << 2);
-}
+static u32 branch_target(Cpu* cpu, InstFields f) { return cpu->current_pc + 4 + (imm_se(f) << 2); }
 
 static bool load_mem(Cpu* cpu, Bus* bus, u32 addr, u32 width, bool sign, u32* out) {
     if (width == 2 && (addr & 1u)) {
@@ -203,7 +201,7 @@ static bool read_aligned_word(Cpu* cpu, Bus* bus, u32 addr, u32* word) {
 // LWL/LWR merge into the value the destination register had before the load.
 static u32 load_merge_base(Cpu* cpu, u32 reg) {
     return (cpu->previous_load.valid && cpu->previous_load.reg == reg) ? cpu->previous_load.value
-                                                                      : get_gpr(cpu, reg);
+                                                                       : get_gpr(cpu, reg);
 }
 
 static u32 merge_lwl(u32 existing, u32 word, u32 shift) {
@@ -230,13 +228,9 @@ static void op_illegal(Cpu* cpu, Bus*, InstFields) { take_exception(cpu, EXC_RI,
 
 // SPECIAL
 
-static void sp_sll(Cpu* cpu, Bus*, InstFields f) {
-    set_gpr(cpu, f.rd, get_gpr(cpu, f.rt) << f.sa);
-}
+static void sp_sll(Cpu* cpu, Bus*, InstFields f) { set_gpr(cpu, f.rd, get_gpr(cpu, f.rt) << f.sa); }
 
-static void sp_srl(Cpu* cpu, Bus*, InstFields f) {
-    set_gpr(cpu, f.rd, get_gpr(cpu, f.rt) >> f.sa);
-}
+static void sp_srl(Cpu* cpu, Bus*, InstFields f) { set_gpr(cpu, f.rd, get_gpr(cpu, f.rt) >> f.sa); }
 
 static void sp_sra(Cpu* cpu, Bus*, InstFields f) {
     set_gpr(cpu, f.rd, (u32)((s32)get_gpr(cpu, f.rt) >> f.sa));
@@ -406,35 +400,93 @@ static void sp_sltu(Cpu* cpu, Bus*, InstFields f) {
 // it knows. `openspec/changes/fast-core/design.md` records the reasoning.
 static void op_special(Cpu* cpu, Bus* bus, InstFields f) {
     switch (f.funct) {
-    case 0x00: sp_sll(cpu, bus, f); break;
-    case 0x02: sp_srl(cpu, bus, f); break;
-    case 0x03: sp_sra(cpu, bus, f); break;
-    case 0x04: sp_sllv(cpu, bus, f); break;
-    case 0x06: sp_srlv(cpu, bus, f); break;
-    case 0x07: sp_srav(cpu, bus, f); break;
-    case 0x08: sp_jr(cpu, bus, f); break;
-    case 0x09: sp_jalr(cpu, bus, f); break;
-    case 0x0C: sp_syscall(cpu, bus, f); break;
-    case 0x0D: sp_break(cpu, bus, f); break;
-    case 0x10: sp_mfhi(cpu, bus, f); break;
-    case 0x11: sp_mthi(cpu, bus, f); break;
-    case 0x12: sp_mflo(cpu, bus, f); break;
-    case 0x13: sp_mtlo(cpu, bus, f); break;
-    case 0x18: sp_mult(cpu, bus, f); break;
-    case 0x19: sp_multu(cpu, bus, f); break;
-    case 0x1A: sp_div(cpu, bus, f); break;
-    case 0x1B: sp_divu(cpu, bus, f); break;
-    case 0x20: sp_add(cpu, bus, f); break;
-    case 0x21: sp_addu(cpu, bus, f); break;
-    case 0x22: sp_sub(cpu, bus, f); break;
-    case 0x23: sp_subu(cpu, bus, f); break;
-    case 0x24: sp_and(cpu, bus, f); break;
-    case 0x25: sp_or(cpu, bus, f); break;
-    case 0x26: sp_xor(cpu, bus, f); break;
-    case 0x27: sp_nor(cpu, bus, f); break;
-    case 0x2A: sp_slt(cpu, bus, f); break;
-    case 0x2B: sp_sltu(cpu, bus, f); break;
-    default: op_illegal(cpu, bus, f); break;
+    case 0x00:
+        sp_sll(cpu, bus, f);
+        break;
+    case 0x02:
+        sp_srl(cpu, bus, f);
+        break;
+    case 0x03:
+        sp_sra(cpu, bus, f);
+        break;
+    case 0x04:
+        sp_sllv(cpu, bus, f);
+        break;
+    case 0x06:
+        sp_srlv(cpu, bus, f);
+        break;
+    case 0x07:
+        sp_srav(cpu, bus, f);
+        break;
+    case 0x08:
+        sp_jr(cpu, bus, f);
+        break;
+    case 0x09:
+        sp_jalr(cpu, bus, f);
+        break;
+    case 0x0C:
+        sp_syscall(cpu, bus, f);
+        break;
+    case 0x0D:
+        sp_break(cpu, bus, f);
+        break;
+    case 0x10:
+        sp_mfhi(cpu, bus, f);
+        break;
+    case 0x11:
+        sp_mthi(cpu, bus, f);
+        break;
+    case 0x12:
+        sp_mflo(cpu, bus, f);
+        break;
+    case 0x13:
+        sp_mtlo(cpu, bus, f);
+        break;
+    case 0x18:
+        sp_mult(cpu, bus, f);
+        break;
+    case 0x19:
+        sp_multu(cpu, bus, f);
+        break;
+    case 0x1A:
+        sp_div(cpu, bus, f);
+        break;
+    case 0x1B:
+        sp_divu(cpu, bus, f);
+        break;
+    case 0x20:
+        sp_add(cpu, bus, f);
+        break;
+    case 0x21:
+        sp_addu(cpu, bus, f);
+        break;
+    case 0x22:
+        sp_sub(cpu, bus, f);
+        break;
+    case 0x23:
+        sp_subu(cpu, bus, f);
+        break;
+    case 0x24:
+        sp_and(cpu, bus, f);
+        break;
+    case 0x25:
+        sp_or(cpu, bus, f);
+        break;
+    case 0x26:
+        sp_xor(cpu, bus, f);
+        break;
+    case 0x27:
+        sp_nor(cpu, bus, f);
+        break;
+    case 0x2A:
+        sp_slt(cpu, bus, f);
+        break;
+    case 0x2B:
+        sp_sltu(cpu, bus, f);
+        break;
+    default:
+        op_illegal(cpu, bus, f);
+        break;
     }
 }
 
@@ -511,17 +563,13 @@ static void op_andi(Cpu* cpu, Bus*, InstFields f) {
     set_gpr(cpu, f.rt, get_gpr(cpu, f.rs) & f.imm);
 }
 
-static void op_ori(Cpu* cpu, Bus*, InstFields f) {
-    set_gpr(cpu, f.rt, get_gpr(cpu, f.rs) | f.imm);
-}
+static void op_ori(Cpu* cpu, Bus*, InstFields f) { set_gpr(cpu, f.rt, get_gpr(cpu, f.rs) | f.imm); }
 
 static void op_xori(Cpu* cpu, Bus*, InstFields f) {
     set_gpr(cpu, f.rt, get_gpr(cpu, f.rs) ^ f.imm);
 }
 
-static void op_lui(Cpu* cpu, Bus*, InstFields f) {
-    set_gpr(cpu, f.rt, f.imm << 16);
-}
+static void op_lui(Cpu* cpu, Bus*, InstFields f) { set_gpr(cpu, f.rt, f.imm << 16); }
 
 // Loads
 
@@ -641,8 +689,7 @@ static void op_cop0(Cpu* cpu, Bus*, InstFields f) {
             // field is driven by the devices. ps1_docs/cpu/cpuspecifications.md
             u32 cause = cpu->cop0[COP0_CAUSE];
             cpu->cop0[COP0_CAUSE] =
-                (cause & ~(CAUSE_IP0 | CAUSE_IP1)) |
-                (get_gpr(cpu, f.rt) & (CAUSE_IP0 | CAUSE_IP1));
+                (cause & ~(CAUSE_IP0 | CAUSE_IP1)) | (get_gpr(cpu, f.rt) & (CAUSE_IP0 | CAUSE_IP1));
         } else if (f.rd != COP0_PRID) {
             cpu->cop0[f.rd] = get_gpr(cpu, f.rt);
         }
@@ -709,8 +756,8 @@ static void op_cop2(Cpu* cpu, Bus*, InstFields f) {
     }
     default:
         if (f.rs >= 16) {
-            u32 command = ((f.rs & 0xFu) << 21) | (f.rt << 16) | (f.rd << 11) |
-                          (f.sa << 6) | f.funct;
+            u32 command =
+                ((f.rs & 0xFu) << 21) | (f.rt << 16) | (f.rd << 11) | (f.sa << 6) | f.funct;
             gte_execute(&cpu->gte, command);
             cpu->cycles += gte_command_cycles(command);
         }
@@ -776,47 +823,129 @@ static void op_swc2(Cpu* cpu, Bus* bus, InstFields f) {
 static void execute(Cpu* cpu, Bus* bus, u32 inst) {
     InstFields f = decode_fields(inst);
     switch (inst >> 26) {
-    case 0x00: op_special(cpu, bus, f); break;
-    case 0x01: op_regimm(cpu, bus, f); break;
-    case 0x02: op_j(cpu, bus, f); break;
-    case 0x03: op_jal(cpu, bus, f); break;
-    case 0x04: op_beq(cpu, bus, f); break;
-    case 0x05: op_bne(cpu, bus, f); break;
-    case 0x06: op_blez(cpu, bus, f); break;
-    case 0x07: op_bgtz(cpu, bus, f); break;
-    case 0x08: op_addi(cpu, bus, f); break;
-    case 0x09: op_addiu(cpu, bus, f); break;
-    case 0x0A: op_slti(cpu, bus, f); break;
-    case 0x0B: op_sltiu(cpu, bus, f); break;
-    case 0x0C: op_andi(cpu, bus, f); break;
-    case 0x0D: op_ori(cpu, bus, f); break;
-    case 0x0E: op_xori(cpu, bus, f); break;
-    case 0x0F: op_lui(cpu, bus, f); break;
-    case 0x10: op_cop0(cpu, bus, f); break;
-    case 0x11: op_cop1(cpu, bus, f); break;
-    case 0x12: op_cop2(cpu, bus, f); break;
-    case 0x13: op_cop3(cpu, bus, f); break;
-    case 0x20: op_lb(cpu, bus, f); break;
-    case 0x21: op_lh(cpu, bus, f); break;
-    case 0x22: op_lwl(cpu, bus, f); break;
-    case 0x23: op_lw(cpu, bus, f); break;
-    case 0x24: op_lbu(cpu, bus, f); break;
-    case 0x25: op_lhu(cpu, bus, f); break;
-    case 0x26: op_lwr(cpu, bus, f); break;
-    case 0x28: op_sb(cpu, bus, f); break;
-    case 0x29: op_sh(cpu, bus, f); break;
-    case 0x2A: op_swl(cpu, bus, f); break;
-    case 0x2B: op_sw(cpu, bus, f); break;
-    case 0x2E: op_swr(cpu, bus, f); break;
-    case 0x30: op_lwc0(cpu, bus, f); break;
-    case 0x31: op_lwc1(cpu, bus, f); break;
-    case 0x32: op_lwc2(cpu, bus, f); break;
-    case 0x33: op_lwc3(cpu, bus, f); break;
-    case 0x38: op_swc0(cpu, bus, f); break;
-    case 0x39: op_swc1(cpu, bus, f); break;
-    case 0x3A: op_swc2(cpu, bus, f); break;
-    case 0x3B: op_swc3(cpu, bus, f); break;
-    default: op_illegal(cpu, bus, f); break;
+    case 0x00:
+        op_special(cpu, bus, f);
+        break;
+    case 0x01:
+        op_regimm(cpu, bus, f);
+        break;
+    case 0x02:
+        op_j(cpu, bus, f);
+        break;
+    case 0x03:
+        op_jal(cpu, bus, f);
+        break;
+    case 0x04:
+        op_beq(cpu, bus, f);
+        break;
+    case 0x05:
+        op_bne(cpu, bus, f);
+        break;
+    case 0x06:
+        op_blez(cpu, bus, f);
+        break;
+    case 0x07:
+        op_bgtz(cpu, bus, f);
+        break;
+    case 0x08:
+        op_addi(cpu, bus, f);
+        break;
+    case 0x09:
+        op_addiu(cpu, bus, f);
+        break;
+    case 0x0A:
+        op_slti(cpu, bus, f);
+        break;
+    case 0x0B:
+        op_sltiu(cpu, bus, f);
+        break;
+    case 0x0C:
+        op_andi(cpu, bus, f);
+        break;
+    case 0x0D:
+        op_ori(cpu, bus, f);
+        break;
+    case 0x0E:
+        op_xori(cpu, bus, f);
+        break;
+    case 0x0F:
+        op_lui(cpu, bus, f);
+        break;
+    case 0x10:
+        op_cop0(cpu, bus, f);
+        break;
+    case 0x11:
+        op_cop1(cpu, bus, f);
+        break;
+    case 0x12:
+        op_cop2(cpu, bus, f);
+        break;
+    case 0x13:
+        op_cop3(cpu, bus, f);
+        break;
+    case 0x20:
+        op_lb(cpu, bus, f);
+        break;
+    case 0x21:
+        op_lh(cpu, bus, f);
+        break;
+    case 0x22:
+        op_lwl(cpu, bus, f);
+        break;
+    case 0x23:
+        op_lw(cpu, bus, f);
+        break;
+    case 0x24:
+        op_lbu(cpu, bus, f);
+        break;
+    case 0x25:
+        op_lhu(cpu, bus, f);
+        break;
+    case 0x26:
+        op_lwr(cpu, bus, f);
+        break;
+    case 0x28:
+        op_sb(cpu, bus, f);
+        break;
+    case 0x29:
+        op_sh(cpu, bus, f);
+        break;
+    case 0x2A:
+        op_swl(cpu, bus, f);
+        break;
+    case 0x2B:
+        op_sw(cpu, bus, f);
+        break;
+    case 0x2E:
+        op_swr(cpu, bus, f);
+        break;
+    case 0x30:
+        op_lwc0(cpu, bus, f);
+        break;
+    case 0x31:
+        op_lwc1(cpu, bus, f);
+        break;
+    case 0x32:
+        op_lwc2(cpu, bus, f);
+        break;
+    case 0x33:
+        op_lwc3(cpu, bus, f);
+        break;
+    case 0x38:
+        op_swc0(cpu, bus, f);
+        break;
+    case 0x39:
+        op_swc1(cpu, bus, f);
+        break;
+    case 0x3A:
+        op_swc2(cpu, bus, f);
+        break;
+    case 0x3B:
+        op_swc3(cpu, bus, f);
+        break;
+    default:
+        op_illegal(cpu, bus, f);
+        break;
     }
 }
 
@@ -1206,8 +1335,7 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
             continue;
         }
 
-        if (cpu->in_delay_slot || cpu->next_pc != cpu->pc + 4 ||
-            !bus_fetch_is_ram(bus, cpu->pc)) {
+        if (cpu->in_delay_slot || cpu->next_pc != cpu->pc + 4 || !bus_fetch_is_ram(bus, cpu->pc)) {
             cpu_step(cpu, bus);
             if (bus->immediate) {
                 return CpuRunStop::Immediate;
@@ -1215,8 +1343,7 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
             continue;
         }
 
-        CachedBlock* block =
-            code_cache_lookup(cache, bus, cpu->pc, watch.pc, watch.count);
+        CachedBlock* block = code_cache_lookup(cache, bus, cpu->pc, watch.pc, watch.count);
         if (!block) {
             cpu_step(cpu, bus);
             if (bus->immediate) {

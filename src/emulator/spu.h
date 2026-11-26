@@ -177,7 +177,7 @@ struct SpuVoice {
     bool playing;
     s16 history[4]; // oldest, older, old, new
     s16 decoded[28];
-    s16 adpcm_old;   // adaptive filter state, in decode order
+    s16 adpcm_old; // adaptive filter state, in decode order
     s16 adpcm_older;
     u8 block[16];
     u8 block_sample;

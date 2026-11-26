@@ -203,11 +203,13 @@ inline T* start_object(void* p) {
 
 } // namespace arena_detail
 
-#define push_array(a, T, n) \
-    (::arena_detail::start_array<T>(arena_push_zero((a), (iz)sizeof(T) * (iz)(n), (iz)alignof(T)), (iz)(n)))
-#define push_array_no_zero(a, T, n) \
-    (::arena_detail::start_array<T>(arena_push((a), (iz)sizeof(T) * (iz)(n), (iz)alignof(T)), (iz)(n)))
-#define push_struct(a, T) \
+#define push_array(a, T, n)                                                                        \
+    (::arena_detail::start_array<T>(arena_push_zero((a), (iz)sizeof(T) * (iz)(n), (iz)alignof(T)), \
+                                    (iz)(n)))
+#define push_array_no_zero(a, T, n)                                                                \
+    (::arena_detail::start_array<T>(arena_push((a), (iz)sizeof(T) * (iz)(n), (iz)alignof(T)),      \
+                                    (iz)(n)))
+#define push_struct(a, T)                                                                          \
     (::arena_detail::start_object<T>(arena_push_zero((a), (iz)sizeof(T), (iz)alignof(T))))
 #define push_bytes(a, n) ((u8*)arena_push((a), (iz)(n), 1))
 
@@ -264,9 +266,10 @@ struct ScopedDefer {
 #define PSX_DEFER_CAT_(a, b) a##b
 #define PSX_DEFER_CAT(a, b) PSX_DEFER_CAT_(a, b)
 
-#define DEFER(...)                                                                                \
-    [[maybe_unused]] const auto PSX_DEFER_CAT(defer_, __LINE__) =                                 \
-        ::defer_detail::ScopedDefer{[&]() __VA_ARGS__}
+#define DEFER(...)                                                                                 \
+    [[maybe_unused]] const auto PSX_DEFER_CAT(defer_, __LINE__) = ::defer_detail::ScopedDefer {    \
+        [&]() __VA_ARGS__                                                                          \
+    }
 
 // Strings
 //

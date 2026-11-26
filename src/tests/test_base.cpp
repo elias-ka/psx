@@ -1,9 +1,9 @@
+#include "agent_protocol.h"
 #include "base.h"
 #include "debug_server.h"
 #include "debug_state.h"
 #include "disc.h"
 #include "machine.h"
-#include "agent_protocol.h"
 #include "mips_disasm.h"
 #include "rsp.h"
 #include "runner.h"
@@ -132,9 +132,7 @@ static void test_defer() {
     Arena* a = arena_create(1 << 20);
     iz pos = arena_pos(a);
     {
-        DEFER({
-            arena_pop_to(a, pos);
-        });
+        DEFER({ arena_pop_to(a, pos); });
         push_bytes(a, 64);
         check(arena_pos(a) > pos, "defer allocates");
     }
@@ -142,9 +140,7 @@ static void test_defer() {
 
     iz early_pos = arena_pos(a);
     auto early = [&]() -> bool {
-        DEFER({
-            arena_pop_to(a, early_pos);
-        });
+        DEFER({ arena_pop_to(a, early_pos); });
         push_bytes(a, 32);
         return false;
     };
@@ -195,8 +191,8 @@ static void test_bus_cycles() {
     check(bus_fetch_cycles(&machine->bus, 0x80100000) == 1, "kseg0 fetch cycles");
     check(bus_fetch_cycles(&machine->bus, 0xA0100000) == 7, "kseg1 ram fetch cycles");
     check(bus_fetch_cycles(&machine->bus, 0xBFC00000) == 27, "bios fetch cycles");
-    check(bus_is_cached(0x00100000) && bus_is_cached(0x80100000) &&
-              !bus_is_cached(0xA0100000) && !bus_is_cached(0xBFC00000),
+    check(bus_is_cached(0x00100000) && bus_is_cached(0x80100000) && !bus_is_cached(0xA0100000) &&
+              !bus_is_cached(0xBFC00000),
           "cached region predicate");
 
     bus_write32(&machine->bus, 0x1F801020, 0x0000132C);
@@ -323,8 +319,7 @@ static void test_machine_cycles() {
     }
 
     check(machine->gpu.frame_ready, "ntsc field completes");
-    u64 expected =
-        ((u64)GPU_NTSC_FIELD_LINES * (u64)GPU_NTSC_LINE_HALF_CYCLES + 1u) / 2u;
+    u64 expected = ((u64)GPU_NTSC_FIELD_LINES * (u64)GPU_NTSC_LINE_HALF_CYCLES + 1u) / 2u;
     check(total == expected, "machine cycles match the ntsc field");
 
     arena_destroy(arena);
@@ -396,8 +391,7 @@ static void test_machine_run_field() {
     machine->gpu.frame_ready = false;
 
     u64 cycles = machine_run(machine, 4'000'000, true);
-    u64 expected =
-        ((u64)GPU_NTSC_FIELD_LINES * (u64)GPU_NTSC_LINE_HALF_CYCLES + 1u) / 2u;
+    u64 expected = ((u64)GPU_NTSC_FIELD_LINES * (u64)GPU_NTSC_LINE_HALF_CYCLES + 1u) / 2u;
     check(machine->gpu.frame_ready, "scheduled field completes");
     check(cycles >= expected - BLOCK_MAX_OPS && cycles <= expected + BLOCK_MAX_OPS,
           "scheduled field cycles within one block");
@@ -422,8 +416,7 @@ static void test_machine_run_spu() {
     setup_nop_loop(machine, 0x00100000);
 
     u64 cycles = machine_run(machine, SPU_SAMPLE_CYCLES, false);
-    check(cycles >= SPU_SAMPLE_CYCLES &&
-              cycles <= SPU_SAMPLE_CYCLES + (u32)BLOCK_MAX_OPS,
+    check(cycles >= SPU_SAMPLE_CYCLES && cycles <= SPU_SAMPLE_CYCLES + (u32)BLOCK_MAX_OPS,
           "scheduled spu budget");
     check(machine->spu.cycle_accum == (u32)(cycles - SPU_SAMPLE_CYCLES),
           "scheduled spu sample boundary");
@@ -513,8 +506,7 @@ static void test_machine_run_immediate() {
     check(machine->bus.immediate, "dma start sets immediate");
 
     machine_run(machine, 10, false);
-    check((machine->dma.channel[DMA_CHANNEL_GPU].chcr &
-           (DMA_CHCR_START | DMA_CHCR_FORCE)) == 0,
+    check((machine->dma.channel[DMA_CHANNEL_GPU].chcr & (DMA_CHCR_START | DMA_CHCR_FORCE)) == 0,
           "scheduled run services a dma start");
     check((machine->dma.pending_mask & (1u << DMA_CHANNEL_GPU)) == 0,
           "scheduled run clears dma pending");
@@ -546,8 +538,7 @@ static void reset_cpu_for_program(Machine* machine, u32 pc) {
 static void check_cpu_same(Cpu const* a, Cpu const* b, char const* message) {
     check(memcmp(a->gpr, b->gpr, sizeof(a->gpr)) == 0, message);
     check(a->hi == b->hi && a->lo == b->lo, message);
-    check(a->pc == b->pc && a->next_pc == b->next_pc && a->current_pc == b->current_pc,
-          message);
+    check(a->pc == b->pc && a->next_pc == b->next_pc && a->current_pc == b->current_pc, message);
     check(a->cycles_total == b->cycles_total, message);
     check(a->pending_load.valid == b->pending_load.valid &&
               a->pending_load.reg == b->pending_load.reg &&
@@ -621,9 +612,9 @@ static void test_block_differential() {
     CodeCache* cache = &machine->cache;
 
     u32 pc = 0x00100000;
-    bus_write32(bus, pc + 0, 0x24080003); // addiu t0, zero, 3
-    bus_write32(bus, pc + 4, 0x24090004); // addiu t1, zero, 4
-    bus_write32(bus, pc + 8, 0x01095021); // addu t2, t0, t1
+    bus_write32(bus, pc + 0, 0x24080003);  // addiu t0, zero, 3
+    bus_write32(bus, pc + 4, 0x24090004);  // addiu t1, zero, 4
+    bus_write32(bus, pc + 8, 0x01095021);  // addu t2, t0, t1
     bus_write32(bus, pc + 12, 0x000A5880); // sll t3, t2, 2
     write_jump(machine, pc + 16, pc);
     bus_write32(bus, pc + 20, 0); // nop
@@ -757,10 +748,10 @@ static void test_block_entry_interrupt_epc() {
     CodeCache* cache = &machine->cache;
     u32 pc = 0x00100300;
 
-    bus_write32(bus, pc + 0, 0x24080001); // addiu t0, zero, 1
-    bus_write32(bus, pc + 4, 0x24090002); // addiu t1, zero, 2
-    bus_write32(bus, pc + 8, 0x10000001); // beq zero, zero, +1
-    bus_write32(bus, pc + 12, 0);         // delay slot
+    bus_write32(bus, pc + 0, 0x24080001);  // addiu t0, zero, 1
+    bus_write32(bus, pc + 4, 0x24090002);  // addiu t1, zero, 2
+    bus_write32(bus, pc + 8, 0x10000001);  // beq zero, zero, +1
+    bus_write32(bus, pc + 12, 0);          // delay slot
     bus_write32(bus, pc + 16, 0x240A0003); // addiu t2, zero, 3
     write_jump(machine, pc + 20, pc);
     bus_write32(bus, pc + 24, 0);
@@ -890,7 +881,7 @@ static void test_load_completes_on_interrupt() {
     Cpu* cpu = &machine->cpu;
 
     bus_write32(&machine->bus, 0x00100010, 0xDEADBEEFu);
-    bus_write32(&machine->bus, 0x00100000, 0x8C820000u);  // lw v0, 0(a0)
+    bus_write32(&machine->bus, 0x00100000, 0x8C820000u); // lw v0, 0(a0)
 
     cpu->gpr[2] = 0x11111111u;
     cpu->gpr[4] = 0x00100010u;
@@ -962,8 +953,8 @@ static void test_disc_cue() {
 
     // Fourteen tracks in one file: track 1 data, the rest audio.
     char cue_text[4096];
-    iz pos = std::snprintf(cue_text, sizeof(cue_text),
-                           "TITLE \"Test Disc\"\nFILE \"%s\" BINARY\n", one_path);
+    iz pos = std::snprintf(cue_text, sizeof(cue_text), "TITLE \"Test Disc\"\nFILE \"%s\" BINARY\n",
+                           one_path);
     for (u32 i = 0; i < 14; i++) {
         pos += std::snprintf(cue_text + pos, sizeof(cue_text) - pos,
                              "  TRACK %02u %s\n    INDEX 01 00:00:%02u\n", i + 1,
@@ -1022,11 +1013,11 @@ static void test_disc_cue() {
                 per_track + per_track_pos, sizeof(per_track) - (uz)per_track_pos,
                 "FILE \"%s\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n", name);
         } else {
-            per_track_pos += std::snprintf(
-                per_track + per_track_pos, sizeof(per_track) - (uz)per_track_pos,
-                "FILE \"%s\" BINARY\n  TRACK %02u AUDIO\n"
-                "    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n",
-                name, i + 1);
+            per_track_pos +=
+                std::snprintf(per_track + per_track_pos, sizeof(per_track) - (uz)per_track_pos,
+                              "FILE \"%s\" BINARY\n  TRACK %02u AUDIO\n"
+                              "    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n",
+                              name, i + 1);
         }
     }
 
@@ -1086,19 +1077,16 @@ static void test_disc_cue() {
     u8 c2336_sector[2336] = {};
     c2336_sector[3] = 2;
     for (u32 i = 0; i < 10; i++) {
-        check(std::fwrite(c2336_sector, 1, sizeof(c2336_sector), c2336) ==
-                  sizeof(c2336_sector),
+        check(std::fwrite(c2336_sector, 1, sizeof(c2336_sector), c2336) == sizeof(c2336_sector),
               "2336 fixture write");
     }
     std::fclose(c2336);
     Str c2336_cue =
         "FILE \"psx_cue_2336.bin\" BINARY\n  TRACK 01 MODE2/2336\n    INDEX 01 00:00:00\n";
-    check(disc_parse_cue(&disc, c2336_cue, Str{}, DiscRegion::America, &error),
-          "2336 cue parses");
+    check(disc_parse_cue(&disc, c2336_cue, Str{}, DiscRegion::America, &error), "2336 cue parses");
     DiscSector c2336_read{};
     check(disc_read_sector(&disc, 0, &c2336_read), "2336 sector reads");
-    check(c2336_read.mode == 2 && c2336_read.data_offset == 24,
-          "2336 sector is restored to 2352");
+    check(c2336_read.mode == 2 && c2336_read.data_offset == 24, "2336 sector is restored to 2352");
     disc_unload(&disc);
     std::remove(c2336_path);
 
@@ -1157,14 +1145,12 @@ static void test_disc_title_serial() {
 }
 
 static u16 const MDEC_STANDARD_SCALE[64] = {
-    0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82,
-    0x7D8A, 0x6A6D, 0x471C, 0x18F8, 0xE707, 0xB8E3, 0x9592, 0x8275,
-    0x7641, 0x30FB, 0xCF04, 0x89BE, 0x89BE, 0xCF04, 0x30FB, 0x7641,
-    0x6A6D, 0xE707, 0x8275, 0xB8E3, 0x471C, 0x7D8A, 0x18F8, 0x9592,
-    0x5A82, 0xA57D, 0xA57D, 0x5A82, 0x5A82, 0xA57D, 0xA57D, 0x5A82,
-    0x471C, 0x8275, 0x18F8, 0x6A6D, 0x9592, 0xE707, 0x7D8A, 0xB8E3,
-    0x30FB, 0x89BE, 0x7641, 0xCF04, 0xCF04, 0x7641, 0x89BE, 0x30FB,
-    0x18F8, 0xB8E3, 0x6A6D, 0x8275, 0x7D8A, 0x9592, 0x471C, 0xE707,
+    0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x7D8A, 0x6A6D, 0x471C,
+    0x18F8, 0xE707, 0xB8E3, 0x9592, 0x8275, 0x7641, 0x30FB, 0xCF04, 0x89BE, 0x89BE, 0xCF04,
+    0x30FB, 0x7641, 0x6A6D, 0xE707, 0x8275, 0xB8E3, 0x471C, 0x7D8A, 0x18F8, 0x9592, 0x5A82,
+    0xA57D, 0xA57D, 0x5A82, 0x5A82, 0xA57D, 0xA57D, 0x5A82, 0x471C, 0x8275, 0x18F8, 0x6A6D,
+    0x9592, 0xE707, 0x7D8A, 0xB8E3, 0x30FB, 0x89BE, 0x7641, 0xCF04, 0xCF04, 0x7641, 0x89BE,
+    0x30FB, 0x18F8, 0xB8E3, 0x6A6D, 0x8275, 0x7D8A, 0x9592, 0x471C, 0xE707,
 };
 
 static void mdec_load_tables(Machine* machine) {
@@ -1179,8 +1165,7 @@ static void mdec_load_tables(Machine* machine) {
 
     u32 scale[32];
     for (u32 i = 0; i < 32; i++) {
-        scale[i] = (u32)MDEC_STANDARD_SCALE[i * 2] |
-                   ((u32)MDEC_STANDARD_SCALE[i * 2 + 1] << 16);
+        scale[i] = (u32)MDEC_STANDARD_SCALE[i * 2] | ((u32)MDEC_STANDARD_SCALE[i * 2 + 1] << 16);
     }
     bus_write32(&machine->bus, MDEC_BASE, 3u << 29);
     for (u32 i = 0; i < 32; i++) {
@@ -1215,8 +1200,7 @@ static void test_mdec_flat_macroblock() {
     mdec_load_tables(machine);
 
     u32 stream[6] = {
-        0xFE000000u, 0xFE000000u, 0xFE0001FFu,
-        0xFE0001FFu, 0xFE0001FFu, 0xFE0001FFu,
+        0xFE000000u, 0xFE000000u, 0xFE0001FFu, 0xFE0001FFu, 0xFE0001FFu, 0xFE0001FFu,
     };
     bus_write32(&machine->bus, MDEC_BASE, (1u << 29) | (2u << 27) | 6u);
     for (u32 i = 0; i < 6; i++) {
@@ -1241,8 +1225,7 @@ static void test_mdec_flat_macroblock() {
           "mdec output empty after read");
 
     // 15bpp, unsigned, bit 15 set: each 16-bit pixel is FFFFh.
-    bus_write32(&machine->bus, MDEC_BASE,
-                (1u << 29) | (3u << 27) | (1u << 25) | 6u);
+    bus_write32(&machine->bus, MDEC_BASE, (1u << 29) | (3u << 27) | (1u << 25) | 6u);
     for (u32 i = 0; i < 6; i++) {
         bus_write32(&machine->bus, MDEC_BASE, stream[i]);
     }
@@ -1269,8 +1252,7 @@ static void test_mdec_dma() {
     u32 const stream_addr = 0x00100000;
     u32 const output_addr = 0x00101000;
     u32 stream[6] = {
-        0xFE000000u, 0xFE000000u, 0xFE0001FFu,
-        0xFE0001FFu, 0xFE0001FFu, 0xFE0001FFu,
+        0xFE000000u, 0xFE000000u, 0xFE0001FFu, 0xFE0001FFu, 0xFE0001FFu, 0xFE0001FFu,
     };
     for (u32 i = 0; i < 6; i++) {
         bus_write32(&machine->bus, stream_addr + i * 4, stream[i]);
@@ -1294,13 +1276,11 @@ static void test_mdec_dma() {
     check((bus_read32(&machine->bus, DMA_BASE + DMA_CHANNEL_MDEC_IN * DMA_CHANNEL_STRIDE) ==
            stream_addr + 6u * 4u),
           "mdec dma in advanced madr");
-    check((bus_read32(&machine->bus,
-                      DMA_BASE + DMA_CHANNEL_MDEC_IN * DMA_CHANNEL_STRIDE + 4) &
+    check((bus_read32(&machine->bus, DMA_BASE + DMA_CHANNEL_MDEC_IN * DMA_CHANNEL_STRIDE + 4) &
            0xFFFF0000u) == 0,
           "mdec dma in consumed the block count");
 
-    bus_write32(&machine->bus, DMA_BASE + DMA_CHANNEL_MDEC_OUT * DMA_CHANNEL_STRIDE,
-                output_addr);
+    bus_write32(&machine->bus, DMA_BASE + DMA_CHANNEL_MDEC_OUT * DMA_CHANNEL_STRIDE, output_addr);
     bus_write32(&machine->bus, DMA_BASE + DMA_CHANNEL_MDEC_OUT * DMA_CHANNEL_STRIDE + 4,
                 (1u << 16) | 192u);
     bus_write32(&machine->bus, DMA_BASE + DMA_CHANNEL_MDEC_OUT * DMA_CHANNEL_STRIDE + 8,
@@ -1617,8 +1597,7 @@ static void test_cdrom_causes() {
 
     bus_write8(&machine->bus, 0x1F801800, 0);
     u8 ack_status = (u8)bus_read8(&machine->bus, 0x1F801801);
-    check(ack_status == before_status,
-          "init acknowledge reports the status before the transition");
+    check(ack_status == before_status, "init acknowledge reports the status before the transition");
 
     bus_write8(&machine->bus, 0x1F801800, 1);
     bus_write8(&machine->bus, 0x1F801803, 0x07);
@@ -1638,8 +1617,7 @@ static void test_cdrom_causes() {
           "irq2 stays latched after the drive cause clears");
     bus_write16(&machine->bus, 0x1F801070,
                 (u16)((u16)bus_read16(&machine->bus, 0x1F801070) & ~(u16)irq2));
-    check((bus_read16(&machine->bus, 0x1F801070) & irq2) == 0,
-          "irq2 released by the acknowledge");
+    check((bus_read16(&machine->bus, 0x1F801070) & irq2) == 0, "irq2 released by the acknowledge");
 
     bus_write8(&machine->bus, 0x1F801802, 0x00);
     bus_write8(&machine->bus, 0x1F801800, 0);
@@ -1647,8 +1625,7 @@ static void test_cdrom_causes() {
     machine->cdrom.command_timer = 0;
     machine_step(machine);
     check(machine->cdrom.cause == CDROM_CAUSE_ACK, "masked cause is visible");
-    check((bus_read16(&machine->bus, 0x1F801070) & irq2) == 0,
-          "masked cause does not raise irq2");
+    check((bus_read16(&machine->bus, 0x1F801070) & irq2) == 0, "masked cause does not raise irq2");
 
     bus_write8(&machine->bus, 0x1F801801, CDROM_CMD_NOP);
     machine->cdrom.command_timer = 0;
@@ -1685,9 +1662,7 @@ static void cdrom_clear_cause(Machine* machine) {
 static u8 cdrom_result(Machine* machine) { return (u8)bus_read8(&machine->bus, 0x1F801801); }
 
 // The HC05 needs a main-loop pass before the queued response becomes visible.
-static void cdrom_promote(Machine* machine) {
-    cdrom_step(&machine->cdrom, CDROM_PROMOTE_CYCLES);
-}
+static void cdrom_promote(Machine* machine) { cdrom_step(&machine->cdrom, CDROM_PROMOTE_CYCLES); }
 
 static void test_cdrom_pickup_delay() {
     Arena* arena = arena_create(64 << 20);
@@ -1731,7 +1706,8 @@ static void test_cdrom_commands() {
     for (u32 i = 0; i < 5; i++) {
         param[i] = cdrom_result(machine);
     }
-    check(param[0] == machine->cdrom.stat && param[1] == machine->cdrom.mode, "getparam status and mode");
+    check(param[0] == machine->cdrom.stat && param[1] == machine->cdrom.mode,
+          "getparam status and mode");
     check(param[2] == 0 && param[3] == 0 && param[4] == 0, "getparam filter and null byte");
     cdrom_clear_cause(machine);
     machine_step(machine);
@@ -1860,8 +1836,7 @@ static void test_cdrom_seek_location() {
     for (u32 i = 0; i < 8; i++) {
         loc[i] = cdrom_result(machine);
     }
-    check(loc[0] == 0x00 && loc[1] == 0x02 && loc[2] == 0x16 && loc[3] == 0x02,
-          "getlocl header");
+    check(loc[0] == 0x00 && loc[1] == 0x02 && loc[2] == 0x16 && loc[3] == 0x02, "getlocl header");
     check(loc[4] == 0 && loc[5] == 0 && loc[6] == 0 && loc[7] == 0, "getlocl subheader");
     cdrom_clear_cause(machine);
     machine_step(machine);
@@ -2049,8 +2024,7 @@ static void test_cdrom_drive_state() {
     check(cdrom_result(machine) == machine->cdrom.stat, "getparam status after setmode");
     check(cdrom_result(machine) == 0x80, "setmode round trip");
     check(cdrom_result(machine) == 0x00, "getparam null byte");
-    check(cdrom_result(machine) == 0x01 && cdrom_result(machine) == 0x02,
-          "setfilter round trip");
+    check(cdrom_result(machine) == 0x01 && cdrom_result(machine) == 0x02, "setfilter round trip");
     cdrom_clear_cause(machine);
     machine_step(machine);
 
@@ -2287,8 +2261,7 @@ static void test_cdrom_command_edges() {
     cdrom_send_command(machine, CDROM_CMD_READN);
     machine_step(machine);
     check(machine->cdrom.cause == CDROM_CAUSE_ACK, "read acknowledges while active");
-    check(!machine->cdrom.seeking && machine->cdrom.reading,
-          "read continues without a new setloc");
+    check(!machine->cdrom.seeking && machine->cdrom.reading, "read continues without a new setloc");
     cdrom_clear_cause(machine);
     machine_step(machine);
 
@@ -2536,8 +2509,8 @@ static void test_cdrom_xa_filter() {
         u8* sector = data + i * DISC_SECTOR_SIZE;
         sector[15] = 2;
     }
-    data[1 * DISC_SECTOR_SIZE + 16] = 0; // file 0
-    data[1 * DISC_SECTOR_SIZE + 17] = 0; // channel 0
+    data[1 * DISC_SECTOR_SIZE + 16] = 0;    // file 0
+    data[1 * DISC_SECTOR_SIZE + 17] = 0;    // channel 0
     data[1 * DISC_SECTOR_SIZE + 18] = 0x64; // audio + real-time
     data[2 * DISC_SECTOR_SIZE + 16] = 1;    // file 1
     data[2 * DISC_SECTOR_SIZE + 17] = 2;    // channel 2
@@ -2966,8 +2939,7 @@ static void test_cdrom_play_report() {
     }
     check((report[0] & CDROM_STAT_PLAYING) != 0, "play report carries the playing status");
     check(report[1] == 0x02 && report[2] == 0x01, "play report track and index");
-    check(report[3] == 0x00 && report[4] == 0x02 && report[5] == 0x00,
-          "play report absolute msf");
+    check(report[3] == 0x00 && report[4] == 0x02 && report[5] == 0x00, "play report absolute msf");
     check(report[6] == 0 && report[7] == 0, "play report peak");
 
     arena_destroy(arena);
@@ -2992,8 +2964,7 @@ static void test_spu_cd_audio() {
 
     spu_step(&machine->spu, SPU_SAMPLE_CYCLES);
     spu_flush(&machine->spu);
-    check(capture.count == 1 && capture.frames[0][0] == 0x0FFF &&
-              capture.frames[0][1] == 0x1FFF,
+    check(capture.count == 1 && capture.frames[0][0] == 0x0FFF && capture.frames[0][1] == 0x1FFF,
           "cd audio is mixed");
 
     machine->spu.control = SPU_CNT_I2SA_INPUT; // voices disabled, CD still on
@@ -3012,8 +2983,7 @@ static void test_spu_cd_audio() {
     machine->spu.regs[SPU_OFFSET_AVOLR >> 1] = 0x4000;
     spu_step(&machine->spu, SPU_SAMPLE_CYCLES);
     spu_flush(&machine->spu);
-    check(capture.count == 4 && capture.frames[3][0] == 0x0800 &&
-              capture.frames[3][1] == 0x1000,
+    check(capture.count == 4 && capture.frames[3][0] == 0x0800 && capture.frames[3][1] == 0x1000,
           "cd volume scales the input");
 
     arena_destroy(arena);
@@ -3070,8 +3040,7 @@ static void test_sio0_registers() {
     check(!machine->sio0.rx_pending, "sio0 needs txen to transfer");
     bus_write16(&machine->bus, 0x1F80104A, 0x0001);
     bus_write8(&machine->bus, 0x1F801040, 0x01);
-    check(machine->sio0.rx_pending && machine->sio0.rx == 0xFF,
-          "sio0 transfers with txen");
+    check(machine->sio0.rx_pending && machine->sio0.rx == 0xFF, "sio0 transfers with txen");
 
     // The controller request follows the transfer window, not the byte.
     check(!machine->sio0.irq, "sio0 request is deferred");
@@ -3130,8 +3099,7 @@ static void test_memory_card_format() {
 
     check(data[0] == 'M' && data[1] == 'C', "card header");
     check(data[MEMORY_CARD_SECTOR_SIZE - 1] == 0x0E, "empty card checksum");
-    check(data[MEMORY_CARD_SECTOR_SIZE - 1] == memory_card_frame_checksum(data),
-          "header checksum");
+    check(data[MEMORY_CARD_SECTOR_SIZE - 1] == memory_card_frame_checksum(data), "header checksum");
 
     for (u32 i = 1; i < 16; i++) {
         u8* frame = data + (iz)i * MEMORY_CARD_SECTOR_SIZE;
@@ -3398,8 +3366,7 @@ static void test_sockets() {
     check(os_socket_send(client, "hi", 2) == 2, "socket send");
     check(os_socket_wait_readable(accepted, 1000), "socket readable");
     char data[4] = {};
-    check(os_socket_recv(accepted, data, 2) == 2 && std::memcmp(data, "hi", 2) == 0,
-          "socket recv");
+    check(os_socket_recv(accepted, data, 2) == 2 && std::memcmp(data, "hi", 2) == 0, "socket recv");
     os_socket_close(accepted);
     os_socket_close(client);
     os_socket_close(listener);
@@ -3410,24 +3377,25 @@ static void test_mips_disasm() {
     mips_disasm_word(0x80010000, 0x00000000, text, (iz)sizeof(text));
     check(str_compare(str_from_cstr(text), "nop") == 0, "disasm nop");
     mips_disasm_word(0x80010000, 0x27BDFFE0, text, (iz)sizeof(text));
-    check(str_contains(str_from_cstr(text), "addiu") &&
-              str_contains(str_from_cstr(text), "$sp"), "disasm addiu");
+    check(str_contains(str_from_cstr(text), "addiu") && str_contains(str_from_cstr(text), "$sp"),
+          "disasm addiu");
     mips_disasm_word(0x80010000, 0x8C820000, text, (iz)sizeof(text));
-    check(str_contains(str_from_cstr(text), "lw") &&
-              str_contains(str_from_cstr(text), "$v0"), "disasm lw");
+    check(str_contains(str_from_cstr(text), "lw") && str_contains(str_from_cstr(text), "$v0"),
+          "disasm lw");
     mips_disasm_word(0x80010000, 0x00851021, text, (iz)sizeof(text));
     check(str_contains(str_from_cstr(text), "addu"), "disasm addu");
     mips_disasm_word(0x80010000, 0x03E00008, text, (iz)sizeof(text));
-    check(str_contains(str_from_cstr(text), "jr") &&
-              str_contains(str_from_cstr(text), "$ra"), "disasm jr");
+    check(str_contains(str_from_cstr(text), "jr") && str_contains(str_from_cstr(text), "$ra"),
+          "disasm jr");
     mips_disasm_word(0x80010000, 0x08004000, text, (iz)sizeof(text));
     check(str_contains(str_from_cstr(text), "j 0x80010000"), "disasm j");
     mips_disasm_word(0x80010000, 0x11000002, text, (iz)sizeof(text));
     check(str_contains(str_from_cstr(text), "beq") &&
-              str_contains(str_from_cstr(text), "0x8001000C"), "disasm beq target");
+              str_contains(str_from_cstr(text), "0x8001000C"),
+          "disasm beq target");
     mips_disasm_word(0x80010000, 0x24040005, text, (iz)sizeof(text));
-    check(str_contains(str_from_cstr(text), "li") &&
-              str_contains(str_from_cstr(text), "$a0"), "disasm li");
+    check(str_contains(str_from_cstr(text), "li") && str_contains(str_from_cstr(text), "$a0"),
+          "disasm li");
     mips_disasm_word(0x80010000, 0x012A4021, text, (iz)sizeof(text));
     check(str_contains(str_from_cstr(text), "addu"), "disasm addu registers");
     mips_disasm_word(0x80010000, 0xFFFFFFFF, text, (iz)sizeof(text));
@@ -3440,8 +3408,7 @@ static void test_agent_protocol() {
     u32 count = agent_tokenize(line, tokens, 16);
     check(count == 4, "agent token count");
     check(str_compare(str_from_cstr(tokens[0]), "fields") == 0, "agent token command");
-    check(str_compare(str_from_cstr(tokens[1]), "spu.voice[3].pitch_reg") == 0,
-          "agent token path");
+    check(str_compare(str_from_cstr(tokens[1]), "spu.voice[3].pitch_reg") == 0, "agent token path");
 
     char quoted[] = "screenshot --file \"C:\\shots\\a b.png\"";
     char* quoted_tokens[8] = {};
@@ -3459,11 +3426,11 @@ static void test_agent_protocol() {
           "agent json string quoted");
 
     len = agent_ok_json(json, (iz)sizeof(json));
-    check(str_contains({json, len}, "\"ok\":true") &&
-              str_contains({json, len}, "\"proto\":1"), "agent ok envelope");
+    check(str_contains({json, len}, "\"ok\":true") && str_contains({json, len}, "\"proto\":1"),
+          "agent ok envelope");
 
-    len = agent_error_json(json, (iz)sizeof(json), "bad_request", "missing address",
-                           "use read ADDR");
+    len =
+        agent_error_json(json, (iz)sizeof(json), "bad_request", "missing address", "use read ADDR");
     check(str_contains({json, len}, "\"ok\":false") &&
               str_contains({json, len}, "\"code\":\"bad_request\"") &&
               str_contains({json, len}, "\"hint\":\"use read ADDR\""),
@@ -3526,16 +3493,19 @@ static void test_debug_server_layout() {
     check(str_contains(xml_text, "org.gnu.gdb.mips.cpu"), "target xml cpu feature");
     check(str_contains(xml_text, "psx.cop0"), "target xml cop0 feature");
     check(str_contains(xml_text, "psx.gte"), "target xml gte feature");
-    check(str_contains(xml_text, "reg name=\"pc\" bitsize=\"32\" type=\"code_ptr\" regnum=\"34\" generic=\"pc\""),
+    check(str_contains(
+              xml_text,
+              "reg name=\"pc\" bitsize=\"32\" type=\"code_ptr\" regnum=\"34\" generic=\"pc\""),
           "target xml pc generic");
-    check(str_contains(xml_text, "reg name=\"r29\" bitsize=\"32\" type=\"uint32\" regnum=\"29\" generic=\"sp\""),
+    check(str_contains(
+              xml_text,
+              "reg name=\"r29\" bitsize=\"32\" type=\"uint32\" regnum=\"29\" generic=\"sp\""),
           "target xml sp generic");
 
     char chunk[128] = {};
     iz chunk_len = rsp_xfer_chunk(chunk, (iz)sizeof(chunk), xml, (iz)xml_len, 0, 64);
     check(chunk_len > 1 && chunk[0] == 'm', "target xml first chunk");
-    chunk_len = rsp_xfer_chunk(chunk, (iz)sizeof(chunk), xml, (iz)xml_len,
-                               xml_len - 16, 64);
+    chunk_len = rsp_xfer_chunk(chunk, (iz)sizeof(chunk), xml, (iz)xml_len, xml_len - 16, 64);
     check(chunk_len > 1 && chunk[0] == 'l', "target xml last chunk");
 
     arena_destroy(arena);
@@ -3580,8 +3550,7 @@ static void test_debug_state_regions() {
             check(!seen[(u32)region.subsystem], "state region is unique");
             seen[(u32)region.subsystem] = true;
             state_regions++;
-            DebugStructDesc const* desc =
-                debug_state_struct_for_subsystem(region.subsystem);
+            DebugStructDesc const* desc = debug_state_struct_for_subsystem(region.subsystem);
             check(desc != nullptr, "state region has a descriptor");
             check(desc->size == region.size, "descriptor and region sizes agree");
             check(desc->size <= 0x10000, "state region fits its block");
@@ -3598,8 +3567,7 @@ static void test_debug_state_regions() {
     check(debug_state_read(state, DebugSubsystem::Gpu, 0, 4, &first_word),
           "region table supports state reads");
     u8 gpu_base[4] = {};
-    check(debug_state_read_address(state, 0xE0030000u, 4, gpu_base),
-          "gpu state base address read");
+    check(debug_state_read_address(state, 0xE0030000u, 4, gpu_base), "gpu state base address read");
 
     arena_destroy(arena);
 }
@@ -3737,13 +3705,13 @@ static void test_debug_state_mirrors() {
     check(view.data && *(u32 const*)view.data == 0x40000000, "gte flag value");
 
     u64 pointer_value = ~(u64)0;
-    check(debug_state_read(state, DebugSubsystem::Bus, offsetof(Bus, ram),
-                           (u32)sizeof(void*), &pointer_value),
+    check(debug_state_read(state, DebugSubsystem::Bus, offsetof(Bus, ram), (u32)sizeof(void*),
+                           &pointer_value),
           "bus pointer read");
     check(pointer_value == 0, "bus pointer excluded");
     u64 child_value = ~(u64)0;
-    check(debug_state_read(state, DebugSubsystem::Cpu, offsetof(Cpu, gte),
-                           (u32)sizeof(u64), &child_value),
+    check(debug_state_read(state, DebugSubsystem::Cpu, offsetof(Cpu, gte), (u32)sizeof(u64),
+                           &child_value),
           "cpu child read");
     check(child_value == 0, "cpu child view excluded from parent mirror");
 
@@ -3936,8 +3904,7 @@ static void test_debug_state_decode() {
     check(cd.saw_cd_error, "cdrom error cause");
 
     DecodeCapture sio = {};
-    check(debug_state_decode(DebugDecoder::Sio0Ctrl, 1, capture_decode, &sio),
-          "sio0 ctrl decoded");
+    check(debug_state_decode(DebugDecoder::Sio0Ctrl, 1, capture_decode, &sio), "sio0 ctrl decoded");
     check(sio.saw_tx_enable, "sio0 tx enable");
 
     DecodeCapture sio_stat = {};
@@ -3958,16 +3925,13 @@ static void test_debug_state_exclusions() {
         for (u32 field_index = 0; field_index < desc->field_count; field_index++) {
             DebugFieldDesc const* field = &desc->fields[field_index];
             if (field->kind == DebugFieldKind::Excluded) {
-                check(field->exclusion && field->exclusion[0] != 0,
-                      "excluded field has a reason");
-                check(field->category == DebugFieldCategory::Excluded,
-                      "excluded field category");
+                check(field->exclusion && field->exclusion[0] != 0, "excluded field has a reason");
+                check(field->category == DebugFieldCategory::Excluded, "excluded field category");
                 excluded++;
             } else {
                 check(field->exclusion == nullptr, "included field has no exclusion");
             }
-            if (field->type == DebugValueType::Pointer ||
-                field->type == DebugValueType::Function ||
+            if (field->type == DebugValueType::Pointer || field->type == DebugValueType::Function ||
                 field->type == DebugValueType::File) {
                 if (field->kind != DebugFieldKind::Excluded) {
                     saw_included_pointer = true;
@@ -4021,12 +3985,13 @@ static void test_debug_state_snapshots() {
     check(first->data_size == (u32)DebugSubsystem::Count * DEBUG_SUBSYSTEM_STRIDE,
           "snapshot data size");
 
-    u32 const* snapshot_status = (u32 const*)(first->data +
-        (u32)DebugSubsystem::Gpu * DEBUG_SUBSYSTEM_STRIDE + offsetof(Gpu, status));
+    u32 const* snapshot_status =
+        (u32 const*)(first->data + (u32)DebugSubsystem::Gpu * DEBUG_SUBSYSTEM_STRIDE +
+                     offsetof(Gpu, status));
     check(*snapshot_status == 0x11111111, "snapshot gpu status");
-    u16 const* snapshot_pitch = (u16 const*)(first->data +
-        (u32)DebugSubsystem::Spu * DEBUG_SUBSYSTEM_STRIDE + offsetof(Spu, voice) +
-        3 * sizeof(SpuVoice) + offsetof(SpuVoice, pitch_reg));
+    u16 const* snapshot_pitch =
+        (u16 const*)(first->data + (u32)DebugSubsystem::Spu * DEBUG_SUBSYSTEM_STRIDE +
+                     offsetof(Spu, voice) + 3 * sizeof(SpuVoice) + offsetof(SpuVoice, pitch_reg));
     check(*snapshot_pitch == 0x1234, "snapshot spu voice");
 
     machine->gpu.status = 0x22222222;
@@ -4199,8 +4164,8 @@ static void test_debug_state() {
     check(view.data && *(u32 const*)view.data == 0x14802000, "gpu status value");
 
     check(debug_state_get(state, "spu.voice[3].pitch_reg", &view), "spu voice path");
-    check(view.offset == offsetof(Spu, voice) + 3 * sizeof(SpuVoice) +
-                               offsetof(SpuVoice, pitch_reg),
+    check(view.offset ==
+              offsetof(Spu, voice) + 3 * sizeof(SpuVoice) + offsetof(SpuVoice, pitch_reg),
           "spu voice offset");
     check(view.data && *(u16 const*)view.data == 0x1234, "spu voice value");
 
@@ -4225,17 +4190,14 @@ static void test_debug_state() {
           "excluded field reason");
 
     DebugFieldCounter gpu_fields = {};
-    debug_state_list(state, "gpu", 1, DebugFieldCategory::Count, 0, count_debug_field,
-                     &gpu_fields);
+    debug_state_list(state, "gpu", 1, DebugFieldCategory::Count, 0, count_debug_field, &gpu_fields);
     check(gpu_fields.count > 10, "gpu fields listed");
     check(gpu_fields.excluded > 0, "gpu exclusions listed");
 
     DebugFieldCounter guest_cpu = {};
-    debug_state_list(state, "cpu", 1, DebugFieldCategory::Guest, 0, count_debug_field,
-                     &guest_cpu);
+    debug_state_list(state, "cpu", 1, DebugFieldCategory::Guest, 0, count_debug_field, &guest_cpu);
     DebugFieldCounter all_cpu = {};
-    debug_state_list(state, "cpu", 1, DebugFieldCategory::Count, 0, count_debug_field,
-                     &all_cpu);
+    debug_state_list(state, "cpu", 1, DebugFieldCategory::Count, 0, count_debug_field, &all_cpu);
     check(guest_cpu.count > 0, "guest cpu fields listed");
     check(all_cpu.count > guest_cpu.count, "guest filter omits cpu internals");
 
@@ -4246,8 +4208,7 @@ static void test_debug_state() {
 
     DebugRegionInfo const* region = nullptr;
     u32 region_offset = 0;
-    check(debug_state_region_lookup(0xE0030000u + offsetof(Gpu, status), &region,
-                                    &region_offset),
+    check(debug_state_region_lookup(0xE0030000u + offsetof(Gpu, status), &region, &region_offset),
           "state region lookup");
     check(region && region->subsystem == DebugSubsystem::Gpu &&
               region_offset == offsetof(Gpu, status),

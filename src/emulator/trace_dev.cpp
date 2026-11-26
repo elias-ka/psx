@@ -16,13 +16,13 @@ bool trace_dev_open(TraceDev* trace, char const* path, u32 field) {
     trace->field = field;
     // Header line: the fields are fixed-width so the log stays readable and
     // still parses with a split.
-    std::fprintf(trace->file, "# trace-dev field=%u format: field cycle pc r|w region offset value\n",
-                 field);
+    std::fprintf(trace->file,
+                 "# trace-dev field=%u format: field cycle pc r|w region offset value\n", field);
     return true;
 }
 
-void trace_dev_access(TraceDev* trace, u32 field, u64 cycle, u32 pc, char const* region,
-                      u32 offset, bool write, u32 value) {
+void trace_dev_access(TraceDev* trace, u32 field, u64 cycle, u32 pc, char const* region, u32 offset,
+                      bool write, u32 value) {
     if (!trace_active(trace, field)) {
         return;
     }
@@ -74,10 +74,11 @@ void trace_dev_field_end(TraceDev* trace) {
     }
     trace->finished = true;
 
-    std::fprintf(trace->file,
-                 "# field-end field=%u lines=%u cap=%s distinct_pcs=%u samples=%llu dropped_pcs=%u\n",
-                 trace->field, trace->lines, trace->cap_hit ? "hit" : "no", trace->pc_entries,
-                 (unsigned long long)trace->samples, trace->pc_dropped);
+    std::fprintf(
+        trace->file,
+        "# field-end field=%u lines=%u cap=%s distinct_pcs=%u samples=%llu dropped_pcs=%u\n",
+        trace->field, trace->lines, trace->cap_hit ? "hit" : "no", trace->pc_entries,
+        (unsigned long long)trace->samples, trace->pc_dropped);
 
     // Keep the hottest 16 distinct PCs, ordered by count then address. The
     // table is small so a linear scan with insertion is enough.
@@ -117,8 +118,7 @@ void trace_dev_field_end(TraceDev* trace) {
     u32 const start = trace->last_count < TRACE_DEV_LAST_PCS ? 0 : trace->last_head;
     std::fprintf(trace->file, "# last-pcs %u\n", trace->last_count);
     for (u32 i = 0; i < trace->last_count; i++) {
-        std::fprintf(trace->file, "%08X\n",
-                     trace->last_pc[(start + i) % TRACE_DEV_LAST_PCS]);
+        std::fprintf(trace->file, "%08X\n", trace->last_pc[(start + i) % TRACE_DEV_LAST_PCS]);
     }
     std::fflush(trace->file);
 }

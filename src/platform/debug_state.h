@@ -91,9 +91,9 @@ struct DebugFieldDesc {
     DebugDecoder decoder;
     char const* exclusion;
     u32 offset;
-    u32 size;   // element size for arrays; total size for a scalar or struct
-    u32 count;  // total elements; 1 for a scalar or struct
-    u8 rank;    // array rank, 0 for a scalar/struct
+    u32 size;  // element size for arrays; total size for a scalar or struct
+    u32 count; // total elements; 1 for a scalar or struct
+    u8 rank;   // array rank, 0 for a scalar/struct
     u32 dims[2];
     DebugStructDesc const* element;
     DebugSubsystem child;
@@ -123,10 +123,10 @@ struct DebugFieldView {
     DebugFieldCategory category;
     DebugDecoder decoder;
     char const* exclusion;
-    u32 offset;    // absolute offset in the subsystem's mirror
-    u32 size;      // element size
-    u32 count;     // element count for arrays, otherwise 1
-    u32 index;     // selected array element, or DEBUG_FIELD_NO_INDEX
+    u32 offset; // absolute offset in the subsystem's mirror
+    u32 size;   // element size
+    u32 count;  // element count for arrays, otherwise 1
+    u32 index;  // selected array element, or DEBUG_FIELD_NO_INDEX
     u8 const* data;
     u32 data_size;
     DebugSubsystem child;
@@ -154,8 +154,7 @@ u32 debug_state_region_count();
 DebugRegionInfo const& debug_state_region(u32 index);
 bool debug_state_region_lookup(u32 address, DebugRegionInfo const** region, u32* offset);
 
-bool debug_state_read(DebugState* state, DebugSubsystem subsystem, u32 offset, u32 len,
-                      void* dst);
+bool debug_state_read(DebugState* state, DebugSubsystem subsystem, u32 offset, u32 len, void* dst);
 bool debug_state_read_address(DebugState* state, u32 address, u32 len, void* dst);
 
 // Field lookup and traversal. `path` is a subsystem name optionally followed by
@@ -170,8 +169,7 @@ void debug_state_list(DebugState* state, Str path, u32 depth, DebugFieldCategory
 // Pure status decoders. The visitor receives one named item per decoded bit or
 // subfield; the raw value is always still available in the field view.
 using DebugDecodeVisitor = void (*)(void* ctx, Str name, Str value);
-bool debug_state_decode(DebugDecoder decoder, u32 value, DebugDecodeVisitor visitor,
-                        void* ctx);
+bool debug_state_decode(DebugDecoder decoder, u32 value, DebugDecodeVisitor visitor, void* ctx);
 
 inline constexpr u32 DEBUG_SNAPSHOT_SLOTS = 4;
 

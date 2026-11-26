@@ -94,7 +94,7 @@ struct Machine {
     Mdec mdec;
     SpuClock spu_clock;
     u32 timer_irq_levels;
-    u32 device_cycles; // cycles the devices have not consumed yet
+    u32 device_cycles;       // cycles the devices have not consumed yet
     u32 device_hblank_ticks; // hblank events owed to the batched devices
     u32 device_vblank_ticks; // vblank events owed to the batched devices
     MachineProfile* profile;

@@ -1,8 +1,6 @@
 #include "disc.h"
 
-bool disc_bcd_valid(u8 value) {
-    return (value & 0x0Fu) <= 9 && (value >> 4) <= 9;
-}
+bool disc_bcd_valid(u8 value) { return (value & 0x0Fu) <= 9 && (value >> 4) <= 9; }
 
 u8 disc_to_bcd(u8 value) { return (u8)(((value / 10u) << 4) | (value % 10u)); }
 

@@ -490,8 +490,7 @@ static void dma_run_spu(Machine* machine) {
     // Data only moves while the SPU's applied transfer mode matches the
     // direction; the channel still completes so software cannot hang.
     SpuTransferMode mode = spu_transfer_mode(&machine->spu);
-    bool mode_ok = to_device ? mode == SpuTransferMode::DmaWrite
-                             : mode == SpuTransferMode::DmaRead;
+    bool mode_ok = to_device ? mode == SpuTransferMode::DmaWrite : mode == SpuTransferMode::DmaRead;
 
     u32 addr = ch->madr & 0x00FFFFFFu;
     u32 words = 0;
@@ -663,8 +662,7 @@ void dma_tick(Machine* machine, u32 cycles) {
             if (dma->delay_channel == DMA_CHANNEL_SPU) {
                 machine->spu.transfer_busy = false;
             }
-            dma_finish_channel(machine, dma->delay_channel, dma->delay_bus_error,
-                               dma->delay_words);
+            dma_finish_channel(machine, dma->delay_channel, dma->delay_bus_error, dma->delay_words);
         } else {
             dma->delay_cycles -= cycles;
         }

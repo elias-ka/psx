@@ -86,9 +86,7 @@ int main(int argc, char** argv) {
         launch_finish(&launch);
         return 1;
     }
-    DEFER({
-        launch_finish(&launch);
-    });
+    DEFER({ launch_finish(&launch); });
 
     Frontend* frontend =
         frontend_create(launch.persistent, &launch.machine->gpu, options.scale, launch.title,

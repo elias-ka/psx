@@ -144,8 +144,7 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
         if (launch->sideload_pending) {
             std::println("EXE {} sideloads after BIOS boot", options.exe);
         } else {
-            if (!session_apply_sideload(machine, exe_data, launch->debug,
-                                        options.break_at_entry)) {
+            if (!session_apply_sideload(machine, exe_data, launch->debug, options.break_at_entry)) {
                 return false;
             }
         }

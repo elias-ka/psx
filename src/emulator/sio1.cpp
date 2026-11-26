@@ -82,8 +82,7 @@ void sio1_write(Sio1* sio1, u32 offset, u32 value, u32 width) {
         // A byte written with TXEN set is sent immediately. Nothing consumes
         // it, so the transmitter is ready again in the same pass; TXIEN then
         // raises the documented ready request.
-        if ((sio1->control & SIO1_CR_TXEN) != 0 &&
-            (sio1->control & SIO1_CR_TXIEN) != 0) {
+        if ((sio1->control & SIO1_CR_TXEN) != 0 && (sio1->control & SIO1_CR_TXIEN) != 0) {
             sio1->irq = true;
         }
         break;

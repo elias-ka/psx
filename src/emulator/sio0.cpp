@@ -1,6 +1,5 @@
 #include "sio0.h"
 
-
 // SIO0 links the CPU to the controller and memory card sockets. Both devices
 // share the data lines and are selected by the first byte of a packet.
 // ps1_docs/sio/serialinterfacessio.md
@@ -162,8 +161,7 @@ static void sio0_exchange(Sio0* sio0, u8 byte) {
             return;
         }
         sio0->rx = port->pad.tx;
-        u16 buttons = sio0->pad_input ? sio0->pad_input(sio0->pad_input_ctx)
-                                      : PAD_BUTTONS_RELEASED;
+        u16 buttons = sio0->pad_input ? sio0->pad_input(sio0->pad_input_ctx) : PAD_BUTTONS_RELEASED;
         if (port->pad.phase != 0) {
             buttons = port->pad.buttons;
         }

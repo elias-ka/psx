@@ -1,7 +1,7 @@
 #include "debug_server.h"
 
-#include "debug_state.h"
 #include "agent_protocol.h"
+#include "debug_state.h"
 #include "machine.h"
 #include "mips_disasm.h"
 #include "rsp.h"
@@ -116,8 +116,7 @@ struct TextBuffer {
     bool truncated = false;
 };
 
-static void debug_trace_callback(void* ctx, char const* region, u32 offset, bool write,
-                                 u32 value);
+static void debug_trace_callback(void* ctx, char const* region, u32 offset, bool write, u32 value);
 
 static void text_append(TextBuffer* text, Str value) {
     if (text->len + value.len >= text->cap) {
@@ -137,8 +136,8 @@ static void text_appendf(TextBuffer* text, char const* format, ...) {
     }
     va_list args;
     va_start(args, format);
-    int written = std::vsnprintf(text->data + text->len, (size_t)(text->cap - text->len), format,
-                                 args);
+    int written =
+        std::vsnprintf(text->data + text->len, (size_t)(text->cap - text->len), format, args);
     va_end(args);
     if (written > 0) {
         if ((iz)written >= text->cap - text->len) {
@@ -279,8 +278,8 @@ static void build_xml(DebugServer* server) {
         char const* generic = i == 32 + 2 ? " generic=\"pc\"" : (i == 29 ? " generic=\"sp\"" : "");
         char const* type = i == 32 + 2 ? "code_ptr" : "uint32";
         appendf(server->xml, (iz)sizeof(server->xml), &len,
-                "<reg name=\"%s\" bitsize=\"32\" type=\"%s\" regnum=\"%u\"%s/>\n", reg.name,
-                type, i, generic);
+                "<reg name=\"%s\" bitsize=\"32\" type=\"%s\" regnum=\"%u\"%s/>\n", reg.name, type,
+                i, generic);
     }
     appendf(server->xml, (iz)sizeof(server->xml), &len, "</feature>\n</target>\n");
     server->xml_len = len;
@@ -289,13 +288,20 @@ static void build_xml(DebugServer* server) {
 static u32 read_reg(DebugServer* server, RegDef const& reg) {
     Machine* machine = server->machine;
     switch (reg.kind) {
-    case RegKind::Gpr: return machine->cpu.gpr[reg.index];
-    case RegKind::Lo: return machine->cpu.lo;
-    case RegKind::Hi: return machine->cpu.hi;
-    case RegKind::Pc: return machine->cpu.pc;
-    case RegKind::Cop0: return machine->cpu.cop0[reg.index];
-    case RegKind::GteData: return gte_read_data(&machine->cpu.gte, reg.index);
-    case RegKind::GteCtrl: return gte_read_control(&machine->cpu.gte, reg.index);
+    case RegKind::Gpr:
+        return machine->cpu.gpr[reg.index];
+    case RegKind::Lo:
+        return machine->cpu.lo;
+    case RegKind::Hi:
+        return machine->cpu.hi;
+    case RegKind::Pc:
+        return machine->cpu.pc;
+    case RegKind::Cop0:
+        return machine->cpu.cop0[reg.index];
+    case RegKind::GteData:
+        return gte_read_data(&machine->cpu.gte, reg.index);
+    case RegKind::GteCtrl:
+        return gte_read_control(&machine->cpu.gte, reg.index);
     }
     return 0;
 }
@@ -311,8 +317,12 @@ static void write_reg(DebugServer* server, RegDef const& reg, u32 value) {
             machine->cpu.gpr[reg.index] = value;
         }
         break;
-    case RegKind::Lo: machine->cpu.lo = value; break;
-    case RegKind::Hi: machine->cpu.hi = value; break;
+    case RegKind::Lo:
+        machine->cpu.lo = value;
+        break;
+    case RegKind::Hi:
+        machine->cpu.hi = value;
+        break;
     case RegKind::Pc:
         machine->cpu.pc = value;
         machine->cpu.next_pc = value + 4;
@@ -329,8 +339,12 @@ static void write_reg(DebugServer* server, RegDef const& reg, u32 value) {
             interrupts_update_cpu(&machine->interrupts, &machine->cpu);
         }
         break;
-    case RegKind::GteData: gte_write_data(&machine->cpu.gte, reg.index, value); break;
-    case RegKind::GteCtrl: gte_write_control(&machine->cpu.gte, reg.index, value); break;
+    case RegKind::GteData:
+        gte_write_data(&machine->cpu.gte, reg.index, value);
+        break;
+    case RegKind::GteCtrl:
+        gte_write_control(&machine->cpu.gte, reg.index, value);
+        break;
     }
 }
 
@@ -387,8 +401,8 @@ static bool read_byte(DebugServer* server, char* out, u32 timeout_ms) {
     return false;
 }
 
-static bool receive_packet(DebugServer* server, char* payload, iz cap, iz* len,
-                           u32 timeout_ms, bool* interrupt) {
+static bool receive_packet(DebugServer* server, char* payload, iz cap, iz* len, u32 timeout_ms,
+                           bool* interrupt) {
     *len = 0;
     *interrupt = false;
     for (;;) {
@@ -580,8 +594,7 @@ static void append_field_value(TextBuffer* text, DebugFieldView const& view) {
         return;
     }
     if (view.kind == DebugFieldKind::Child) {
-        text_appendf(text, " %s child=%s", view.path,
-                     debug_subsystem_name(view.child).data);
+        text_appendf(text, " %s child=%s", view.path, debug_subsystem_name(view.child).data);
         return;
     }
     if (view.kind == DebugFieldKind::Struct || view.kind == DebugFieldKind::ArrayOfStruct) {
@@ -595,13 +608,17 @@ static void append_field_value(TextBuffer* text, DebugFieldView const& view) {
         if (view.data && view.size <= sizeof(raw)) {
             mem_copy(&raw, view.data, view.size);
         }
-        text_appendf(text, " %s offset=%u size=%u value=0x%llX", view.path, view.offset,
-                     view.size, (unsigned long long)raw);
+        text_appendf(text, " %s offset=%u size=%u value=0x%llX", view.path, view.offset, view.size,
+                     (unsigned long long)raw);
         if (view.decoder != DebugDecoder::None && view.data) {
-            debug_state_decode(view.decoder, (u32)raw, [](void* ctx, Str name, Str value) {
-                TextBuffer* out = (TextBuffer*)ctx;
-                text_appendf(out, " %s=%s", name.data ? name.data : "", value.data ? value.data : "");
-            }, text);
+            debug_state_decode(
+                view.decoder, (u32)raw,
+                [](void* ctx, Str name, Str value) {
+                    TextBuffer* out = (TextBuffer*)ctx;
+                    text_appendf(out, " %s=%s", name.data ? name.data : "",
+                                 value.data ? value.data : "");
+                },
+                text);
         }
     }
     if (view.path_len == 0) {
@@ -624,8 +641,8 @@ static void send_console(DebugServer* server, Str text) {
         }
         char payload[1100];
         payload[0] = 'O';
-        iz hex_len = rsp_hex_encode(payload + 1, (iz)sizeof(payload) - 1, text.data + offset,
-                                    chunk);
+        iz hex_len =
+            rsp_hex_encode(payload + 1, (iz)sizeof(payload) - 1, text.data + offset, chunk);
         send_packet(server, payload, hex_len + 1);
         offset += chunk;
     }
@@ -637,14 +654,18 @@ static void monitor_command(DebugServer* server, char* command, iz command_len) 
         command++;
         command_len -= 2;
     }
-    while (command_len > 0 && (command[command_len - 1] == ' ' || command[command_len - 1] == '\n')) {
+    while (command_len > 0 &&
+           (command[command_len - 1] == ' ' || command[command_len - 1] == '\n')) {
         command_len--;
     }
     command[command_len] = 0;
     if (str_compare(str_from_cstr(command), "help") == 0) {
-        text_append(&text, "commands: fields <path> [--depth N] [--limit N] [--category guest|emulator|host|excluded]\n"
-                           "          <subsystem> (machine, bus, cache, cpu, gpu, timers, dma, interrupts, spu, cdrom, mdec, sio0, disc, gte)\n"
-                           "          disas [ADDR] [COUNT] (defaults to the current PC, count <= 64)\n");
+        text_append(&text,
+                    "commands: fields <path> [--depth N] [--limit N] [--category "
+                    "guest|emulator|host|excluded]\n"
+                    "          <subsystem> (machine, bus, cache, cpu, gpu, timers, dma, "
+                    "interrupts, spu, cdrom, mdec, sio0, disc, gte)\n"
+                    "          disas [ADDR] [COUNT] (defaults to the current PC, count <= 64)\n");
         send_console(server, {text.data, text.len});
         send_ok(server);
         return;
@@ -670,12 +691,9 @@ static void monitor_command(DebugServer* server, char* command, iz command_len) 
     }
 
     if (token_count > 0 && str_compare(str_from_cstr(tokens[0]), "disas") == 0) {
-        u32 address = token_count >= 2
-                          ? (u32)std::strtoul(tokens[1], nullptr, 16)
-                          : server->machine->cpu.pc;
-        u32 instructions = token_count >= 3
-                               ? (u32)std::strtoul(tokens[2], nullptr, 0)
-                               : 8;
+        u32 address =
+            token_count >= 2 ? (u32)std::strtoul(tokens[1], nullptr, 16) : server->machine->cpu.pc;
+        u32 instructions = token_count >= 3 ? (u32)std::strtoul(tokens[2], nullptr, 0) : 8;
         if (instructions > 64) {
             instructions = 64;
         }
@@ -762,8 +780,8 @@ static void handle_packet(DebugServer* server, char* payload, iz len) {
         char const* triple = "mipsel-unknown-none";
         rsp_hex_encode(triple_hex, (iz)sizeof(triple_hex), triple, (iz)strlen(triple));
         char out[160];
-        int n = std::snprintf(out, sizeof(out),
-                              "arch:mipsel;triple:%s;endian:little;ptrsize:4;", triple_hex);
+        int n = std::snprintf(out, sizeof(out), "arch:mipsel;triple:%s;endian:little;ptrsize:4;",
+                              triple_hex);
         send_packet(server, out, n > 0 ? (iz)n : 0);
         return;
     }
@@ -772,8 +790,8 @@ static void handle_packet(DebugServer* server, char* payload, iz len) {
         char const* triple = "mipsel-unknown-none";
         rsp_hex_encode(triple_hex, (iz)sizeof(triple_hex), triple, (iz)strlen(triple));
         char out[180];
-        int n = std::snprintf(out, sizeof(out),
-                              "pid:1;triple:%s;endian:little;ptrsize:4;", triple_hex);
+        int n =
+            std::snprintf(out, sizeof(out), "pid:1;triple:%s;endian:little;ptrsize:4;", triple_hex);
         send_packet(server, out, n > 0 ? (iz)n : 0);
         return;
     }
@@ -823,10 +841,10 @@ static void handle_packet(DebugServer* server, char* payload, iz len) {
             return;
         }
         RegDef const& reg = server->regs[index];
-        char const* set = reg.kind == RegKind::Gpr ? "gpr" :
-                          reg.kind == RegKind::Cop0 ? "cop0" :
-                          (reg.kind == RegKind::GteData || reg.kind == RegKind::GteCtrl) ? "gte" :
-                          "cpu";
+        char const* set = reg.kind == RegKind::Gpr                                         ? "gpr"
+                          : reg.kind == RegKind::Cop0                                      ? "cop0"
+                          : (reg.kind == RegKind::GteData || reg.kind == RegKind::GteCtrl) ? "gte"
+                                                                                           : "cpu";
         char out[256];
         int n = std::snprintf(out, sizeof(out),
                               "name:%s;bitsize:32;offset:%u;encoding:uint;format:hex;set:%s;",
@@ -1007,7 +1025,8 @@ static void handle_packet(DebugServer* server, char* payload, iz len) {
         if (payload[0] == 'M') {
             iz decoded = 0;
             if (!rsp_hex_decode(colon + 1, (iz)(payload + len - colon - 1), bytes,
-                                (iz)sizeof(bytes), &decoded) || decoded != count) {
+                                (iz)sizeof(bytes), &decoded) ||
+                decoded != count) {
                 send_error(server);
                 return;
             }
@@ -1041,8 +1060,8 @@ static void handle_packet(DebugServer* server, char* payload, iz len) {
             send_error(server);
             return;
         }
-        u32 address = parse_hex_u32(first + 1, (iz)(second ? second - first - 1 :
-                                                          payload + len - first - 1));
+        u32 address =
+            parse_hex_u32(first + 1, (iz)(second ? second - first - 1 : payload + len - first - 1));
         if (breakpoint_add(server, address)) {
             send_ok(server);
         } else {
@@ -1105,8 +1124,7 @@ static void handle_packet(DebugServer* server, char* payload, iz len) {
     send_empty(server);
 }
 
-DebugServer* debug_server_create(Arena* arena, Machine* machine,
-                                 DebugServerConfig const& config) {
+DebugServer* debug_server_create(Arena* arena, Machine* machine, DebugServerConfig const& config) {
     CHECK(arena);
     CHECK(machine);
     DebugServer* server = push_struct(arena, DebugServer);
@@ -1283,11 +1301,16 @@ struct AgentFieldJson {
 
 static char const* agent_category_name(DebugFieldCategory category) {
     switch (category) {
-    case DebugFieldCategory::Guest: return "guest";
-    case DebugFieldCategory::Emulator: return "emulator";
-    case DebugFieldCategory::Host: return "host";
-    case DebugFieldCategory::Excluded: return "excluded";
-    default: return "all";
+    case DebugFieldCategory::Guest:
+        return "guest";
+    case DebugFieldCategory::Emulator:
+        return "emulator";
+    case DebugFieldCategory::Host:
+        return "host";
+    case DebugFieldCategory::Excluded:
+        return "excluded";
+    default:
+        return "all";
     }
 }
 
@@ -1297,10 +1320,10 @@ static void agent_field_visitor(void* ctx, DebugFieldView const& view) {
         text_append(json->text, ",");
     }
     json->first = false;
-    text_appendf(json->text, "{\"path\":\"%s\",\"offset\":%u,\"size\":%u,\"count\":%u,"
-                             "\"category\":\"%s\",\"kind\":",
-                 view.path, view.offset, view.size, view.count,
-                 agent_category_name(view.category));
+    text_appendf(json->text,
+                 "{\"path\":\"%s\",\"offset\":%u,\"size\":%u,\"count\":%u,"
+                 "\"category\":\"%s\",\"kind\":",
+                 view.path, view.offset, view.size, view.count, agent_category_name(view.category));
     switch (view.kind) {
     case DebugFieldKind::Excluded:
         text_appendf(json->text, "\"excluded\",\"reason\":\"%s\"}",
@@ -1328,15 +1351,18 @@ static void agent_field_visitor(void* ctx, DebugFieldView const& view) {
         if (view.decoder != DebugDecoder::None) {
             char decoded[256] = {};
             TextBuffer decoded_text = {decoded, (iz)sizeof(decoded), 0};
-            debug_state_decode(view.decoder, (u32)raw, [](void* ctx2, Str name, Str value) {
-                TextBuffer* out = (TextBuffer*)ctx2;
-                if (out->len > 0) {
-                    text_append(out, ";");
-                }
-                text_append(out, name);
-                text_append(out, "=");
-                text_append(out, value);
-            }, &decoded_text);
+            debug_state_decode(
+                view.decoder, (u32)raw,
+                [](void* ctx2, Str name, Str value) {
+                    TextBuffer* out = (TextBuffer*)ctx2;
+                    if (out->len > 0) {
+                        text_append(out, ";");
+                    }
+                    text_append(out, name);
+                    text_append(out, "=");
+                    text_append(out, value);
+                },
+                &decoded_text);
             text_appendf(json->text, ",\"decoded\":\"%s\"", decoded_text.data);
         }
     }
@@ -1345,10 +1371,9 @@ static void agent_field_visitor(void* ctx, DebugFieldView const& view) {
 
 static char const* agent_abi_name(u32 index) {
     static constexpr char const* NAMES[32] = {
-        "zero", "at", "v0", "v1", "a0", "a1", "a2", "a3",
-        "t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7",
-        "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7",
-        "t8", "t9", "k0", "k1", "gp", "sp", "fp", "ra",
+        "zero", "at", "v0", "v1", "a0", "a1", "a2", "a3", "t0", "t1", "t2",
+        "t3",   "t4", "t5", "t6", "t7", "s0", "s1", "s2", "s3", "s4", "s5",
+        "s6",   "s7", "t8", "t9", "k0", "k1", "gp", "sp", "fp", "ra",
     };
     return index < 32 ? NAMES[index] : "r";
 }
@@ -1356,8 +1381,9 @@ static char const* agent_abi_name(u32 index) {
 static void agent_stop(DebugServer* server, char const* reason, u32 breakpoint_id) {
     u64 elapsed = server->machine->cpu.cycles_total - server->agent_start_cycles;
     TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-    text_appendf(&text, "{\"ok\":true,\"proto\":1,\"stop\":{\"reason\":\"%s\","
-                        "\"pc\":\"0x%08X\",\"cycles_run\":%llu,\"frames\":%u",
+    text_appendf(&text,
+                 "{\"ok\":true,\"proto\":1,\"stop\":{\"reason\":\"%s\","
+                 "\"pc\":\"0x%08X\",\"cycles_run\":%llu,\"frames\":%u",
                  reason, server->machine->cpu.pc, (unsigned long long)elapsed,
                  server->agent_frames_run);
     if (breakpoint_id != 0) {
@@ -1417,8 +1443,8 @@ static void agent_spu_summary(DebugServer* server) {
     TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
     text_append(&text, "{\"ok\":true,\"proto\":1,\"path\":\"spu\",\"fields\":[");
     AgentFieldJson json = {&text, true};
-    debug_state_list(server->state, "spu", 1, DebugFieldCategory::Count, 32,
-                     agent_field_visitor, &json);
+    debug_state_list(server->state, "spu", 1, DebugFieldCategory::Count, 32, agent_field_visitor,
+                     &json);
     text_append(&text, "],\"voices\":[");
     for (u32 voice = 0; voice < 24; voice++) {
         char path[96] = {};
@@ -1454,8 +1480,8 @@ static void agent_spu_summary(DebugServer* server) {
                      "\"adsr1_reg\":\"0x%04X\",\"adsr2_reg\":\"0x%04X\","
                      "\"env_level\":\"0x%04X\",\"env_phase\":%u,\"playing\":%u,"
                      "\"kon_pending\":%u,\"kof_pending\":%u}",
-                     voice ? "," : "", voice, pitch, start, adsr1, adsr2, env_level,
-                     env_phase, playing, kon, kof);
+                     voice ? "," : "", voice, pitch, start, adsr1, adsr2, env_level, env_phase,
+                     playing, kon, kof);
     }
     text_append(&text, "]}");
     agent_send_text(server, &text);
@@ -1501,8 +1527,7 @@ static void agent_snapshot_save(DebugServer* server, char const* name) {
         agent_error(server, "snapshot_failed", "could not capture snapshot", "");
         return;
     }
-    std::snprintf(server->snapshot_names[slot], sizeof(server->snapshot_names[slot]), "%s",
-                  name);
+    std::snprintf(server->snapshot_names[slot], sizeof(server->snapshot_names[slot]), "%s", name);
     TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
     text_appendf(&text, "{\"ok\":true,\"proto\":1,\"snapshot\":{\"name\":\"%s\",\"slot\":%u}}",
                  name, slot);
@@ -1549,8 +1574,8 @@ static void agent_diff_visitor(void* ctx, DebugDiffView const& view) {
         text_append(json->text, ",");
     }
     json->first = false;
-    text_appendf(json->text, "{\"path\":\"%s\",\"offset\":%u,\"size\":%u,\"before\":\"",
-                 view.path, view.offset, view.size);
+    text_appendf(json->text, "{\"path\":\"%s\",\"offset\":%u,\"size\":%u,\"before\":\"", view.path,
+                 view.offset, view.size);
     for (u32 i = 0; i < view.size && i < 8; i++) {
         text_appendf(json->text, "%02X", view.before[i]);
     }
@@ -1628,19 +1653,18 @@ static void agent_help(DebugServer* server) {
         {"gte", "gte", "gte"},
         {"machine", "machine", "machine"},
         {"disas", "disas [ADDR] [COUNT]", "disas 0x80011BF8 8"},
-        {"vram", "vram hash | vram rect X Y W H | vram dump PATH",
-         "vram rect 0 0 16 16"},
+        {"vram", "vram hash | vram rect X Y W H | vram dump PATH", "vram rect 0 0 16 16"},
         {"screenshot", "screenshot --file PATH", "screenshot --file shot.png"},
-        {"trace", "trace last-pcs N | trace hits [ADDR...] | trace device [--region NAME] [--limit N]",
+        {"trace",
+         "trace last-pcs N | trace hits [ADDR...] | trace device [--region NAME] [--limit N]",
          "trace device --region gpu"},
         {"help", "help", "help"},
         {"schema", "schema", "schema"},
         {"detach", "detach", "detach"},
     };
     for (u32 i = 0; i < (u32)countof(COMMANDS); i++) {
-        text_appendf(&text, "%s{\"name\":\"%s\",\"usage\":\"%s\",\"example\":\"%s\"}",
-                     i ? "," : "", COMMANDS[i].name, COMMANDS[i].usage,
-                     COMMANDS[i].example);
+        text_appendf(&text, "%s{\"name\":\"%s\",\"usage\":\"%s\",\"example\":\"%s\"}", i ? "," : "",
+                     COMMANDS[i].name, COMMANDS[i].usage, COMMANDS[i].example);
     }
     text_append(&text, "]}");
     agent_send_text(server, &text);
@@ -1648,35 +1672,38 @@ static void agent_help(DebugServer* server) {
 
 static void agent_schema(DebugServer* server) {
     TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-    text_append(&text,
-                "{\"ok\":true,\"proto\":1,\"schema\":{"
-                "\"protocol\":1,"
-                "\"request\":\"one line: COMMAND [ARG...]\","
-                "\"response\":\"one JSON object per line\","
-                "\"success\":\"{ok:true,proto:1,...}\","
-                "\"error\":\"{ok:false,proto:1,error:{code,message,hint}}\","
-                "\"stop\":\"{ok:true,proto:1,stop:{reason,pc,cycles_run,frames,breakpoint?}}\","
-                "\"state\":\"{ok,proto,halted,pc,cycles,frame,scanline,gpu_status,irq:{stat,mask}}\","
-                "\"regs\":\"{ok,proto,pc,regs:{abi,rN},gpr:[32],cop0:{sr,badvaddr,cause,epc,prid},gte?}\","
-                "\"fields\":\"{ok,proto,path,fields:[{path,offset,size,count,category,kind,value,decoded?}]}\","
-                "\"read\":\"{ok,proto,addr,len,data|file,warning?}\","
-                "\"breakpoints\":\"{ok,proto,breakpoints:[{id,addr,hits,enabled}]}\","
-                "\"snapshots\":\"{ok,proto,snapshots:[{name,slot}]}\","
-                "\"diff\":\"{ok,proto,diff:[{path,offset,size,before,after}]}\","
-                "\"vram\":\"{ok,proto,vram:{hash,bytes}|{path,bytes}|{rect:{x,y,w,h,pixels}}}\","
-                "\"screenshot\":\"{ok,proto,screenshot:{path,width,height}}\","
-                "\"trace\":\"{ok,proto,last_pcs:[...],count,dropped}, {hits:[{pc,hits}]}, or {device_trace:[{pc,cycles,region,offset,write,value}],count,dropped}\","
-                "\"stop_reasons\":[\"breakpoint\",\"step\",\"cycle_limit\",\"frame_limit\","
-                "\"timeout\",\"interrupt\",\"detached\",\"error\"],"
-                "\"error_codes\":[\"bad_request\",\"bad_hex\",\"running\",\"read_too_large\","
-                "\"address_unmapped\",\"write_failed\",\"snapshot_limit\",\"snapshot_failed\","
-                "\"snapshot_missing\",\"snapshot_mismatch\",\"breakpoint_limit\","
-                "\"breakpoint_missing\",\"too_many\",\"screenshot_failed\",\"vram_failed\","
-                "\"rect_too_large\",\"file_error\",\"unknown_command\",\"path_not_found\","
-                "\"response_too_large\"],"
-                "\"limits\":{\"inline_read\":4096,\"file_read\":1048576,"
-                "\"disas\":64,\"vram_rect\":4096,\"trace\":256}"
-                "}}");
+    text_append(
+        &text,
+        "{\"ok\":true,\"proto\":1,\"schema\":{"
+        "\"protocol\":1,"
+        "\"request\":\"one line: COMMAND [ARG...]\","
+        "\"response\":\"one JSON object per line\","
+        "\"success\":\"{ok:true,proto:1,...}\","
+        "\"error\":\"{ok:false,proto:1,error:{code,message,hint}}\","
+        "\"stop\":\"{ok:true,proto:1,stop:{reason,pc,cycles_run,frames,breakpoint?}}\","
+        "\"state\":\"{ok,proto,halted,pc,cycles,frame,scanline,gpu_status,irq:{stat,mask}}\","
+        "\"regs\":\"{ok,proto,pc,regs:{abi,rN},gpr:[32],cop0:{sr,badvaddr,cause,epc,prid},gte?}\","
+        "\"fields\":\"{ok,proto,path,fields:[{path,offset,size,count,category,kind,value,decoded?}]"
+        "}\","
+        "\"read\":\"{ok,proto,addr,len,data|file,warning?}\","
+        "\"breakpoints\":\"{ok,proto,breakpoints:[{id,addr,hits,enabled}]}\","
+        "\"snapshots\":\"{ok,proto,snapshots:[{name,slot}]}\","
+        "\"diff\":\"{ok,proto,diff:[{path,offset,size,before,after}]}\","
+        "\"vram\":\"{ok,proto,vram:{hash,bytes}|{path,bytes}|{rect:{x,y,w,h,pixels}}}\","
+        "\"screenshot\":\"{ok,proto,screenshot:{path,width,height}}\","
+        "\"trace\":\"{ok,proto,last_pcs:[...],count,dropped}, {hits:[{pc,hits}]}, or "
+        "{device_trace:[{pc,cycles,region,offset,write,value}],count,dropped}\","
+        "\"stop_reasons\":[\"breakpoint\",\"step\",\"cycle_limit\",\"frame_limit\","
+        "\"timeout\",\"interrupt\",\"detached\",\"error\"],"
+        "\"error_codes\":[\"bad_request\",\"bad_hex\",\"running\",\"read_too_large\","
+        "\"address_unmapped\",\"write_failed\",\"snapshot_limit\",\"snapshot_failed\","
+        "\"snapshot_missing\",\"snapshot_mismatch\",\"breakpoint_limit\","
+        "\"breakpoint_missing\",\"too_many\",\"screenshot_failed\",\"vram_failed\","
+        "\"rect_too_large\",\"file_error\",\"unknown_command\",\"path_not_found\","
+        "\"response_too_large\"],"
+        "\"limits\":{\"inline_read\":4096,\"file_read\":1048576,"
+        "\"disas\":64,\"vram_rect\":4096,\"trace\":256}"
+        "}}");
     agent_send_text(server, &text);
 }
 
@@ -1710,10 +1737,11 @@ static void agent_handle_line(DebugServer* server, char* line) {
             agent_fields(server, tokens[2], 1, DebugFieldCategory::Count, 32);
             return;
         }
-        text_appendf(&text, "{\"ok\":true,\"proto\":1,\"halted\":%s,\"pc\":\"0x%08X\","
-                            "\"cycles\":%llu,\"frame\":%u,\"scanline\":%u,"
-                            "\"gpu_status\":\"0x%08X\",\"irq\":{\"stat\":\"0x%08X\","
-                            "\"mask\":\"0x%08X\"}}",
+        text_appendf(&text,
+                     "{\"ok\":true,\"proto\":1,\"halted\":%s,\"pc\":\"0x%08X\","
+                     "\"cycles\":%llu,\"frame\":%u,\"scanline\":%u,"
+                     "\"gpu_status\":\"0x%08X\",\"irq\":{\"stat\":\"0x%08X\","
+                     "\"mask\":\"0x%08X\"}}",
                      server->halted ? "true" : "false", server->machine->cpu.pc,
                      (unsigned long long)server->machine->cpu.cycles_total,
                      server->machine->gpu.field_index, server->machine->gpu.scanline,
@@ -1742,8 +1770,9 @@ static void agent_handle_line(DebugServer* server, char* line) {
             text_appendf(&text, "%s\"0x%08X\"", i ? "," : "", server->machine->cpu.gpr[i]);
         }
         text_append(&text, "],\"cop0\":{");
-        text_appendf(&text, "\"sr\":\"0x%08X\",\"badvaddr\":\"0x%08X\","
-                            "\"cause\":\"0x%08X\",\"epc\":\"0x%08X\",\"prid\":\"0x%08X\"",
+        text_appendf(&text,
+                     "\"sr\":\"0x%08X\",\"badvaddr\":\"0x%08X\","
+                     "\"cause\":\"0x%08X\",\"epc\":\"0x%08X\",\"prid\":\"0x%08X\"",
                      server->machine->cpu.cop0[COP0_SR], server->machine->cpu.cop0[COP0_BADVADDR],
                      server->machine->cpu.cop0[COP0_CAUSE], server->machine->cpu.cop0[COP0_EPC],
                      server->machine->cpu.cop0[COP0_PRID]);
@@ -1790,7 +1819,8 @@ static void agent_handle_line(DebugServer* server, char* line) {
             u8 chunk[4096] = {};
             for (u32 done = 0; done < length;) {
                 u32 amount = length - done;
-                if (amount > (u32)sizeof(chunk)) amount = (u32)sizeof(chunk);
+                if (amount > (u32)sizeof(chunk))
+                    amount = (u32)sizeof(chunk);
                 if (!read_guest(server, address + done, amount, chunk) ||
                     std::fwrite(chunk, 1, amount, file) != amount) {
                     ok = false;
@@ -1806,8 +1836,10 @@ static void agent_handle_line(DebugServer* server, char* line) {
             TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
             char escaped[1024] = {};
             agent_json_string(escaped, (iz)sizeof(escaped), path);
-            text_appendf(&text, "{\"ok\":true,\"proto\":1,\"addr\":\"0x%08X\",\"len\":%u,"
-                                "\"file\":%s}", address, length, escaped);
+            text_appendf(&text,
+                         "{\"ok\":true,\"proto\":1,\"addr\":\"0x%08X\",\"len\":%u,"
+                         "\"file\":%s}",
+                         address, length, escaped);
             agent_send_text(server, &text);
             return;
         }
@@ -1825,9 +1857,10 @@ static void agent_handle_line(DebugServer* server, char* line) {
         rsp_hex_encode(hex, (iz)sizeof(hex), bytes, length);
         bool io = address >= 0x1F801000u && address < 0x1F802000u;
         TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-        text_appendf(&text, "{\"ok\":true,\"proto\":1,\"addr\":\"0x%08X\",\"len\":%u,"
-                            "\"data\":\"%s\"%s}", address, length, hex,
-                     io ? ",\"warning\":\"io read has side effects\"" : "");
+        text_appendf(&text,
+                     "{\"ok\":true,\"proto\":1,\"addr\":\"0x%08X\",\"len\":%u,"
+                     "\"data\":\"%s\"%s}",
+                     address, length, hex, io ? ",\"warning\":\"io read has side effects\"" : "");
         agent_send_text(server, &text);
         return;
     }
@@ -1865,10 +1898,14 @@ static void agent_handle_line(DebugServer* server, char* line) {
                 limit = (u32)std::strtoul(tokens[++i], nullptr, 0);
             } else if (strcmp(tokens[i], "--category") == 0) {
                 char const* c = tokens[++i];
-                if (strcmp(c, "guest") == 0) category = DebugFieldCategory::Guest;
-                else if (strcmp(c, "emulator") == 0) category = DebugFieldCategory::Emulator;
-                else if (strcmp(c, "host") == 0) category = DebugFieldCategory::Host;
-                else if (strcmp(c, "excluded") == 0) category = DebugFieldCategory::Excluded;
+                if (strcmp(c, "guest") == 0)
+                    category = DebugFieldCategory::Guest;
+                else if (strcmp(c, "emulator") == 0)
+                    category = DebugFieldCategory::Emulator;
+                else if (strcmp(c, "host") == 0)
+                    category = DebugFieldCategory::Host;
+                else if (strcmp(c, "excluded") == 0)
+                    category = DebugFieldCategory::Excluded;
             }
         }
         agent_fields(server, tokens[1], depth, category, limit);
@@ -1883,8 +1920,9 @@ static void agent_handle_line(DebugServer* server, char* line) {
             }
             Breakpoint* entry = breakpoint_find_entry(server, address);
             TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-            text_appendf(&text, "{\"ok\":true,\"proto\":1,\"breakpoint\":{\"id\":%u,"
-                                "\"addr\":\"0x%08X\",\"hits\":%u,\"enabled\":true}}",
+            text_appendf(&text,
+                         "{\"ok\":true,\"proto\":1,\"breakpoint\":{\"id\":%u,"
+                         "\"addr\":\"0x%08X\",\"hits\":%u,\"enabled\":true}}",
                          entry ? entry->id : 0, address, entry ? entry->hits : 0);
             agent_send_text(server, &text);
             return;
@@ -1903,11 +1941,14 @@ static void agent_handle_line(DebugServer* server, char* line) {
             text_append(&text, "{\"ok\":true,\"proto\":1,\"breakpoints\":[");
             bool first = true;
             for (u32 i = 0; i < DEBUG_MAX_BREAKPOINTS; i++) {
-                if (!server->breakpoints[i].used) continue;
-                if (!first) text_append(&text, ",");
+                if (!server->breakpoints[i].used)
+                    continue;
+                if (!first)
+                    text_append(&text, ",");
                 first = false;
-                text_appendf(&text, "{\"id\":%u,\"addr\":\"0x%08X\",\"hits\":%u,"
-                                    "\"enabled\":true}",
+                text_appendf(&text,
+                             "{\"id\":%u,\"addr\":\"0x%08X\",\"hits\":%u,"
+                             "\"enabled\":true}",
                              server->breakpoints[i].id, server->breakpoints[i].pc,
                              server->breakpoints[i].hits);
             }
@@ -1987,8 +2028,8 @@ static void agent_handle_line(DebugServer* server, char* line) {
         return;
     }
     if (strcmp(command, "disas") == 0) {
-        u32 address = count >= 2 ? (u32)std::strtoul(tokens[1], nullptr, 16)
-                                 : server->machine->cpu.pc;
+        u32 address =
+            count >= 2 ? (u32)std::strtoul(tokens[1], nullptr, 16) : server->machine->cpu.pc;
         u32 instructions = count >= 3 ? (u32)std::strtoul(tokens[2], nullptr, 0) : 8;
         if (instructions > 64) {
             agent_error(server, "too_many", "disassembly is limited to 64 instructions", "");
@@ -2049,8 +2090,10 @@ static void agent_handle_line(DebugServer* server, char* line) {
         }
         if (count >= 2 && strcmp(tokens[1], "last-pcs") == 0) {
             u32 wanted = count >= 3 ? (u32)std::strtoul(tokens[2], nullptr, 0) : 16;
-            if (wanted > DEBUG_TRACE_RING) wanted = DEBUG_TRACE_RING;
-            if (wanted > server->trace_pc_count) wanted = server->trace_pc_count;
+            if (wanted > DEBUG_TRACE_RING)
+                wanted = DEBUG_TRACE_RING;
+            if (wanted > server->trace_pc_count)
+                wanted = server->trace_pc_count;
             TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
             text_append(&text, "{\"ok\":true,\"proto\":1,\"last_pcs\":[");
             u32 start = (server->trace_pc_head + DEBUG_TRACE_RING - wanted) % DEBUG_TRACE_RING;
@@ -2073,9 +2116,10 @@ static void agent_handle_line(DebugServer* server, char* line) {
                     limit = (u32)std::strtoul(tokens[++i], nullptr, 0);
                 }
             }
-            if (limit > DEBUG_TRACE_RING) limit = DEBUG_TRACE_RING;
-            static char const* REGIONS[] = {"cd", "sio", "timer", "irq", "spu",
-                                            "mdec", "dma", "io", "gpu"};
+            if (limit > DEBUG_TRACE_RING)
+                limit = DEBUG_TRACE_RING;
+            static char const* REGIONS[] = {"cd",   "sio", "timer", "irq", "spu",
+                                            "mdec", "dma", "io",    "gpu"};
             TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
             text_append(&text, "{\"ok\":true,\"proto\":1,\"device_trace\":[");
             u32 emitted = 0;
@@ -2091,12 +2135,12 @@ static void agent_handle_line(DebugServer* server, char* line) {
                 if (emitted >= limit) {
                     break;
                 }
-                text_appendf(&text, "%s{\"pc\":\"0x%08X\",\"cycles\":%llu,"
-                                    "\"region\":\"%s\",\"offset\":%u,"
-                                    "\"write\":%s,\"value\":\"0x%08X\"}",
-                             emitted ? "," : "", access.pc,
-                             (unsigned long long)access.cycles, region, access.offset,
-                             access.write ? "true" : "false", access.value);
+                text_appendf(&text,
+                             "%s{\"pc\":\"0x%08X\",\"cycles\":%llu,"
+                             "\"region\":\"%s\",\"offset\":%u,"
+                             "\"write\":%s,\"value\":\"0x%08X\"}",
+                             emitted ? "," : "", access.pc, (unsigned long long)access.cycles,
+                             region, access.offset, access.write ? "true" : "false", access.value);
                 emitted++;
             }
             text_appendf(&text, "],\"count\":%u,\"dropped\":%llu}", emitted,
@@ -2128,15 +2172,13 @@ static void agent_handle_line(DebugServer* server, char* line) {
             return;
         }
         Arena* scratch = arena_create((iz)area.width * area.height * 4 + (1 << 20));
-        DEFER({
-            arena_destroy(scratch);
-        });
+        DEFER({ arena_destroy(scratch); });
         u32* pixels = push_array(scratch, u32, (iz)area.width * area.height);
         for (u32 y = 0; y < area.height; y++) {
             gpu_display_row(&server->machine->gpu, area, y, pixels + y * area.width);
         }
-        int written = stbi_write_png(path, (int)area.width, (int)area.height, 4, pixels,
-                                     (int)area.width * 4);
+        int written =
+            stbi_write_png(path, (int)area.width, (int)area.height, 4, pixels, (int)area.width * 4);
         if (!written) {
             agent_error(server, "screenshot_failed", "could not write PNG", "");
             return;
@@ -2144,8 +2186,10 @@ static void agent_handle_line(DebugServer* server, char* line) {
         TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
         char escaped[1024] = {};
         agent_json_string(escaped, (iz)sizeof(escaped), path);
-        text_appendf(&text, "{\"ok\":true,\"proto\":1,\"screenshot\":{\"path\":%s,"
-                            "\"width\":%u,\"height\":%u}}", escaped, area.width, area.height);
+        text_appendf(&text,
+                     "{\"ok\":true,\"proto\":1,\"screenshot\":{\"path\":%s,"
+                     "\"width\":%u,\"height\":%u}}",
+                     escaped, area.width, area.height);
         agent_send_text(server, &text);
         return;
     }
@@ -2165,8 +2209,10 @@ static void agent_handle_line(DebugServer* server, char* line) {
                 }
             }
             TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-            text_appendf(&text, "{\"ok\":true,\"proto\":1,\"vram\":{\"hash\":\"0x%016llX\","
-                                "\"bytes\":1048576}}", (unsigned long long)hash);
+            text_appendf(&text,
+                         "{\"ok\":true,\"proto\":1,\"vram\":{\"hash\":\"0x%016llX\","
+                         "\"bytes\":1048576}}",
+                         (unsigned long long)hash);
             agent_send_text(server, &text);
             return;
         }
@@ -2180,13 +2226,15 @@ static void agent_handle_line(DebugServer* server, char* line) {
                 return;
             }
             TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-            text_appendf(&text, "{\"ok\":true,\"proto\":1,\"rect\":{\"x\":%u,\"y\":%u,"
-                                "\"w\":%u,\"h\":%u,\"pixels\":[", x, y, w, h);
+            text_appendf(&text,
+                         "{\"ok\":true,\"proto\":1,\"rect\":{\"x\":%u,\"y\":%u,"
+                         "\"w\":%u,\"h\":%u,\"pixels\":[",
+                         x, y, w, h);
             for (u32 row = 0; row < h; row++) {
                 for (u32 col = 0; col < w; col++) {
                     u16 pixel = 0;
-                    u32 address = 0xF0000000u + (((y + row) & 511u) * 1024u +
-                                                  ((x + col) & 1023u)) * 2u;
+                    u32 address =
+                        0xF0000000u + (((y + row) & 511u) * 1024u + ((x + col) & 1023u)) * 2u;
                     debug_state_read_address(server->state, address, 2, &pixel);
                     text_appendf(&text, "%s%u", (row || col) ? "," : "", pixel);
                 }
@@ -2220,8 +2268,10 @@ static void agent_handle_line(DebugServer* server, char* line) {
             TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
             char escaped[1024] = {};
             agent_json_string(escaped, (iz)sizeof(escaped), path);
-            text_appendf(&text, "{\"ok\":true,\"proto\":1,\"vram\":{\"path\":%s,"
-                                "\"bytes\":1048576}}", escaped);
+            text_appendf(&text,
+                         "{\"ok\":true,\"proto\":1,\"vram\":{\"path\":%s,"
+                         "\"bytes\":1048576}}",
+                         escaped);
             agent_send_text(server, &text);
             return;
         }
@@ -2229,22 +2279,23 @@ static void agent_handle_line(DebugServer* server, char* line) {
         return;
     }
     if (strcmp(command, "gpu") == 0 || strcmp(command, "timers") == 0 ||
-        strcmp(command, "dma") == 0 || strcmp(command, "irq") == 0 ||
-        strcmp(command, "spu") == 0 || strcmp(command, "cd") == 0 ||
-        strcmp(command, "cdrom") == 0 || strcmp(command, "mdec") == 0 ||
-        strcmp(command, "sio0") == 0 || strcmp(command, "pad") == 0 ||
-        strcmp(command, "memcard") == 0 || strcmp(command, "disc") == 0 ||
-        strcmp(command, "bus") == 0 || strcmp(command, "cache") == 0 ||
-        strcmp(command, "cpu") == 0 || strcmp(command, "gte") == 0 ||
-        strcmp(command, "machine") == 0) {
+        strcmp(command, "dma") == 0 || strcmp(command, "irq") == 0 || strcmp(command, "spu") == 0 ||
+        strcmp(command, "cd") == 0 || strcmp(command, "cdrom") == 0 ||
+        strcmp(command, "mdec") == 0 || strcmp(command, "sio0") == 0 ||
+        strcmp(command, "pad") == 0 || strcmp(command, "memcard") == 0 ||
+        strcmp(command, "disc") == 0 || strcmp(command, "bus") == 0 ||
+        strcmp(command, "cache") == 0 || strcmp(command, "cpu") == 0 ||
+        strcmp(command, "gte") == 0 || strcmp(command, "machine") == 0) {
         char const* path = command;
         u32 depth = 1;
         if (strcmp(command, "spu") == 0) {
             agent_spu_summary(server);
             return;
         }
-        if (strcmp(command, "cd") == 0) path = "cdrom";
-        if (strcmp(command, "irq") == 0) path = "interrupts";
+        if (strcmp(command, "cd") == 0)
+            path = "cdrom";
+        if (strcmp(command, "irq") == 0)
+            path = "interrupts";
         if (strcmp(command, "timers") == 0 || strcmp(command, "dma") == 0) {
             depth = 2;
         }
@@ -2327,11 +2378,9 @@ static bool agent_should_step(DebugServer* server) {
     return true;
 }
 
-static void debug_trace_callback(void* ctx, char const* region, u32 offset, bool write,
-                                 u32 value) {
+static void debug_trace_callback(void* ctx, char const* region, u32 offset, bool write, u32 value) {
     DebugServer* server = (DebugServer*)ctx;
-    static char const* REGIONS[] = {"cd", "sio", "timer", "irq", "spu",
-                                    "mdec", "dma", "io", "gpu"};
+    static char const* REGIONS[] = {"cd", "sio", "timer", "irq", "spu", "mdec", "dma", "io", "gpu"};
     u8 region_id = 8;
     for (u8 i = 0; i < (u8)countof(REGIONS); i++) {
         if (strcmp(region, REGIONS[i]) == 0) {
@@ -2340,7 +2389,7 @@ static void debug_trace_callback(void* ctx, char const* region, u32 offset, bool
         }
     }
     DebugTraceAccess& access = server->trace_access[server->trace_access_head];
-    access = {server->machine->cpu.current_pc, offset, value,
+    access = {server->machine->cpu.current_pc,   offset,    value,
               server->machine->cpu.cycles_total, region_id, write};
     server->trace_access_head = (server->trace_access_head + 1) % DEBUG_TRACE_RING;
     server->trace_access_total++;

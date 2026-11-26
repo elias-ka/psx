@@ -101,14 +101,14 @@ enum : u8 {
 };
 
 struct CachedOp {
-    u32 aux;         // sign-extended imm, absolute target, or GTE command
-    u8 id;           // BlockOp
+    u32 aux; // sign-extended imm, absolute target, or GTE command
+    u8 id;   // BlockOp
     u8 rs;
     u8 rt;
     u8 rd;
     u8 sa;
     u8 funct;
-    u8 writes_reg;   // 0..31, or 32 for none
+    u8 writes_reg; // 0..31, or 32 for none
     u8 flags;
     u8 fetch_cycles;
     u8 load_mode;
@@ -132,5 +132,5 @@ struct CodeCache {
 };
 
 void code_cache_init(CodeCache* cache, Arena* arena);
-CachedBlock* code_cache_lookup(CodeCache* cache, Bus* bus, u32 pc,
-                               u32 const* watch_pc, iz watch_count);
+CachedBlock* code_cache_lookup(CodeCache* cache, Bus* bus, u32 pc, u32 const* watch_pc,
+                               iz watch_count);

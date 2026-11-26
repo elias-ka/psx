@@ -1,8 +1,8 @@
 #include "test_harness.h"
 
 #include "machine.h"
-#include "sideload.h"
 #include "runner.h"
+#include "sideload.h"
 
 Str path_dir(Str path) {
     iz i = path.len;

@@ -1,5 +1,5 @@
-#include "base.h"
 #include "agent_protocol.h"
+#include "base.h"
 
 #include <cstdio>
 #include <print>
@@ -119,9 +119,7 @@ int main(int argc, char** argv) {
         std::println(stderr, "could not connect to {}:{}", host, port);
         return 2;
     }
-    DEFER({
-        os_socket_close(socket);
-    });
+    DEFER({ os_socket_close(socket); });
 
     char line[4096] = {};
     iz at = 0;

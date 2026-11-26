@@ -184,7 +184,8 @@ bool bus_is_cached(u32 addr) { return addr < 0xA0000000u; }
 u32 bus_data_cycles(Bus const* bus, u32 addr) {
     DCHECK(bus);
     u32 paddr = addr & 0x1FFFFFFFu;
-    if (!is_kseg1(addr) && paddr >= BUS_SCRATCH_BASE && paddr < BUS_SCRATCH_BASE + BUS_SCRATCH_SIZE) {
+    if (!is_kseg1(addr) && paddr >= BUS_SCRATCH_BASE &&
+        paddr < BUS_SCRATCH_BASE + BUS_SCRATCH_SIZE) {
         return 1;
     }
     u8 cost = bus->page_cycles[addr >> BUS_PAGE_SHIFT];

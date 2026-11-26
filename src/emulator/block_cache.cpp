@@ -17,8 +17,7 @@ static void set_writes(CachedOp* op, u32 reg) { op->writes_reg = (u8)reg; }
 // Classifies one instruction into a cached op. Operand fields are copied, the
 // immediate/target/command is precomputed into `aux`, and the block builder is
 // told whether the instruction ends the block.
-static void decode_cached_op(Bus* bus, u32 pc, u32 inst, CachedOp* op, bool* control,
-                             bool* ends) {
+static void decode_cached_op(Bus* bus, u32 pc, u32 inst, CachedOp* op, bool* control, bool* ends) {
     InstFields f = decode_fields(inst);
 
     op->aux = 0;
@@ -288,8 +287,8 @@ static void decode_cached_op(Bus* bus, u32 pc, u32 inst, CachedOp* op, bool* con
                 set_writes(op, f.rt);
             }
             if (f.rs >= 16) {
-                op->aux = ((f.rs & 0xFu) << 21) | (f.rt << 16) | (f.rd << 11) |
-                          (f.sa << 6) | f.funct;
+                op->aux =
+                    ((f.rs & 0xFu) << 21) | (f.rt << 16) | (f.rd << 11) | (f.sa << 6) | f.funct;
             }
         }
         break;
@@ -533,8 +532,8 @@ static bool op_reads_reg(CachedOp const* op, u32 reg) {
     return false;
 }
 
-static CachedBlock* code_cache_build(CodeCache* cache, Bus* bus, u32 pc,
-                                     u32 const* watch_pc, iz watch_count) {
+static CachedBlock* code_cache_build(CodeCache* cache, Bus* bus, u32 pc, u32 const* watch_pc,
+                                     iz watch_count) {
     CachedBlock* block = &cache->blocks[(pc >> 2) & (BLOCK_CACHE_BLOCKS - 1)];
     block->pc = pc;
     block->generation = bus->code_generation;
@@ -578,8 +577,7 @@ static CachedBlock* code_cache_build(CodeCache* cache, Bus* bus, u32 pc,
             break;
         }
         u32 slot_addr = addr + 4;
-        if (watch_contains(watch_pc, watch_count, slot_addr) ||
-            !bus_fetch_is_ram(bus, slot_addr)) {
+        if (watch_contains(watch_pc, watch_count, slot_addr) || !bus_fetch_is_ram(bus, slot_addr)) {
             n--;
             break;
         }
@@ -640,8 +638,8 @@ void code_cache_init(CodeCache* cache, Arena* arena) {
     cache->enabled = true;
 }
 
-CachedBlock* code_cache_lookup(CodeCache* cache, Bus* bus, u32 pc,
-                               u32 const* watch_pc, iz watch_count) {
+CachedBlock* code_cache_lookup(CodeCache* cache, Bus* bus, u32 pc, u32 const* watch_pc,
+                               iz watch_count) {
     CHECK(cache);
     CHECK(cache->blocks);
     CHECK(bus);

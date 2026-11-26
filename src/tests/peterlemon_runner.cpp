@@ -1,9 +1,9 @@
 #include "gpu.h"
-#include "parse.h"
 #include "machine.h"
+#include "parse.h"
 #include "runner.h"
-#include "str_format.h"
 #include "sideload.h"
+#include "str_format.h"
 #include "test_harness.h"
 
 #include <cstdlib>
@@ -122,9 +122,7 @@ int main(int argc, char** argv) {
     }
 
     Arena* persistent = arena_create(64 << 20);
-    DEFER({
-        arena_destroy(persistent);
-    });
+    DEFER({ arena_destroy(persistent); });
 
     Str manifest_data;
     if (!file_read(persistent, str_from_cstr(options.manifest), &manifest_data)) {

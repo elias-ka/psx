@@ -24,7 +24,8 @@ bool file_read(Arena* arena, Str path, Str* out) {
     iz mark = arena_pos(arena);
     bool keep = false;
     DEFER({
-        if (!keep) arena_pop_to(arena, mark);
+        if (!keep)
+            arena_pop_to(arena, mark);
     });
 
     char* cpath = str_to_cstr(arena, path);
@@ -32,9 +33,7 @@ bool file_read(Arena* arena, Str path, Str* out) {
     if (!file) {
         return false;
     }
-    DEFER({
-        std::fclose(file);
-    });
+    DEFER({ std::fclose(file); });
 
     if (std::fseek(file, 0, SEEK_END) != 0) {
         return false;

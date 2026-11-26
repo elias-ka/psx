@@ -3,12 +3,12 @@
 // tests need no host audio hardware and stay deterministic.
 
 #include "base.h"
-#include "parse.h"
 #include "machine.h"
+#include "parse.h"
 #include "runner.h"
+#include "sideload.h"
 #include "spu.h"
 #include "str_format.h"
-#include "sideload.h"
 #include "test_harness.h"
 #include "tty.h"
 
@@ -54,7 +54,8 @@ struct AudioStats {
     f64 rms;
     s32 peak;
     iz clipped;
-};AudioStats capture_stats(Capture const* capture) {
+};
+AudioStats capture_stats(Capture const* capture) {
     AudioStats stats{};
     stats.frames = capture->len / 2;
     s64 sum = 0;
@@ -176,9 +177,7 @@ bool dump_wav(Arena* arena, Str dir, Str name, Capture const* capture) {
     if (!file) {
         return false;
     }
-    DEFER({
-        std::fclose(file);
-    });
+    DEFER({ std::fclose(file); });
     u32 data_bytes = (u32)(capture->len * (iz)sizeof(s16));
     std::fwrite("RIFF", 1, 4, file);
     write_u32_le(file, 36u + data_bytes);
@@ -199,7 +198,8 @@ bool dump_wav(Arena* arena, Str dir, Str name, Capture const* capture) {
     return true;
 }
 
-void usage(char const* program) {    std::println("Usage: {} --bios <path> [--manifest <path>] [--budget <cycles>] "
+void usage(char const* program) {
+    std::println("Usage: {} --bios <path> [--manifest <path>] [--budget <cycles>] "
                  "[--dump-wav <dir>] [test...]",
                  program);
     std::println("  --bios PATH       BIOS image used to boot the test PS-EXEs");
@@ -229,9 +229,7 @@ struct TestTiming {
 
 using Clock = u64;
 
-f64 seconds_since(Clock start) {
-    return (f64)(os_time_ns() - start) / 1'000'000'000.0;
-}
+f64 seconds_since(Clock start) { return (f64)(os_time_ns() - start) / 1'000'000'000.0; }
 
 bool run_test(TestHarness* harness, Capture* capture, AudioTest const* entry, Str manifest_base,
               char const* dump_dir, TestTiming* timing, bool host_clock) {
@@ -336,8 +334,8 @@ bool run_test(TestHarness* harness, Capture* capture, AudioTest const* entry, St
                        : 0.0;
         std::println("PASS (frames={} rms={:.1f} peak={} clipped={} emulated={:.3f}s "
                      "boot={:.2f}s capture={:.2f}s rate={:.2f}x clock={})",
-                     stats.frames, stats.rms, stats.peak, stats.clipped,
-                     timing->emulated_seconds, timing->boot_seconds, timing->capture_seconds, rate,
+                     stats.frames, stats.rms, stats.peak, stats.clipped, timing->emulated_seconds,
+                     timing->boot_seconds, timing->capture_seconds, rate,
                      host_clock ? "host" : "cycle");
     }
     if (!ok && harness->tty.len > 0) {
@@ -397,9 +395,7 @@ int main(int argc, char** argv) {
     }
 
     Arena* persistent = arena_create(64 << 20);
-    DEFER({
-        arena_destroy(persistent);
-    });
+    DEFER({ arena_destroy(persistent); });
 
     Str bios_data;
     if (!file_read(persistent, str_from_cstr(options.bios), &bios_data)) {
@@ -442,7 +438,6 @@ int main(int argc, char** argv) {
     harness.arena = persistent;
     harness.machine = machine;
     harness.cycle_budget = options.budget;
-
 
     iz ran = 0;
     iz passed = 0;

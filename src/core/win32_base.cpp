@@ -3,9 +3,9 @@
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include <windows.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#include <windows.h>
 
 iz os_page_size() {
     static iz page = []() -> iz {
@@ -62,7 +62,8 @@ bool file_map(Str path, FileMap* out) {
     }
     bool keep = false;
     DEFER({
-        if (!keep) CloseHandle(file);
+        if (!keep)
+            CloseHandle(file);
     });
 
     LARGE_INTEGER size;
@@ -75,7 +76,8 @@ bool file_map(Str path, FileMap* out) {
         return false;
     }
     DEFER({
-        if (!keep) CloseHandle(mapping);
+        if (!keep)
+            CloseHandle(mapping);
     });
 
     void* data = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
@@ -83,7 +85,8 @@ bool file_map(Str path, FileMap* out) {
         return false;
     }
     DEFER({
-        if (!keep) UnmapViewOfFile(data);
+        if (!keep)
+            UnmapViewOfFile(data);
     });
 
     out->mapping = mapping;

@@ -58,8 +58,7 @@ static bool machine_io_locked(u32 offset) {
 
 static u32 machine_io_word(Machine const* machine, u32 offset) {
     u8 const* bytes = &machine->io_regs[offset];
-    return (u32)bytes[0] | ((u32)bytes[1] << 8) | ((u32)bytes[2] << 16) |
-           ((u32)bytes[3] << 24);
+    return (u32)bytes[0] | ((u32)bytes[1] << 8) | ((u32)bytes[2] << 16) | ((u32)bytes[3] << 24);
 }
 
 static void machine_apply_dram_ctrl(Machine* machine) {
@@ -241,10 +240,8 @@ static u32 machine_interrupts_read(void* ctx, u32 offset, u32 width) {
 static void machine_interrupts_write(void* ctx, u32 offset, u32 value, u32 width) {
     Machine* machine = (Machine*)ctx;
     machine_trace_access(machine, "irq", offset, true, value);
-    bool acknowledges_cdrom =
-        offset == 0 && (value & (1u << INTERRUPTS_IRQ_CDROM)) == 0;
-    bool acknowledges_spu =
-        offset == 0 && (value & (1u << INTERRUPTS_IRQ_SPU)) == 0;
+    bool acknowledges_cdrom = offset == 0 && (value & (1u << INTERRUPTS_IRQ_CDROM)) == 0;
+    bool acknowledges_spu = offset == 0 && (value & (1u << INTERRUPTS_IRQ_SPU)) == 0;
     interrupts_write(&machine->interrupts, offset, value, width);
 
     // IRQ2 is a level from HINTSTS. The kernel acknowledges I_STAT before it
@@ -335,8 +332,8 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     bus_init(&machine->bus, persistent, ram, bios_ram, scratch);
     code_cache_init(&machine->cache, persistent);
     gpu_init(&machine->gpu, vram);
-    CHECK(bus_register(&machine->bus, 0x1F801810, 0x8, machine_gpu_read, machine_gpu_write,
-                       machine, RegionKind::OnDie));
+    CHECK(bus_register(&machine->bus, 0x1F801810, 0x8, machine_gpu_read, machine_gpu_write, machine,
+                       RegionKind::OnDie));
     CHECK(bus_register(&machine->bus, INTERRUPTS_BASE, INTERRUPTS_SIZE, machine_interrupts_read,
                        machine_interrupts_write, machine, RegionKind::OnDie));
     CHECK(bus_register(&machine->bus, DMA_BASE, DMA_SIZE, machine_dma_read, machine_dma_write,
@@ -656,8 +653,7 @@ static MachineDeadlines machine_deadlines(Machine* machine) {
                   : MACHINE_NO_DEADLINE;
 
     u32 dma_delta = dma_next_event_cycles(&machine->dma);
-    u64 dma = dma_delta == 0xFFFFFFFFu ? MACHINE_NO_DEADLINE
-                                       : machine->dma_last_cycle + dma_delta;
+    u64 dma = dma_delta == 0xFFFFFFFFu ? MACHINE_NO_DEADLINE : machine->dma_last_cycle + dma_delta;
 
     if (gpu < now) {
         gpu = now;
@@ -761,8 +757,7 @@ u64 machine_run(Machine* machine, u64 cycle_limit, bool stop_on_frame) {
         // Flush the precise path's residual timer batch before resyncing, or
         // those sub-32 owed cycles would be skipped.
         if (machine->device_cycles > 0) {
-            raise_timer_interrupts(machine, machine->device_cycles,
-                                   machine->device_hblank_ticks,
+            raise_timer_interrupts(machine, machine->device_cycles, machine->device_hblank_ticks,
                                    machine->device_vblank_ticks);
             machine->device_cycles = 0;
             machine->device_hblank_ticks = 0;

@@ -533,8 +533,10 @@ static void draw_span(SpanParams p, Triangle const& tri, u16* dst, u16* tag_dst,
     }
 
     if (textured) {
-        p.u = span_texture_start(tri.gu_origin, tri.gu_dx, tri.gu_dy, left, y, tri.x_min, tri.y_min);
-        p.v = span_texture_start(tri.gv_origin, tri.gv_dx, tri.gv_dy, left, y, tri.x_min, tri.y_min);
+        p.u =
+            span_texture_start(tri.gu_origin, tri.gu_dx, tri.gu_dy, left, y, tri.x_min, tri.y_min);
+        p.v =
+            span_texture_start(tri.gv_origin, tri.gv_dx, tri.gv_dy, left, y, tri.x_min, tri.y_min);
         p.du = tri.gu_dx;
         p.dv = tri.gv_dx;
         write_span_textured(p);
@@ -543,8 +545,8 @@ static void draw_span(SpanParams p, Triangle const& tri, u16* dst, u16* tag_dst,
     }
 }
 
-static void draw_triangle(u16* vram, RasterState const* state, RasterPrim const* prim, iz i0,
-                          iz i1, iz i2) {
+static void draw_triangle(u16* vram, RasterState const* state, RasterPrim const* prim, iz i0, iz i1,
+                          iz i2) {
     Triangle tri{};
     if (!setup_triangle(state, prim, i0, i1, i2, &tri)) {
         return;
@@ -734,8 +736,7 @@ void raster_draw_line(u16* vram, RasterState const* state, s32 x0, s32 y0, s32 x
     s32 steps = delta_x > -delta_y ? delta_x : -delta_y;
 
     for (s32 i = 0;; i++) {
-        if (x0 >= left && x0 < right && y0 >= top && y0 < bottom &&
-            row_enabled(state, y0)) {
+        if (x0 >= left && x0 < right && y0 >= top && y0 < bottom && row_enabled(state, y0)) {
             s32 r = gouraud ? r0 + ((r1 - r0) * i) / (steps > 0 ? steps : 1) : r0;
             s32 g = gouraud ? g0 + ((g1 - g0) * i) / (steps > 0 ? steps : 1) : g0;
             s32 b = gouraud ? b0 + ((b1 - b0) * i) / (steps > 0 ? steps : 1) : b0;
@@ -747,8 +748,7 @@ void raster_draw_line(u16* vram, RasterState const* state, s32 x0, s32 y0, s32 x
             }
             u16* dst = vram + (iz)y0 * RASTER_WIDTH + x0;
             if (!(state->mask_check != 0 && (dst[0] & 0x8000) != 0)) {
-                u16 color = (u16)(((u32)r >> 3) | (((u32)g >> 3) << 5) |
-                                  (((u32)b >> 3) << 10));
+                u16 color = (u16)(((u32)r >> 3) | (((u32)g >> 3) << 5) | (((u32)b >> 3) << 10));
                 if (semi) {
                     color = blend_semi(dst[0], color, semi_mode);
                 }
@@ -813,6 +813,3 @@ void raster_draw(u16* vram, RasterState const* state, RasterPrim const* prim) {
         break;
     }
 }
-
-
-

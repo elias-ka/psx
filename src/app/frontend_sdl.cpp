@@ -13,7 +13,7 @@ struct Frontend {
     SDL_Texture* texture;
     SDL_AudioStream* audio;
     SpuAudioSink* sink;
-    u32* rgba;  // worker-private conversion buffer
+    u32* rgba; // worker-private conversion buffer
     Gpu const* gpu;
     u32 output_width;
     u32 output_height;
@@ -60,8 +60,7 @@ static constexpr u32 FRONTEND_AUDIO_CHANNELS = 2;
 // a field takes longer than 33 ms. The maximum bounds latency and trim work.
 static constexpr u32 FRONTEND_AUDIO_TARGET_FRAMES = 2205;
 static constexpr u32 FRONTEND_AUDIO_MAX_FRAMES = 4410;
-static constexpr u32 FRONTEND_AUDIO_FRAME_BYTES =
-    FRONTEND_AUDIO_CHANNELS * (u32)sizeof(s16);
+static constexpr u32 FRONTEND_AUDIO_FRAME_BYTES = FRONTEND_AUDIO_CHANNELS * (u32)sizeof(s16);
 
 static u32 frontend_audio_queued(Frontend* frontend) {
     if (!frontend || !frontend->audio) {
@@ -71,9 +70,7 @@ static u32 frontend_audio_queued(Frontend* frontend) {
     return bytes > 0 ? (u32)bytes / FRONTEND_AUDIO_FRAME_BYTES : 0;
 }
 
-static u32 frontend_audio_queued_query(void* ctx) {
-    return frontend_audio_queued((Frontend*)ctx);
-}
+static u32 frontend_audio_queued_query(void* ctx) { return frontend_audio_queued((Frontend*)ctx); }
 
 // Discards the oldest queued audio instead of resetting the stream. A whole
 // stream reset produces a discontinuity in every queued sample at once; a
@@ -190,8 +187,7 @@ static void frontend_audio_open(Frontend* frontend, SpuAudioSink* sink) {
     u32 remaining = FRONTEND_AUDIO_TARGET_FRAMES;
     while (remaining > 0) {
         u32 chunk = remaining < CHUNK_FRAMES ? remaining : CHUNK_FRAMES;
-        SDL_PutAudioStreamData(frontend->audio, silence,
-                               (int)(chunk * FRONTEND_AUDIO_FRAME_BYTES));
+        SDL_PutAudioStreamData(frontend->audio, silence, (int)(chunk * FRONTEND_AUDIO_FRAME_BYTES));
         remaining -= chunk;
     }
     if (!SDL_ResumeAudioStreamDevice(frontend->audio)) {
@@ -203,8 +199,9 @@ static void frontend_audio_open(Frontend* frontend, SpuAudioSink* sink) {
 
     frontend->audio_driver = SDL_GetCurrentAudioDriver();
     SDL_AudioSpec device_spec{};
-    frontend->audio_device_rate =
-        SDL_GetAudioStreamFormat(frontend->audio, nullptr, &device_spec) ? (int)device_spec.freq : 0;
+    frontend->audio_device_rate = SDL_GetAudioStreamFormat(frontend->audio, nullptr, &device_spec)
+                                      ? (int)device_spec.freq
+                                      : 0;
 
     frontend->sink = sink;
     sink->push = frontend_audio_push;
@@ -245,14 +242,12 @@ static void display_output_size(u32 frame_width, u32 frame_height, u32* width, u
     *height = out_width * 3 / 4;
 }
 
-Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, Str title,
-                          SpuAudioSink* sink) {
+Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, Str title, SpuAudioSink* sink) {
     CHECK(arena);
     CHECK(gpu);
 
-    Str window_title = title.len > 0
-                           ? str_concat(arena, str_from_cstr("psx | "), title)
-                           : str_from_cstr("psx");
+    Str window_title =
+        title.len > 0 ? str_concat(arena, str_from_cstr("psx | "), title) : str_from_cstr("psx");
     char* window_title_c = str_to_cstr(arena, window_title);
 
     Frontend* frontend = push_struct(arena, Frontend);
@@ -262,8 +257,7 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, Str title,
     SDL_SetAtomicInt(&frontend->pad_buttons, (int)PAD_BUTTONS_RELEASED);
 
     GpuDisplayArea area = gpu_display_area(gpu);
-    display_output_size(area.width, area.height, &frontend->output_width,
-                        &frontend->output_height);
+    display_output_size(area.width, area.height, &frontend->output_width, &frontend->output_height);
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
         std::println(stderr, "SDL_Init failed: {}", SDL_GetError());
@@ -271,7 +265,8 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, Str title,
     }
     bool keep = false;
     DEFER({
-        if (!keep) frontend_destroy(frontend);
+        if (!keep)
+            frontend_destroy(frontend);
     });
 
     // Fit the window to the usable desktop: scale 0 (the default) means the
@@ -368,8 +363,7 @@ bool frontend_wait(Frontend* frontend) {
     SDL_Event event;
     if (SDL_WaitEventTimeout(&event, 100)) {
         for (;;) {
-            if (event.type == SDL_EVENT_QUIT ||
-                event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 return false;
             }
             if (event.type == SDL_EVENT_USER) {
@@ -407,8 +401,7 @@ void frontend_capture(Frontend* frontend) {
     }
 
     SDL_LockMutex(frontend->frame_mutex);
-    mem_copy(frontend->frame, frontend->rgba,
-             (iz)area.width * (iz)area.height * (iz)sizeof(u32));
+    mem_copy(frontend->frame, frontend->rgba, (iz)area.width * (iz)area.height * (iz)sizeof(u32));
     frontend->frame_width = area.width;
     frontend->frame_height = area.height;
     SDL_SetAtomicInt(&frontend->has_frame, 1);
@@ -473,8 +466,7 @@ bool frontend_present(Frontend* frontend) {
         frontend->output_height = out_height;
         // The base image changed. Keep the integer factor and the letterbox in
         // step and leave the window exactly where the user put it.
-        (void)SDL_SetRenderLogicalPresentation(frontend->renderer, (int)out_width,
-                                               (int)out_height,
+        (void)SDL_SetRenderLogicalPresentation(frontend->renderer, (int)out_width, (int)out_height,
                                                SDL_LOGICAL_PRESENTATION_INTEGER_SCALE);
         SDL_SetWindowMinimumSize(frontend->window, (int)out_width, (int)out_height);
     }

@@ -38,8 +38,7 @@ iz agent_ok_json(char* out, iz cap) {
     return (iz)std::snprintf(out, (size_t)cap, "{\"ok\":true,\"proto\":1}");
 }
 
-iz agent_error_json(char* out, iz cap, char const* code, char const* message,
-                    char const* hint) {
+iz agent_error_json(char* out, iz cap, char const* code, char const* message, char const* hint) {
     return (iz)std::snprintf(out, (size_t)cap,
                              "{\"ok\":false,\"proto\":1,\"error\":{\"code\":\"%s\","
                              "\"message\":\"%s\",\"hint\":\"%s\"}}",
@@ -85,23 +84,22 @@ iz agent_help_json(char* out, iz cap) {
         {"gte", "gte", "gte"},
         {"machine", "machine", "machine"},
         {"disas", "disas [ADDR] [COUNT]", "disas 0x80011BF8 8"},
-        {"vram", "vram hash | vram rect X Y W H | vram dump PATH",
-         "vram rect 0 0 16 16"},
+        {"vram", "vram hash | vram rect X Y W H | vram dump PATH", "vram rect 0 0 16 16"},
         {"screenshot", "screenshot --file PATH", "screenshot --file shot.png"},
-        {"trace", "trace last-pcs N | trace hits [ADDR...] | trace device [--region NAME] [--limit N]",
+        {"trace",
+         "trace last-pcs N | trace hits [ADDR...] | trace device [--region NAME] [--limit N]",
          "trace device --region gpu"},
         {"help", "help", "help"},
         {"schema", "schema", "schema"},
         {"detach", "detach", "detach"},
     };
     iz at = (iz)std::snprintf(out, (size_t)cap, "{\"ok\":true,\"proto\":1,\"commands\":[");
-    for (u32 i = 0; i < (u32)(sizeof(COMMANDS) / sizeof(COMMANDS[0])) && at > 0 &&
-                    (size_t)at < (size_t)cap;
+    for (u32 i = 0;
+         i < (u32)(sizeof(COMMANDS) / sizeof(COMMANDS[0])) && at > 0 && (size_t)at < (size_t)cap;
          i++) {
-        at += (iz)std::snprintf(out + at, (size_t)(cap - at),
-                                "%s{\"name\":\"%s\",\"usage\":\"%s\",\"example\":\"%s\"}",
-                                i ? "," : "", COMMANDS[i].name, COMMANDS[i].usage,
-                                COMMANDS[i].example);
+        at += (iz)std::snprintf(
+            out + at, (size_t)(cap - at), "%s{\"name\":\"%s\",\"usage\":\"%s\",\"example\":\"%s\"}",
+            i ? "," : "", COMMANDS[i].name, COMMANDS[i].usage, COMMANDS[i].example);
     }
     if (at > 0 && (size_t)at < (size_t)cap) {
         at += (iz)std::snprintf(out + at, (size_t)(cap - at), "]}");
@@ -121,14 +119,16 @@ iz agent_schema_json(char* out, iz cap) {
         "\"stop\":\"{ok:true,proto:1,stop:{reason,pc,cycles_run,frames,breakpoint?}}\","
         "\"state\":\"{ok,proto,halted,pc,cycles,frame,scanline,gpu_status,irq:{stat,mask}}\","
         "\"regs\":\"{ok,proto,pc,regs:{abi,rN},gpr:[32],cop0:{sr,badvaddr,cause,epc,prid},gte?}\","
-        "\"fields\":\"{ok,proto,path,fields:[{path,offset,size,count,category,kind,value,decoded?}]}\","
+        "\"fields\":\"{ok,proto,path,fields:[{path,offset,size,count,category,kind,value,decoded?}]"
+        "}\","
         "\"read\":\"{ok,proto,addr,len,data|file,warning?}\","
         "\"breakpoints\":\"{ok,proto,breakpoints:[{id,addr,hits,enabled}]}\","
         "\"snapshots\":\"{ok,proto,snapshots:[{name,slot}]}\","
         "\"diff\":\"{ok,proto,diff:[{path,offset,size,before,after}]}\","
         "\"vram\":\"{ok,proto,vram:{hash,bytes}|{path,bytes}|{rect:{x,y,w,h,pixels}}}\","
         "\"screenshot\":\"{ok,proto,screenshot:{path,width,height}}\","
-        "\"trace\":\"{ok,proto,last_pcs:[...],count,dropped}, {hits:[{pc,hits}]}, or {device_trace:[{pc,cycles,region,offset,write,value}],count,dropped}\","
+        "\"trace\":\"{ok,proto,last_pcs:[...],count,dropped}, {hits:[{pc,hits}]}, or "
+        "{device_trace:[{pc,cycles,region,offset,write,value}],count,dropped}\","
         "\"stop_reasons\":[\"breakpoint\",\"step\",\"cycle_limit\",\"frame_limit\","
         "\"timeout\",\"interrupt\",\"detached\",\"error\"],"
         "\"error_codes\":[\"bad_request\",\"bad_hex\",\"running\",\"read_too_large\","
@@ -162,15 +162,18 @@ iz agent_json_string(char* out, iz cap, char const* value) {
             break;
         case '\n':
             out[at++] = '\\';
-            if (at < cap - 1) out[at++] = 'n';
+            if (at < cap - 1)
+                out[at++] = 'n';
             break;
         case '\r':
             out[at++] = '\\';
-            if (at < cap - 1) out[at++] = 'r';
+            if (at < cap - 1)
+                out[at++] = 'r';
             break;
         case '\t':
             out[at++] = '\\';
-            if (at < cap - 1) out[at++] = 't';
+            if (at < cap - 1)
+                out[at++] = 't';
             break;
         default:
             if (c < 0x20) {

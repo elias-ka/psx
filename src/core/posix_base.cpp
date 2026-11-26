@@ -59,7 +59,8 @@ bool file_map(Str path, FileMap* out) {
     }
     bool keep = false;
     DEFER({
-        if (!keep) close(fd);
+        if (!keep)
+            close(fd);
     });
 
     struct stat st;
@@ -72,7 +73,8 @@ bool file_map(Str path, FileMap* out) {
         return false;
     }
     DEFER({
-        if (!keep) munmap(data, (uz)st.st_size);
+        if (!keep)
+            munmap(data, (uz)st.st_size);
     });
 
     out->mapping = (void*)(iz)fd;

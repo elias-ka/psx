@@ -1,8 +1,8 @@
 #include "base.h"
-#include "parse.h"
 #include "machine.h"
-#include "str_format.h"
+#include "parse.h"
 #include "sideload.h"
+#include "str_format.h"
 
 #include <cstdlib>
 #include <print>
@@ -93,7 +93,8 @@ static bool load_workload(Str rom, Machine** out_machine, Arena** out_arena) {
     CHECK(arena);
     bool keep = false;
     DEFER({
-        if (!keep) arena_destroy(arena);
+        if (!keep)
+            arena_destroy(arena);
     });
 
     Machine* machine = machine_create(arena, MachineConfig{});
@@ -121,9 +122,7 @@ static bool run_precise(Str rom, u64 budget, bool profile, RunResult* out) {
     if (!load_workload(rom, &machine, &arena)) {
         return false;
     }
-    DEFER({
-        arena_destroy(arena);
-    });
+    DEFER({ arena_destroy(arena); });
 
     MachineProfile profile_data{};
     if (profile) {
@@ -149,9 +148,7 @@ static bool run_scheduled(Str rom, u64 budget, bool use_cache, RunResult* out) {
     if (!load_workload(rom, &machine, &arena)) {
         return false;
     }
-    DEFER({
-        arena_destroy(arena);
-    });
+    DEFER({ arena_destroy(arena); });
     machine->cache.enabled = use_cache;
 
     u64 start_cycles = machine->cpu.cycles_total;
@@ -199,8 +196,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    bool run_precise_path =
-        options.path == BenchPath::Precise || options.path == BenchPath::Both;
+    bool run_precise_path = options.path == BenchPath::Precise || options.path == BenchPath::Both;
     bool run_scheduled_path =
         options.path == BenchPath::Scheduled || options.path == BenchPath::Both;
     bool run_nocache_path = options.path == BenchPath::ScheduledNoCache;

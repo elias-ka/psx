@@ -41,9 +41,7 @@ int main(int argc, char** argv) {
         launch_finish(&launch);
         return 1;
     }
-    DEFER({
-        launch_finish(&launch);
-    });
+    DEFER({ launch_finish(&launch); });
 
     SessionConfig config{};
     config.machine = launch.machine;
