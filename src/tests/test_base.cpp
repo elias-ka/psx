@@ -795,6 +795,28 @@ static void test_jit_branch_differential() {
     arena_destroy(arena);
 }
 
+static void test_jit_r0_differential() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+
+    u32 pc = 0x00100600;
+    bus_write32(bus, pc + 0, 0x24080003);  // addiu t0, zero, 3
+    bus_write32(bus, pc + 4, 0x01000021);  // addu zero, t0, t0
+    bus_write32(bus, pc + 8, 0x3C001234);  // lui zero, 0x1234
+    bus_write32(bus, pc + 12, 0x00080080); // sll zero, t0, 2
+    write_jump(machine, pc + 16, pc);
+    bus_write32(bus, pc + 20, 0);
+
+    CachedBlock* block = code_cache_lookup(cache, bus, pc, nullptr, 0);
+    check(block != nullptr && block->count == 6, "jit r0 block built");
+    check_jit_block(machine, block, pc, "jit r0 block matches");
+    check(machine->cpu.gpr[0] == 0, "r0 remains zero after JIT execution");
+
+    arena_destroy(arena);
+}
+
 static void test_jit_block_differential() {
     Arena* arena = arena_create(64 << 20);
     Machine* machine = machine_create(arena, MachineConfig{});
@@ -4448,6 +4470,7 @@ int main() {
     test_block_differential();
 #if PSX_ENABLE_JIT
     test_jit_branch_differential();
+    test_jit_r0_differential();
     test_jit_block_differential();
 #endif
     test_cpu_state_differential();
