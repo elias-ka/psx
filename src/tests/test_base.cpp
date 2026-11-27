@@ -817,6 +817,45 @@ static void test_jit_r0_differential() {
     arena_destroy(arena);
 }
 
+static void test_jit_exception_differential() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+
+    // Signed overflow in a normal op.
+    u32 ovf = 0x00100680;
+    bus_write32(bus, ovf + 0, 0x3C087FFF);  // lui t0, 0x7FFF
+    bus_write32(bus, ovf + 4, 0x3508FFFF);  // ori t0, t0, 0xFFFF
+    bus_write32(bus, ovf + 8, 0x21080001);  // addi t0, t0, 1
+    bus_write32(bus, ovf + 12, 0);
+    CachedBlock* block = code_cache_lookup(cache, bus, ovf, nullptr, 0);
+    check(block != nullptr && block->count >= 3, "jit overflow block built");
+    check_jit_block(machine, block, ovf, "jit overflow matches");
+
+    // Syscall stops the block before its successor.
+    u32 sys = 0x001006C0;
+    bus_write32(bus, sys + 0, 0x0000000C);
+    bus_write32(bus, sys + 4, 0);
+    block = code_cache_lookup(cache, bus, sys, nullptr, 0);
+    check(block != nullptr && block->count >= 1, "jit syscall block built");
+    check_jit_block(machine, block, sys, "jit syscall matches");
+
+    // Overflow in a taken branch's delay slot sets EPC to the branch and BT.
+    u32 ds = 0x00100700;
+    bus_write32(bus, ds + 0, 0x3C087FFF);   // lui t0, 0x7FFF
+    bus_write32(bus, ds + 4, 0x3508FFFF);   // ori t0, t0, 0xFFFF
+    bus_write32(bus, ds + 8, 0x10000002);   // beq zero, zero, +2
+    bus_write32(bus, ds + 12, 0x21080001);  // addi t0, t0, 1 (delay slot)
+    bus_write32(bus, ds + 16, 0);
+    bus_write32(bus, ds + 20, 0);
+    block = code_cache_lookup(cache, bus, ds, nullptr, 0);
+    check(block != nullptr && block->count == 4, "jit delay-slot exception block built");
+    check_jit_block(machine, block, ds, "jit delay-slot exception matches");
+
+    arena_destroy(arena);
+}
+
 static void test_jit_block_differential() {
     Arena* arena = arena_create(64 << 20);
     Machine* machine = machine_create(arena, MachineConfig{});
@@ -4471,6 +4510,7 @@ int main() {
 #if PSX_ENABLE_JIT
     test_jit_branch_differential();
     test_jit_r0_differential();
+    test_jit_exception_differential();
     test_jit_block_differential();
 #endif
     test_cpu_state_differential();
