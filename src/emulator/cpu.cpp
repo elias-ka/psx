@@ -1372,6 +1372,15 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
         cache->jit->flush(cache->jit->ctx);
         cache->jit_generation = bus->code_generation;
     }
+    bool const jit_bound = cache->jit != nullptr && cache->jit->bind != nullptr;
+    if (jit_bound) {
+        cache->jit->bind(cache->jit->ctx, bus);
+    }
+    DEFER({
+        if (jit_bound) {
+            cache->jit->unbind(cache->jit->ctx);
+        }
+    });
     cache->jit_watch_pc = watch.pc;
     cache->jit_watch_count = watch.count;
 

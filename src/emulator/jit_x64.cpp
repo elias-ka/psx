@@ -1,12 +1,23 @@
 #include "jit.h"
 
 #include "cpu.h"
+#include "guest_window.h"
 
 #include <asmjit/x86.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <print>
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <signal.h>
+#include <sys/ucontext.h>
+#include <ucontext.h>
+#endif
 
 namespace {
 
@@ -34,12 +45,54 @@ inline constexpr u32 JIT_START_CYCLES_OFFSET = 0;
 // Per-machine executable spans. `cpu_run_until` retires the whole list when
 // the bus code generation changes; other machines' code is untouched.
 inline constexpr u32 JIT_MAX_SPANS = 8192;
+inline constexpr u32 JIT_MAX_SITES = BLOCK_CACHE_BLOCKS * 4;
+inline constexpr u32 JIT_PATCH_SLOT_SIZE = 16;
+
+// One dynamic memory access. The fault handler matches the host PC against
+// `access` and patches `slot` to jump to `stub`; the stub redoes the access on
+// the checked path and jumps to the op's continuation.
+struct JitCallsite {
+    u32 access_offset;
+    u32 slot_offset;
+    u32 stub_offset;
+    u32 guest_pc;
+    u16 width;
+    u8 sign;
+    u8 is_write;
+    u8 dst;
+    u8 load_mode;
+    u8 pad[2];
+};
+
+struct JitSpan {
+    u8* rx;
+    u8* rw;
+    iz size;
+    u32 site_start;
+    u32 site_count;
+};
 
 struct JitContext {
-    void* spans[JIT_MAX_SPANS];
+    JitSpan spans[JIT_MAX_SPANS];
     u32 span_count;
     u64 compile_count;
+    u64 patch_count;
+    JitCallsite sites[JIT_MAX_SITES];
+    u32 site_count;
+    bool fault_handler;
 };
+
+// The emulation thread currently running compiled code. The process-wide
+// handler uses it to reject faults from other threads or from an inactive
+// machine. ps1_docs/system/memorymap.md
+struct JitFaultState {
+    JitContext* jit;
+    u8* base;
+    iz size;
+    bool in_handler;
+};
+
+thread_local JitFaultState t_fault;
 
 bool can_inline(BlockOp op) {
     switch (op) {
@@ -135,8 +188,9 @@ static void emit_direct_load(x86::Assembler& a, u32 width, bool sign) {
     }
 }
 
-static void emit_direct_store(x86::Assembler& a, CachedOp const* op, u32 width) {
+static u32 emit_direct_store(x86::Assembler& a, CachedOp const* op, u32 width) {
     a.mov(x86::ecx, x86::dword_ptr(x86::rbx, op->rt * 4));
+    u32 offset = (u32)a.offset();
     x86::Mem mem = x86::ptr(x86::r12, x86::rax);
     mem.set_size(width);
     if (width == 1) {
@@ -146,6 +200,7 @@ static void emit_direct_store(x86::Assembler& a, CachedOp const* op, u32 width) 
     } else {
         a.mov(mem, x86::ecx);
     }
+    return offset;
 }
 
 // The checked BIOS data cost changes with COM_DELAY, so read it at run time.
@@ -171,8 +226,76 @@ static void emit_load_commit(x86::Assembler& a, CachedOp const* op) {
     }
 }
 
-void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op,
-                 asmjit::Label epilogue) {
+// The checked access used by the JIT's slow path and by a patched callsite.
+// `continuation` is the op's commit/done label inside the block. cycles_total
+// is memory-resident in this backend; the helper leaves the checked data cost
+// in Cpu::cycles and this code folds it into the total exactly once.
+static void emit_checked_access(x86::Assembler& a, CachedOp const* op, u32 size_sign,
+                                bool is_store, asmjit::Label epilogue,
+                                asmjit::Label continuation) {
+    if (is_store) {
+        a.mov(x86::r10d, x86::dword_ptr(x86::rbx, op->rt * 4));
+#if defined(_WIN32)
+        a.mov(x86::rcx, x86::rbx);
+        a.mov(x86::rdx, x86::rbp);
+        a.mov(x86::r8d, x86::eax);
+        a.mov(x86::r9d, asmjit::imm(size_sign));
+        a.mov(x86::dword_ptr(x86::rsp, 32), x86::r10d);
+#else
+        a.mov(x86::rdi, x86::rbx);
+        a.mov(x86::rsi, x86::rbp);
+        a.mov(x86::edx, x86::eax);
+        a.mov(x86::ecx, asmjit::imm(size_sign));
+        a.mov(x86::r8d, x86::r10d);
+#endif
+        a.mov(x86::rax, asmjit::imm((uint64_t)(uintptr_t)&cpu_jit_store));
+        a.call(x86::rax);
+        a.test(x86::al, x86::al);
+        a.jz(epilogue);
+        a.cmp(x86::byte_ptr(x86::rbp, offsetof(Bus, immediate)), asmjit::imm(0));
+        a.jne(epilogue);
+    } else {
+        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, cycles)), asmjit::imm(0));
+#if defined(_WIN32)
+        a.mov(x86::rcx, x86::rbx);
+        a.mov(x86::rdx, x86::rbp);
+        a.mov(x86::r8d, x86::eax);
+        a.mov(x86::r9d, asmjit::imm(size_sign));
+#else
+        a.mov(x86::rdi, x86::rbx);
+        a.mov(x86::rsi, x86::rbp);
+        a.mov(x86::edx, x86::eax);
+        a.mov(x86::ecx, asmjit::imm(size_sign));
+#endif
+        a.mov(x86::rax, asmjit::imm((uint64_t)(uintptr_t)&cpu_jit_load));
+        a.call(x86::rax);
+        a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, cycles)));
+        a.add(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), x86::rdx);
+        a.cmp(x86::byte_ptr(x86::rbx, offsetof(Cpu, exception_taken)), asmjit::imm(0));
+        a.jne(epilogue);
+    }
+    a.jmp(continuation);
+}
+
+struct JitStub {
+    asmjit::Label label;
+    asmjit::Label continuation;
+    CachedOp const* op;
+    u32 guest_pc;
+    u32 slot_offset;
+    u32 access_offset;
+    u32 stub_offset;
+    u32 size_sign;
+    bool is_store;
+};
+
+struct JitEmitState {
+    JitStub stubs[BLOCK_MAX_OPS];
+    u32 count;
+};
+
+void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
+                 asmjit::Label epilogue, JitEmitState* emit, bool patch) {
     BlockOp id = (BlockOp)op->id;
     bool is_store = id == BlockOp::Sb || id == BlockOp::Sh || id == BlockOp::Sw;
     u32 width = 4;
@@ -243,6 +366,74 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op,
 
     a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
     a.add(x86::eax, asmjit::imm(op->aux));
+
+    if (fastmem && patch) {
+        asmjit::Label not_scratch = a.new_label();
+        asmjit::Label bios_cost = a.new_label();
+        asmjit::Label cost_done = a.new_label();
+
+        // A misaligned access keeps the checked path; x86 would perform the
+        // host access instead of raising AdEL. Scratch stays checked because
+        // the 1 KiB valid range shares a host page with the faulting 3 KiB
+        // tail. ps1_docs/system/memorymap.md
+        if (width != 1) {
+            a.test(x86::eax, asmjit::imm(width - 1));
+            a.jnz(slow);
+        }
+        a.mov(x86::edx, x86::eax);
+        a.and_(x86::edx, asmjit::imm(0x1FFFFFFFu));
+        a.cmp(x86::edx, asmjit::imm(BUS_SCRATCH_BASE));
+        a.jb(not_scratch);
+        a.cmp(x86::edx, asmjit::imm(BUS_SCRATCH_BASE + 0x1000));
+        a.jb(slow);
+        a.bind(not_scratch);
+
+        // The fault handler patches this 16-byte slot to a jump to the stub,
+        // with rax still holding the guest address.
+        u32 slot_offset = (u32)a.offset();
+        for (u32 i = 0; i < JIT_PATCH_SLOT_SIZE; i++) {
+            a.nop();
+        }
+        u32 access_offset;
+        if (is_store) {
+            access_offset = emit_direct_store(a, op, width);
+            a.jmp(done);
+        } else {
+            access_offset = (u32)a.offset();
+            emit_direct_load(a, width, sign);
+            // edx still holds the physical address. RAM costs 7 cycles total,
+            // BIOS uses the ROM value that COM_DELAY can change at run time.
+            a.cmp(x86::edx, asmjit::imm(BUS_BIOS_BASE));
+            a.jae(bios_cost);
+            a.add(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), asmjit::imm(6));
+            a.jmp(cost_done);
+            a.bind(bios_cost);
+            emit_bios_data_cost(a);
+            a.bind(cost_done);
+            a.jmp(commit);
+        }
+
+        DCHECK(emit->count < (u32)countof(emit->stubs));
+        JitStub& stub = emit->stubs[emit->count++];
+        stub = {};
+        stub.label = a.new_label();
+        stub.continuation = is_store ? done : commit;
+        stub.op = op;
+        stub.guest_pc = pc;
+        stub.slot_offset = slot_offset;
+        stub.access_offset = access_offset;
+        stub.size_sign = size_sign;
+        stub.is_store = is_store;
+
+        a.bind(slow);
+        emit_checked_access(a, op, size_sign, is_store, epilogue, stub.continuation);
+        if (!is_store) {
+            a.bind(commit);
+            emit_load_commit(a, op);
+        }
+        a.bind(done);
+        return;
+    }
 
     if (fastmem) {
         asmjit::Label segment_ok = a.new_label();
@@ -355,48 +546,8 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op,
     }
 
     a.bind(slow);
-    if (is_store) {
-        a.mov(x86::r10d, x86::dword_ptr(x86::rbx, op->rt * 4));
-#if defined(_WIN32)
-        a.mov(x86::rcx, x86::rbx);
-        a.mov(x86::rdx, x86::rbp);
-        a.mov(x86::r8d, x86::eax);
-        a.mov(x86::r9d, asmjit::imm(size_sign));
-        a.mov(x86::dword_ptr(x86::rsp, 32), x86::r10d);
-#else
-        a.mov(x86::rdi, x86::rbx);
-        a.mov(x86::rsi, x86::rbp);
-        a.mov(x86::edx, x86::eax);
-        a.mov(x86::ecx, asmjit::imm(size_sign));
-        a.mov(x86::r8d, x86::r10d);
-#endif
-        a.mov(x86::rax, asmjit::imm((uint64_t)(uintptr_t)&cpu_jit_store));
-        a.call(x86::rax);
-        a.test(x86::al, x86::al);
-        a.jz(epilogue);
-        a.cmp(x86::byte_ptr(x86::rbp, offsetof(Bus, immediate)), asmjit::imm(0));
-        a.jne(epilogue);
-        a.jmp(done);
-    } else {
-        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, cycles)), asmjit::imm(0));
-#if defined(_WIN32)
-        a.mov(x86::rcx, x86::rbx);
-        a.mov(x86::rdx, x86::rbp);
-        a.mov(x86::r8d, x86::eax);
-        a.mov(x86::r9d, asmjit::imm(size_sign));
-#else
-        a.mov(x86::rdi, x86::rbx);
-        a.mov(x86::rsi, x86::rbp);
-        a.mov(x86::edx, x86::eax);
-        a.mov(x86::ecx, asmjit::imm(size_sign));
-#endif
-        a.mov(x86::rax, asmjit::imm((uint64_t)(uintptr_t)&cpu_jit_load));
-        a.call(x86::rax);
-        a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, cycles)));
-        a.add(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), x86::rdx);
-        a.cmp(x86::byte_ptr(x86::rbx, offsetof(Cpu, exception_taken)), asmjit::imm(0));
-        a.jne(epilogue);
-
+    emit_checked_access(a, op, size_sign, is_store, epilogue, is_store ? done : commit);
+    if (!is_store) {
         a.bind(commit);
         emit_load_commit(a, op);
     }
@@ -404,7 +555,7 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op,
 }
 
 void emit_inline(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
-                 asmjit::Label epilogue) {
+                 asmjit::Label epilogue, JitEmitState* emit, bool patch) {
     emit_common(a, op, pc);
 
     switch ((BlockOp)op->id) {
@@ -630,7 +781,7 @@ void emit_inline(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
     case BlockOp::Sb:
     case BlockOp::Sh:
     case BlockOp::Sw:
-        emit_memory(a, bus, op, epilogue);
+        emit_memory(a, bus, op, pc, epilogue, emit, patch);
         break;
     default:
         NOTREACHED();
@@ -683,7 +834,9 @@ static void* cpu_jit_chain(Cpu* cpu, Bus* bus, CodeCache* cache) {
     return block->jit_entry;
 }
 
-void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block) {
+void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
+                JitEmitState* emit, bool patch) {
+    emit->count = 0;
     asmjit::Label return_block = a.new_label();
     asmjit::Label no_irq = a.new_label();
 
@@ -736,7 +889,7 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block) {
                                 offsetof(Cpu, pending_load) + offsetof(PendingLoad, valid)),
                   asmjit::imm(0));
             a.jne(fallback);
-            emit_inline(a, bus, op, pc, return_block);
+            emit_inline(a, bus, op, pc, return_block, emit, patch);
             a.jmp(done);
             a.bind(fallback);
             emit_helper_call(a, i);
@@ -744,7 +897,7 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block) {
             a.jnz(return_block);
             a.bind(done);
         } else if (inlinable) {
-            emit_inline(a, bus, op, pc, return_block);
+            emit_inline(a, bus, op, pc, return_block, emit, patch);
         } else {
             emit_helper_call(a, i);
             a.test(x86::al, x86::al);
@@ -820,6 +973,159 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block) {
     a.pop(x86::rbp);
     a.pop(x86::rbx);
     a.ret();
+
+    // Out-of-line checked stubs. A fault handler patches the matching slot to
+    // jump here; the stub redoes the access and resumes the block.
+    for (u32 i = 0; i < emit->count; i++) {
+        JitStub& stub = emit->stubs[i];
+        a.bind(stub.label);
+        stub.stub_offset = (u32)a.offset();
+        emit_checked_access(a, stub.op, stub.size_sign, stub.is_store, return_block,
+                            stub.continuation);
+    }
+}
+
+static JitCallsite* find_callsite(JitContext* jit, u8* host_pc, JitSpan** out_span) {
+    for (u32 i = 0; i < jit->span_count; i++) {
+        JitSpan* span = &jit->spans[i];
+        if (host_pc < span->rx || host_pc >= span->rx + span->size) {
+            continue;
+        }
+        for (u32 j = 0; j < span->site_count; j++) {
+            JitCallsite* site = &jit->sites[span->site_start + j];
+            if (host_pc == span->rx + site->access_offset) {
+                *out_span = span;
+                return site;
+            }
+        }
+        return nullptr;
+    }
+    return nullptr;
+}
+
+// Turns the callsite's slot into `jmp rel32` to its checked stub. The slot is
+// written through the dual-mapped writable alias, so the handler never changes
+// page protection. Returns the slot address to resume at.
+static u8* patch_callsite(JitContext* jit, JitSpan* span, JitCallsite* site) {
+    u8* slot = span->rw + site->slot_offset;
+    if (slot == nullptr) {
+        return nullptr;
+    }
+    if (slot[0] == 0xE9) {
+        return span->rx + site->slot_offset;
+    }
+    u8* stub = span->rx + site->stub_offset;
+    int32_t rel = (int32_t)(stub - (span->rx + site->slot_offset + 5));
+    slot[0] = 0xE9;
+    mem_copy(slot + 1, &rel, (iz)sizeof(rel));
+    jit->patch_count++;
+    return span->rx + site->slot_offset;
+}
+
+// Shared by the platform handlers. Returns the slot to resume at, or null when
+// the fault is not one of this machine's patched accesses.
+static u8* handle_fault(u8* host_pc, u8* fault_addr, bool write) {
+    JitFaultState& state = t_fault;
+    if (state.jit == nullptr || state.in_handler || state.base == nullptr ||
+        state.size <= 0) {
+        return nullptr;
+    }
+    if (fault_addr < state.base || fault_addr >= state.base + state.size) {
+        return nullptr;
+    }
+    JitSpan* span = nullptr;
+    JitCallsite* site = find_callsite(state.jit, host_pc, &span);
+    if (site == nullptr || (site->is_write != 0) != write) {
+        return nullptr;
+    }
+    state.in_handler = true;
+    u8* resume = patch_callsite(state.jit, span, site);
+    state.in_handler = false;
+    return resume;
+}
+
+#if defined(_WIN32)
+static LONG CALLBACK jit_fault_handler(EXCEPTION_POINTERS* info) {
+    EXCEPTION_RECORD* record = info ? info->ExceptionRecord : nullptr;
+    CONTEXT* context = info ? info->ContextRecord : nullptr;
+    if (record == nullptr || context == nullptr ||
+        record->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    ULONG_PTR mode = record->ExceptionInformation[0];
+    if (mode != 0 && mode != 1) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    u8* address = (u8*)(uintptr_t)record->ExceptionInformation[1];
+    u8* pc = (u8*)(uintptr_t)context->Rip;
+    u8* resume = handle_fault(pc, address, mode == 1);
+    if (resume == nullptr) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    context->Rip = (DWORD64)(uintptr_t)resume;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static bool install_fault_handler() {
+    static bool installed = AddVectoredExceptionHandler(1, jit_fault_handler) != nullptr;
+    return installed;
+}
+#elif defined(__linux__)
+static struct sigaction g_previous_sigsegv;
+
+static void jit_fault_handler(int sig, siginfo_t* info, void* raw) {
+    ucontext_t* context = (ucontext_t*)raw;
+    u8* address = info ? (u8*)info->si_addr : nullptr;
+    u8* pc = (u8*)(uintptr_t)context->uc_mcontext.gregs[REG_RIP];
+    bool write = (context->uc_mcontext.gregs[REG_ERR] & 0x2) != 0;
+    u8* resume = handle_fault(pc, address, write);
+    if (resume != nullptr) {
+        context->uc_mcontext.gregs[REG_RIP] = (greg_t)(uintptr_t)resume;
+        return;
+    }
+    if ((g_previous_sigsegv.sa_flags & SA_SIGINFO) != 0 &&
+        g_previous_sigsegv.sa_sigaction != nullptr) {
+        g_previous_sigsegv.sa_sigaction(sig, info, raw);
+        return;
+    }
+    if (g_previous_sigsegv.sa_handler != SIG_DFL && g_previous_sigsegv.sa_handler != SIG_IGN) {
+        g_previous_sigsegv.sa_handler(sig);
+        return;
+    }
+    signal(SIGSEGV, SIG_DFL);
+    raise(SIGSEGV);
+}
+
+static bool install_fault_handler() {
+    static bool installed = [] {
+        struct sigaction action = {};
+        action.sa_sigaction = jit_fault_handler;
+        action.sa_flags = SA_SIGINFO;
+        sigemptyset(&action.sa_mask);
+        return sigaction(SIGSEGV, &action, &g_previous_sigsegv) == 0;
+    }();
+    return installed;
+}
+#else
+static bool install_fault_handler() { return false; }
+#endif
+
+static void jit_bind(void* ctx, Bus* bus) {
+    DCHECK(ctx);
+    DCHECK(bus);
+    t_fault.jit = (JitContext*)ctx;
+    t_fault.base = bus->fastmem_base;
+    t_fault.size = (bus->window && bus->fastmem_base) ? bus->window->size : 0;
+    t_fault.in_handler = false;
+}
+
+static void jit_unbind(void* ctx) {
+    if (t_fault.jit == ctx) {
+        t_fault.jit = nullptr;
+        t_fault.base = nullptr;
+        t_fault.size = 0;
+        t_fault.in_handler = false;
+    }
 }
 
 } // namespace
@@ -838,7 +1144,8 @@ static void* jit_compile(void* ctx, Bus* bus, CachedBlock* block) {
     }
 
     x86::Assembler a(&code);
-    emit_block(a, bus, block);
+    JitEmitState emit{};
+    emit_block(a, bus, block, &emit, jit->fault_handler);
     err = a.finalize();
     if (err != asmjit::Error::kOk) {
         std::println(stderr, "jit: assembler failed: {}", (u32)err);
@@ -877,11 +1184,34 @@ static void* jit_compile(void* ctx, Bus* bus, CachedBlock* block) {
         return nullptr;
     }
 
-    if (jit->span_count >= JIT_MAX_SPANS) {
+    if (jit->span_count >= JIT_MAX_SPANS ||
+        jit->site_count + emit.count > JIT_MAX_SITES) {
         runtime.allocator().release(span.rx());
         return nullptr;
     }
-    jit->spans[jit->span_count++] = span.rx();
+
+    u32 const site_start = jit->site_count;
+    for (u32 i = 0; i < emit.count; i++) {
+        JitStub const& stub = emit.stubs[i];
+        JitCallsite& site = jit->sites[jit->site_count++];
+        site = {};
+        site.access_offset = stub.access_offset;
+        site.slot_offset = stub.slot_offset;
+        site.stub_offset = stub.stub_offset;
+        site.guest_pc = stub.guest_pc;
+        site.width = (u16)(stub.size_sign & 7u);
+        site.sign = (stub.size_sign & 8u) != 0;
+        site.is_write = stub.is_store;
+        site.dst = stub.op->rt;
+        site.load_mode = stub.op->load_mode;
+    }
+
+    JitSpan& info = jit->spans[jit->span_count++];
+    info.rx = (u8*)span.rx();
+    info.rw = (u8*)span.rw();
+    info.size = (iz)code.code_size();
+    info.site_start = site_start;
+    info.site_count = emit.count;
     jit->compile_count++;
     return span.rx();
 }
@@ -892,9 +1222,10 @@ static void jit_flush(void* ctx) {
         return;
     }
     for (u32 i = 0; i < jit->span_count; i++) {
-        jit_runtime().allocator().release(jit->spans[i]);
+        jit_runtime().allocator().release(jit->spans[i].rx);
     }
     jit->span_count = 0;
+    jit->site_count = 0;
 }
 
 bool jit_host_supported() { return asmjit::Environment::host().is_arch_x64(); }
@@ -906,15 +1237,27 @@ u64 jit_compile_count(JitBackend* jit) {
     return ((JitContext*)jit->ctx)->compile_count;
 }
 
+u64 jit_patch_count(JitBackend* jit) {
+    if (jit == nullptr || jit->ctx == nullptr) {
+        return 0;
+    }
+    return ((JitContext*)jit->ctx)->patch_count;
+}
+
 JitBackend* jit_create(Arena* arena) {
     CHECK(arena);
     JitContext* ctx = push_struct(arena, JitContext);
     ctx->span_count = 0;
     ctx->compile_count = 0;
+    ctx->patch_count = 0;
+    ctx->site_count = 0;
+    ctx->fault_handler = install_fault_handler();
 
     JitBackend* jit = push_struct(arena, JitBackend);
     jit->ctx = ctx;
     jit->compile = jit_compile;
     jit->flush = jit_flush;
+    jit->bind = jit_bind;
+    jit->unbind = jit_unbind;
     return jit;
 }

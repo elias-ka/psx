@@ -150,6 +150,9 @@ struct JitBackend {
     void* ctx;
     void* (*compile)(void* ctx, Bus* bus, CachedBlock* block);
     void (*flush)(void* ctx);
+    // Binds the running machine for fault recovery on this thread.
+    void (*bind)(void* ctx, Bus* bus);
+    void (*unbind)(void* ctx);
 };
 
 struct CodeCache {

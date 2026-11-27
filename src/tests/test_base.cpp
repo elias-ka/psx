@@ -946,8 +946,14 @@ static void check_jit_block(Machine* machine, CachedBlock* block, u32 pc, char c
     check(entry != nullptr, label);
 
     reset_cpu_for_program(machine, pc);
+    if (cache->jit->bind != nullptr) {
+        cache->jit->bind(cache->jit->ctx, &machine->bus);
+    }
     u32 jit_cycles = ((u32 (*)(Cpu*, Bus*, CodeCache*, u64))entry)(
         &machine->cpu, &machine->bus, nullptr, 0);
+    if (cache->jit->unbind != nullptr) {
+        cache->jit->unbind(cache->jit->ctx);
+    }
     Cpu jit_cpu = machine->cpu;
 
     reset_cpu_for_program(machine, pc);
@@ -1141,6 +1147,90 @@ static void test_jit_generation_flush() {
     arena_destroy(arena);
 }
 
+static void test_jit_fastmem_patch() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+    if (bus->fastmem_base != nullptr) {
+        if (cache->jit == nullptr) {
+            cache->jit = jit_create(machine->persistent);
+        }
+        check(cache->jit != nullptr, "fastmem patch JIT created");
+
+        // A dynamic load from I_STAT lands in a guard page on the first run.
+        u32 pc = 0x00100D00;
+        bus_write32(bus, pc + 0, 0x3C081F80); // lui t0, 0x1F80
+        bus_write32(bus, pc + 4, 0x35081070); // ori t0, t0, 0x1070
+        bus_write32(bus, pc + 8, 0x8D090000); // lw t1, 0(t0)
+        bus_write32(bus, pc + 12, 0);
+        CachedBlock* block = code_cache_lookup(cache, bus, pc, nullptr, 0);
+        check(block != nullptr, "fastmem patch block built");
+        void* entry = cache->jit->compile(cache->jit->ctx, bus, block);
+        check(entry != nullptr, "fastmem patch block compiled");
+
+        u64 patches = jit_patch_count(cache->jit);
+        reset_cpu_for_program(machine, pc);
+        bus->fault = false;
+        cache->jit->bind(cache->jit->ctx, bus);
+        u32 first_cycles = ((u32 (*)(Cpu*, Bus*, CodeCache*, u64))entry)(
+            &machine->cpu, bus, nullptr, 0);
+        cache->jit->unbind(cache->jit->ctx);
+        Cpu first_cpu = machine->cpu;
+        check(jit_patch_count(cache->jit) == patches + 1, "first I/O fault patches once");
+
+        reset_cpu_for_program(machine, pc);
+        bus->fault = false;
+        cache->jit->bind(cache->jit->ctx, bus);
+        u32 second_cycles = ((u32 (*)(Cpu*, Bus*, CodeCache*, u64))entry)(
+            &machine->cpu, bus, nullptr, 0);
+        cache->jit->unbind(cache->jit->ctx);
+        check(jit_patch_count(cache->jit) == patches + 1,
+              "patched I/O callsite does not fault again");
+        check(second_cycles == first_cycles, "patched I/O cycles stay stable");
+        check_cpu_same(&first_cpu, &machine->cpu, "patched I/O state stays stable");
+
+        reset_cpu_for_program(machine, pc);
+        bus->fault = false;
+        u32 block_cycles = cpu_run_block(&machine->cpu, bus, block);
+        check_cpu_same(&first_cpu, &machine->cpu, "patched I/O matches the interpreter");
+        check(first_cycles == block_cycles, "patched I/O cycles match the interpreter");
+
+        // A device store faults, patches, applies once, and stops the block.
+        u32 store_pc = 0x00100D40;
+        bus_write32(bus, store_pc + 0, 0x3C081F80);  // lui t0, 0x1F80
+        bus_write32(bus, store_pc + 4, 0x35081074);  // ori t0, t0, 0x1074
+        bus_write32(bus, store_pc + 8, 0x24090000);  // addiu t1, zero, 0
+        bus_write32(bus, store_pc + 12, 0xAD090000); // sw t1, 0(t0)
+        bus_write32(bus, store_pc + 16, 0x240A1234); // addiu t2, zero, 0x1234
+        CachedBlock* store_block = code_cache_lookup(cache, bus, store_pc, nullptr, 0);
+        check(store_block != nullptr, "fastmem store block built");
+        void* store_entry = cache->jit->compile(cache->jit->ctx, bus, store_block);
+        check(store_entry != nullptr, "fastmem store block compiled");
+
+        u64 store_patches = jit_patch_count(cache->jit);
+        reset_cpu_for_program(machine, store_pc);
+        bus->fault = false;
+        cache->jit->bind(cache->jit->ctx, bus);
+        u32 store_cycles = ((u32 (*)(Cpu*, Bus*, CodeCache*, u64))store_entry)(
+            &machine->cpu, bus, nullptr, 0);
+        cache->jit->unbind(cache->jit->ctx);
+        check(jit_patch_count(cache->jit) == store_patches + 1,
+              "first device store patches once");
+        check(bus->immediate, "patched device store sets immediate");
+        check(machine->cpu.gpr[10] == 0, "patched device store stops the block");
+        Cpu store_cpu = machine->cpu;
+
+        reset_cpu_for_program(machine, store_pc);
+        bus->fault = false;
+        u32 store_block_cycles = cpu_run_block(&machine->cpu, bus, store_block);
+        check_cpu_same(&store_cpu, &machine->cpu, "patched device store matches the interpreter");
+        check(store_cycles == store_block_cycles,
+              "patched device store cycles match the interpreter");
+    }
+    arena_destroy(arena);
+}
+
 static void test_jit_memory_differential() {
     Arena* arena = arena_create(64 << 20);
     u32 bios_word = 0xDEADBEEFu;
@@ -1206,6 +1296,23 @@ static void test_jit_memory_differential() {
     block = code_cache_lookup(cache, bus, scratch, nullptr, 0);
     check(block != nullptr, "jit scratch block built");
     check_jit_block(machine, block, scratch, "jit scratch read matches");
+
+    // The scratch tail faults even though it shares the host page, and the
+    // KSEG1 alias is a guard.
+    u32 scratch_tail = 0x00100A20;
+    bus_write32(bus, scratch_tail + 0, 0x3C081F80); // lui t0, 0x1F80
+    bus_write32(bus, scratch_tail + 4, 0x35080400); // ori t0, t0, 0x400
+    bus_write32(bus, scratch_tail + 8, 0x8D090000); // lw t1, 0(t0)
+    block = code_cache_lookup(cache, bus, scratch_tail, nullptr, 0);
+    check(block != nullptr, "jit scratch tail block built");
+    check_jit_block(machine, block, scratch_tail, "jit scratch tail faults");
+
+    u32 scratch_kseg1 = 0x00100A60;
+    bus_write32(bus, scratch_kseg1 + 0, 0x3C08BF80); // lui t0, 0xBF80
+    bus_write32(bus, scratch_kseg1 + 4, 0x8D090000); // lw t1, 0(t0)
+    block = code_cache_lookup(cache, bus, scratch_kseg1, nullptr, 0);
+    check(block != nullptr, "jit KSEG1 scratch block built");
+    check_jit_block(machine, block, scratch_kseg1, "jit KSEG1 scratch faults");
 
     // LWL/LWR merge against the pending load, which stays on the C helper.
     bus_write32(bus, 0x00100080, 0x11223344);
@@ -4997,6 +5104,7 @@ int main() {
     test_jit_r0_differential();
     test_jit_hot_threshold();
     test_jit_generation_flush();
+    test_jit_fastmem_patch();
     test_jit_memory_differential();
     test_jit_exception_differential();
     test_jit_block_differential();

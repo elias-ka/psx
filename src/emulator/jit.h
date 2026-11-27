@@ -12,3 +12,6 @@ bool jit_host_supported();
 
 // Number of blocks successfully compiled by this backend.
 u64 jit_compile_count(JitBackend* jit);
+
+// Number of fastmem callsites patched to their checked slow stub.
+u64 jit_patch_count(JitBackend* jit);
