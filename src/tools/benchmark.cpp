@@ -5,19 +5,25 @@
 #include "sideload.h"
 #include "str_format.h"
 
+#if PSX_ENABLE_JIT
+#include "jit.h"
+#endif
+
 #include <cstdlib>
 #include <print>
 #include <string_view>
 
 // A fixed headless workload for `platform/build-config`: load a self-contained
 // PS-EXE, run a cycle budget, and report throughput. `both` runs the precise
-// single-step path and the scheduled block path on fresh machines and prints
-// their ratio.
+// single-step path and the scheduled block path; `jit` adds the compiled
+// backend; `all` runs precise, scheduled, and JIT on fresh machines.
 enum class BenchPath {
     Precise,
     Scheduled,
     Both,
     ScheduledNoCache,
+    Jit,
+    All,
 };
 
 struct Options {
@@ -29,13 +35,14 @@ struct Options {
 };
 
 static void usage(char const* program) {
-    std::println("Usage: {} [--rom PATH] [--cycles N] [--path precise|scheduled|both] "
+    std::println("Usage: {} [--rom PATH] [--cycles N] "
+                 "[--path precise|scheduled|both|nocache|jit|all] "
                  "[--jit off|on|auto] [--profile]",
                  program);
     std::println("  --rom PATH   self-contained PS-EXE workload");
     std::println("  --cycles N   emulated-cycle budget (default {})", 8'000'000);
-    std::println("  --path MODE  precise, scheduled, both, or nocache (default precise)");
-    std::println("  --jit MODE   host code generation: off, on, or auto (default auto)");
+    std::println("  --path MODE  precise, scheduled, both, nocache, jit, or all (default precise)");
+    std::println("  --jit MODE   host code generation for the jit path: off, on, or auto");
     std::println("  --profile    report precise-path per-subsystem wall-time shares");
 }
 
@@ -67,9 +74,14 @@ static bool parse_options(int argc, char** argv, Options* options) {
                 options->path = BenchPath::Both;
             } else if (mode == "nocache") {
                 options->path = BenchPath::ScheduledNoCache;
+            } else if (mode == "jit") {
+                options->path = BenchPath::Jit;
+            } else if (mode == "all") {
+                options->path = BenchPath::All;
             } else {
                 std::println(stderr,
-                             "invalid --path mode, expected precise, scheduled, both, or nocache");
+                             "invalid --path mode, expected precise, scheduled, both, nocache, "
+                             "jit, or all");
                 return false;
             }
         } else if (arg == "--profile") {
@@ -162,7 +174,8 @@ static bool run_precise(Str rom, u64 budget, bool profile, RunResult* out) {
     return true;
 }
 
-static bool run_scheduled(Str rom, u64 budget, bool use_cache, RunResult* out) {
+static bool run_scheduled(Str rom, u64 budget, bool use_cache, bool use_jit, JitMode jit_mode,
+                          RunResult* out) {
     Machine* machine = nullptr;
     Arena* arena = nullptr;
     if (!load_workload(rom, &machine, &arena)) {
@@ -170,6 +183,27 @@ static bool run_scheduled(Str rom, u64 budget, bool use_cache, RunResult* out) {
     }
     DEFER({ arena_destroy(arena); });
     machine->cache.enabled = use_cache;
+
+    if (use_jit && jit_mode == JitMode::Off) {
+        std::println(stderr, "the jit path requires --jit on or auto");
+        return false;
+    }
+    if (use_jit) {
+#if PSX_ENABLE_JIT
+        if (!jit_host_supported()) {
+            std::println(stderr, "JIT is not available on this host");
+            return false;
+        }
+        machine->cache.jit = jit_create(machine->persistent);
+        if (machine->cache.jit == nullptr) {
+            std::println(stderr, "could not create the JIT backend");
+            return false;
+        }
+#else
+        std::println(stderr, "this build has no JIT backend");
+        return false;
+#endif
+    }
 
     u64 start_cycles = machine->cpu.cycles_total;
     u64 start_ns = machine_profile_now_ns();
@@ -216,10 +250,19 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    bool run_precise_path = options.path == BenchPath::Precise || options.path == BenchPath::Both;
+    bool run_precise_path =
+        options.path == BenchPath::Precise || options.path == BenchPath::Both ||
+        options.path == BenchPath::All;
     bool run_scheduled_path =
-        options.path == BenchPath::Scheduled || options.path == BenchPath::Both;
+        options.path == BenchPath::Scheduled || options.path == BenchPath::Both ||
+        options.path == BenchPath::All;
     bool run_nocache_path = options.path == BenchPath::ScheduledNoCache;
+    bool run_jit_path = options.path == BenchPath::Jit || options.path == BenchPath::All;
+
+    if (run_jit_path && options.jit == JitMode::Off) {
+        std::println(stderr, "--path jit requires --jit on or auto");
+        return 1;
+    }
 
     RunResult precise{};
     if (run_precise_path) {
@@ -230,14 +273,21 @@ int main(int argc, char** argv) {
 
     RunResult scheduled{};
     if (run_scheduled_path) {
-        if (!run_scheduled(options.rom, options.cycles, true, &scheduled)) {
+        if (!run_scheduled(options.rom, options.cycles, true, false, options.jit, &scheduled)) {
+            return 1;
+        }
+    }
+
+    RunResult jit{};
+    if (run_jit_path) {
+        if (!run_scheduled(options.rom, options.cycles, true, true, options.jit, &jit)) {
             return 1;
         }
     }
 
     RunResult nocache{};
     if (run_nocache_path) {
-        if (!run_scheduled(options.rom, options.cycles, false, &nocache)) {
+        if (!run_scheduled(options.rom, options.cycles, false, false, options.jit, &nocache)) {
             return 1;
         }
     }
@@ -257,9 +307,20 @@ int main(int argc, char** argv) {
     if (run_scheduled_path) {
         std::println("scheduled: {:.3f} s  {:.0f} cycles/s", scheduled.seconds, rate(scheduled));
     }
+    if (run_jit_path) {
+        std::println("jit:       {:.3f} s  {:.0f} cycles/s", jit.seconds, rate(jit));
+    }
     if (options.path == BenchPath::Both) {
         f64 ratio = rate(precise) > 0.0 ? rate(scheduled) / rate(precise) : 0.0;
         std::println("ratio:     {:.2f}x", ratio);
+    }
+    if (options.path == BenchPath::All) {
+        f64 scheduled_vs_precise = rate(precise) > 0.0 ? rate(scheduled) / rate(precise) : 0.0;
+        f64 jit_vs_precise = rate(precise) > 0.0 ? rate(jit) / rate(precise) : 0.0;
+        f64 jit_vs_scheduled = rate(scheduled) > 0.0 ? rate(jit) / rate(scheduled) : 0.0;
+        std::println("scheduled/precise: {:.2f}x", scheduled_vs_precise);
+        std::println("jit/precise:       {:.2f}x", jit_vs_precise);
+        std::println("jit/scheduled:     {:.2f}x", jit_vs_scheduled);
     }
     return 0;
 }
