@@ -158,6 +158,7 @@ Arena* arena_create(iz reserve, iz commit) {
     a->end = a->base + a->committed;
     a->cap = reserve - ARENA_HEADER_OFFSET;
     a->grain = commit <= a->cap ? commit : page;
+    a->cleanups = nullptr;
     return a;
 }
 
@@ -165,7 +166,22 @@ void arena_destroy(Arena* a) {
     if (!a) {
         return;
     }
+    while (a->cleanups) {
+        ArenaCleanup* cleanup = a->cleanups;
+        a->cleanups = cleanup->next;
+        cleanup->fn(cleanup->ctx);
+    }
     os_release(a->map, a->map_cap);
+}
+
+void arena_on_destroy(Arena* a, ArenaCleanupFn fn, void* ctx) {
+    DCHECK(a);
+    CHECK(fn);
+    ArenaCleanup* cleanup = push_struct(a, ArenaCleanup);
+    cleanup->fn = fn;
+    cleanup->ctx = ctx;
+    cleanup->next = a->cleanups;
+    a->cleanups = cleanup;
 }
 
 void* arena_push(Arena* a, iz size, iz align) {

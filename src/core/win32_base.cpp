@@ -57,6 +57,7 @@ using MapViewOfFile3Fn = void* (WINAPI*)(void*, void*, void*, u64, uz, u32, u32,
 
 static VirtualAlloc2Fn g_virtual_alloc2;
 static MapViewOfFile3Fn g_map_view3;
+static u32 g_guest_window_count;
 
 static bool guest_window_load_api() {
     HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
@@ -106,13 +107,17 @@ GuestWindow* guest_window_create(Arena* arena, iz reserve_size, iz backing_size)
     window->size = reserve_size;
     window->backing_size = backing_size;
     window->backing = section;
+    g_guest_window_count++;
     return window;
 }
+
+u32 guest_window_live_count() { return g_guest_window_count; }
 
 void guest_window_destroy(GuestWindow* window) {
     if (!window) {
         return;
     }
+    bool live = window->base != nullptr || window->backing != nullptr;
     for (u32 i = 0; i < window->view_count; i++) {
         UnmapViewOfFile(window->base + window->views[i].guest_offset);
     }
@@ -124,6 +129,9 @@ void guest_window_destroy(GuestWindow* window) {
     if (window->backing) {
         CloseHandle((HANDLE)window->backing);
         window->backing = nullptr;
+    }
+    if (live) {
+        g_guest_window_count--;
     }
 }
 

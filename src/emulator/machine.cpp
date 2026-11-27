@@ -342,6 +342,19 @@ static bool machine_map_guest_window(GuestWindow* window) {
 }
 } // namespace
 
+static void machine_destroy_cb(void* ctx) { machine_destroy((Machine*)ctx); }
+
+void machine_destroy(Machine* machine) {
+    if (!machine) {
+        return;
+    }
+    if (machine->bus.window) {
+        guest_window_destroy(machine->bus.window);
+        machine->bus.window = nullptr;
+        machine->bus.fastmem_base = nullptr;
+    }
+}
+
 Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     CHECK(persistent);
 
@@ -462,6 +475,7 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     machine_add_watch_pc(machine, 0xBFC000B0u);
     machine_add_watch_pc(machine, 0x9FC000B0u);
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
+    arena_on_destroy(persistent, machine_destroy_cb, machine);
     return machine;
 }
 

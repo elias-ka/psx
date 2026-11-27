@@ -194,6 +194,7 @@ void launch_finish(Launch* launch) {
             launch->machine->gpu.trace_file = nullptr;
         }
         machine_save_cards(launch->machine);
+        machine_destroy(launch->machine);
     }
     trace_dev_close(&launch->trace_dev);
     debug_server_destroy(launch->debug);

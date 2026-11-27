@@ -208,6 +208,17 @@ static void test_machine_fastmem_fallback() {
     arena_destroy(arena);
 }
 
+static void test_machine_lifetime() {
+    u32 before = guest_window_live_count();
+    for (u32 i = 0; i < 16; i++) {
+        Arena* arena = arena_create(64 << 20);
+        Machine* machine = machine_create(arena, MachineConfig{});
+        (void)machine;
+        arena_destroy(arena);
+    }
+    check(guest_window_live_count() == before, "machine lifetime releases guest windows");
+}
+
 static void test_guest_window() {
     Arena* arena = arena_create(64 << 20);
     GuestWindow* window = guest_window_create(arena, 4 << 20, 64 << 10);
@@ -4695,6 +4706,7 @@ int main() {
     test_path_stem();
     test_guest_window();
     test_machine_fastmem_fallback();
+    test_machine_lifetime();
     test_bus_cycles();
     test_bus_dram_ctrl();
     test_bus_generation();

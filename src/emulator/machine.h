@@ -118,6 +118,9 @@ struct Machine {
 };
 
 Machine* machine_create(Arena* persistent, MachineConfig const& config);
+// Releases OS resources owned by the machine (the guest window). The arena
+// still owns the machine and its buffers; safe to call more than once.
+void machine_destroy(Machine* machine);
 void machine_reset(Machine* machine);
 u32 machine_step(Machine* machine);
 

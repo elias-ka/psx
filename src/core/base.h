@@ -156,6 +156,14 @@ void os_socket_close(OsSocket socket);
 inline constexpr iz ARENA_HEADER_OFFSET = 128;
 inline constexpr iz ARENA_DEFAULT_COMMIT = 64 << 10;
 
+using ArenaCleanupFn = void (*)(void* ctx);
+
+struct ArenaCleanup {
+    ArenaCleanupFn fn;
+    void* ctx;
+    ArenaCleanup* next;
+};
+
 struct Arena {
     void* map;    // reservation base, for release
     uz map_cap;   // full reservation size
@@ -165,6 +173,7 @@ struct Arena {
     iz cap;       // reserved payload bytes
     iz committed; // committed payload bytes
     iz grain;     // commit granularity
+    ArenaCleanup* cleanups; // run in reverse registration order by arena_destroy
 };
 
 static_assert(sizeof(Arena) <= (uz)ARENA_HEADER_OFFSET,
@@ -172,6 +181,11 @@ static_assert(sizeof(Arena) <= (uz)ARENA_HEADER_OFFSET,
 
 Arena* arena_create(iz reserve, iz commit = ARENA_DEFAULT_COMMIT);
 void arena_destroy(Arena* a);
+
+// Registers a cleanup that runs before the reservation is released. Used by
+// machines to release the guest window even when a test only destroys its
+// arena.
+void arena_on_destroy(Arena* a, ArenaCleanupFn fn, void* ctx);
 
 void* arena_push(Arena* a, iz size, iz align = 8);
 void* arena_push_zero(Arena* a, iz size, iz align = 8);
