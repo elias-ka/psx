@@ -1256,17 +1256,22 @@ void cpu_jit_execute_cached(Cpu* cpu, Bus* bus, CachedOp const* op) {
 // Cold-path entry points used by the JIT. The hot paths inline the same
 // semantics; these wrappers exist so a slow or faulting op has one
 // implementation to call. ps1_docs/cpu/cpuspecifications.md
-bool cpu_jit_load(Cpu* cpu, Bus* bus, u32 addr, u32 width, bool sign, u32* out) {
+u32 cpu_jit_load(Cpu* cpu, Bus* bus, u32 addr, u32 size_sign) {
     DCHECK(cpu);
     DCHECK(bus);
-    DCHECK(out);
-    return load_mem(cpu, bus, addr, width, sign, out);
+    u32 width = size_sign & 7u;
+    bool sign = (size_sign & 8u) != 0;
+    u32 value = 0;
+    if (!load_mem(cpu, bus, addr, width, sign, &value)) {
+        return 0;
+    }
+    return value;
 }
 
-bool cpu_jit_store(Cpu* cpu, Bus* bus, u32 addr, u32 width, u32 value) {
+bool cpu_jit_store(Cpu* cpu, Bus* bus, u32 addr, u32 size_sign, u32 value) {
     DCHECK(cpu);
     DCHECK(bus);
-    return store_mem(cpu, bus, addr, width, value);
+    return store_mem(cpu, bus, addr, size_sign & 7u, value);
 }
 
 bool cpu_jit_read_aligned_word(Cpu* cpu, Bus* bus, u32 addr, u32* word) {

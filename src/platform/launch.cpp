@@ -106,7 +106,8 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
     if (options.jit == JitMode::On && !jit_supported) {
         std::println(stderr, "JIT is not available on this host; using the interpreter");
     }
-    if (jit_supported && (options.jit == JitMode::On || options.jit == JitMode::Auto)) {
+    if (jit_supported && options.trace_dev.len == 0 &&
+        (options.jit == JitMode::On || options.jit == JitMode::Auto)) {
         machine->cache.jit = jit_create(persistent);
     }
 #else

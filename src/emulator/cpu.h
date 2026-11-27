@@ -142,8 +142,11 @@ u32 cpu_run_block(Cpu* cpu, Bus* bus, CachedBlock const* block);
 // ineligible or faulting accesses.
 bool cpu_jit_step_op(Cpu* cpu, Bus* bus, CachedBlock const* block, u32 index);
 void cpu_jit_execute_cached(Cpu* cpu, Bus* bus, CachedOp const* op);
-bool cpu_jit_load(Cpu* cpu, Bus* bus, u32 addr, u32 width, bool sign, u32* out);
-bool cpu_jit_store(Cpu* cpu, Bus* bus, u32 addr, u32 width, u32 value);
+// `size_sign` packs the access width in the low three bits and the sign
+// extension flag in bit 3. This keeps the generated-code call within four
+// register arguments on x64.
+u32 cpu_jit_load(Cpu* cpu, Bus* bus, u32 addr, u32 size_sign);
+bool cpu_jit_store(Cpu* cpu, Bus* bus, u32 addr, u32 size_sign, u32 value);
 bool cpu_jit_read_aligned_word(Cpu* cpu, Bus* bus, u32 addr, u32* word);
 void cpu_jit_raise_exception(Cpu* cpu, u32 code, u32 badvaddr, u32 ce);
 void cpu_jit_check_interrupt(Cpu* cpu, Bus* bus);

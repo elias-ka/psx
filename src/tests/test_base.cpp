@@ -545,8 +545,9 @@ static bool cpu_state_same(Cpu const* a, Cpu const* b) {
            a->pc == b->pc && a->next_pc == b->next_pc &&
            a->current_pc == b->current_pc && a->cycles_total == b->cycles_total &&
            a->pending_load.valid == b->pending_load.valid &&
-           a->pending_load.reg == b->pending_load.reg &&
-           a->pending_load.value == b->pending_load.value &&
+           (!a->pending_load.valid ||
+            (a->pending_load.reg == b->pending_load.reg &&
+             a->pending_load.value == b->pending_load.value)) &&
            a->previous_load.valid == b->previous_load.valid &&
            a->in_delay_slot == b->in_delay_slot && a->delay_next == b->delay_next &&
            a->exception_taken == b->exception_taken &&
@@ -694,8 +695,8 @@ static void check_jit_block(Machine* machine, CachedBlock* block, u32 pc, char c
 
     reset_cpu_for_program(machine, pc);
     u32 block_cycles = cpu_run_block(&machine->cpu, &machine->bus, block);
-    check(jit_cycles == block_cycles, label);
     check_cpu_same(&jit_cpu, &machine->cpu, label);
+    check(jit_cycles == block_cycles, label);
 }
 
 static void test_jit_branch_differential() {
@@ -813,6 +814,93 @@ static void test_jit_r0_differential() {
     check(block != nullptr && block->count == 6, "jit r0 block built");
     check_jit_block(machine, block, pc, "jit r0 block matches");
     check(machine->cpu.gpr[0] == 0, "r0 remains zero after JIT execution");
+
+    arena_destroy(arena);
+}
+
+static void test_jit_memory_differential() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+
+    // RAM store, load, and a dependent read.
+    u32 pc = 0x00100800;
+    bus_write32(bus, pc + 0, 0x3C080010);  // lui t0, 0x0010
+    bus_write32(bus, pc + 4, 0x35080080);  // ori t0, t0, 0x0080
+    bus_write32(bus, pc + 8, 0x24091234);  // addiu t1, zero, 0x1234
+    bus_write32(bus, pc + 12, 0xAD090000); // sw t1, 0(t0)
+    bus_write32(bus, pc + 16, 0x8D0A0000); // lw t2, 0(t0)
+    bus_write32(bus, pc + 20, 0x014A5821); // addu t3, t2, t2
+    CachedBlock* block = code_cache_lookup(cache, bus, pc, nullptr, 0);
+    check(block != nullptr, "jit RAM block built");
+    check_jit_block(machine, block, pc, "jit RAM load/store matches");
+
+    // Misaligned load takes the checked path and raises AdEL.
+    u32 misaligned = 0x00100840;
+    bus_write32(bus, misaligned + 0, 0x3C080010); // lui t0, 0x0010
+    bus_write32(bus, misaligned + 4, 0x35080081); // ori t0, t0, 0x0081
+    bus_write32(bus, misaligned + 8, 0x8D090000); // lw t1, 0(t0)
+    block = code_cache_lookup(cache, bus, misaligned, nullptr, 0);
+    check(block != nullptr, "jit misaligned block built");
+    check_jit_block(machine, block, misaligned, "jit misaligned load matches");
+
+    // The KUSEG hole and KSEG2 must fault, not alias RAM.
+    u32 const hole_bases[] = {0x20000000, 0x40000000, 0x60000000, 0xC0000000};
+    for (u32 i = 0; i < countof(hole_bases); i++) {
+        u32 hole = 0x00100880 + i * 0x40;
+        bus_write32(bus, hole + 0, 0x3C080000 | (hole_bases[i] >> 16)); // lui t0
+        bus_write32(bus, hole + 4, 0x8D090000);                         // lw t1, 0(t0)
+        block = code_cache_lookup(cache, bus, hole, nullptr, 0);
+        check(block != nullptr, "jit hole block built");
+        check_jit_block(machine, block, hole, "jit hole load matches");
+    }
+
+    // A store to the KUSEG hole raises DBE rather than writing RAM.
+    u32 hole_store = 0x00100980;
+    bus_write32(bus, hole_store + 0, 0x3C082000); // lui t0, 0x2000
+    bus_write32(bus, hole_store + 4, 0x24090001); // addiu t1, zero, 1
+    bus_write32(bus, hole_store + 8, 0xAD090000); // sw t1, 0(t0)
+    block = code_cache_lookup(cache, bus, hole_store, nullptr, 0);
+    check(block != nullptr, "jit hole store block built");
+    check_jit_block(machine, block, hole_store, "jit hole store matches");
+
+    // BIOS and scratchpad reads use the checked path.
+    u32 bios = 0x001009C0;
+    bus_write32(bus, bios + 0, 0x3C081FC0); // lui t0, 0x1FC0
+    bus_write32(bus, bios + 4, 0x8D090000); // lw t1, 0(t0)
+    block = code_cache_lookup(cache, bus, bios, nullptr, 0);
+    check(block != nullptr, "jit BIOS block built");
+    check_jit_block(machine, block, bios, "jit BIOS read matches");
+
+    u32 scratch = 0x00100A00;
+    bus_write32(bus, scratch + 0, 0x3C081F80); // lui t0, 0x1F80
+    bus_write32(bus, scratch + 4, 0x8D090000); // lw t1, 0(t0)
+    block = code_cache_lookup(cache, bus, scratch, nullptr, 0);
+    check(block != nullptr, "jit scratch block built");
+    check_jit_block(machine, block, scratch, "jit scratch read matches");
+
+    // LWL/LWR merge against the pending load, which stays on the C helper.
+    bus_write32(bus, 0x00100080, 0x11223344);
+    u32 lwl = 0x00100A40;
+    bus_write32(bus, lwl + 0, 0x3C090010);  // lui t1, 0x0010
+    bus_write32(bus, lwl + 4, 0x8D280080);  // lw t0, 0x80(t1)
+    bus_write32(bus, lwl + 8, 0x89280003);  // lwl t0, 3(t1)
+    write_jump(machine, lwl + 12, lwl);
+    bus_write32(bus, lwl + 16, 0);
+    block = code_cache_lookup(cache, bus, lwl, nullptr, 0);
+    check(block != nullptr, "jit lwl block built");
+    check_jit_block(machine, block, lwl, "jit lwl merge-base matches");
+
+    u32 lwr = 0x00100A80;
+    bus_write32(bus, lwr + 0, 0x3C090010);  // lui t1, 0x0010
+    bus_write32(bus, lwr + 4, 0x8D280080);  // lw t0, 0x80(t1)
+    bus_write32(bus, lwr + 8, 0x99280000);  // lwr t0, 0(t1)
+    write_jump(machine, lwr + 12, lwr);
+    bus_write32(bus, lwr + 16, 0);
+    block = code_cache_lookup(cache, bus, lwr, nullptr, 0);
+    check(block != nullptr, "jit lwr block built");
+    check_jit_block(machine, block, lwr, "jit lwr merge-base matches");
 
     arena_destroy(arena);
 }
@@ -4510,6 +4598,7 @@ int main() {
 #if PSX_ENABLE_JIT
     test_jit_branch_differential();
     test_jit_r0_differential();
+    test_jit_memory_differential();
     test_jit_exception_differential();
     test_jit_block_differential();
 #endif
