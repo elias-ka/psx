@@ -1026,7 +1026,7 @@ static void branch_precomputed(Cpu* cpu, u32 target, bool take) {
 
 // Executes one pre-decoded op with the same handler bodies as the single-step
 // path. Branch targets and jump links come from the block's precomputed fields.
-static void execute_cached(Cpu* cpu, Bus* bus, CachedOp const* op) {
+void cpu_jit_execute_cached(Cpu* cpu, Bus* bus, CachedOp const* op) {
     InstFields f = {op->rs, op->rt, op->rd, op->sa, (u32)(op->aux & 0xFFFFu), 0, op->funct};
 
     switch ((BlockOp)op->id) {
@@ -1253,46 +1253,92 @@ static void execute_cached(Cpu* cpu, Bus* bus, CachedOp const* op) {
     }
 }
 
+// Cold-path entry points used by the JIT. The hot paths inline the same
+// semantics; these wrappers exist so a slow or faulting op has one
+// implementation to call. ps1_docs/cpu/cpuspecifications.md
+bool cpu_jit_load(Cpu* cpu, Bus* bus, u32 addr, u32 width, bool sign, u32* out) {
+    DCHECK(cpu);
+    DCHECK(bus);
+    DCHECK(out);
+    return load_mem(cpu, bus, addr, width, sign, out);
+}
+
+bool cpu_jit_store(Cpu* cpu, Bus* bus, u32 addr, u32 width, u32 value) {
+    DCHECK(cpu);
+    DCHECK(bus);
+    return store_mem(cpu, bus, addr, width, value);
+}
+
+bool cpu_jit_read_aligned_word(Cpu* cpu, Bus* bus, u32 addr, u32* word) {
+    DCHECK(cpu);
+    DCHECK(bus);
+    DCHECK(word);
+    return read_aligned_word(cpu, bus, addr, word);
+}
+
+void cpu_jit_raise_exception(Cpu* cpu, u32 code, u32 badvaddr, u32 ce) {
+    DCHECK(cpu);
+    take_exception(cpu, code, badvaddr, ce);
+}
+
+void cpu_jit_check_interrupt(Cpu* cpu, Bus* bus) {
+    DCHECK(cpu);
+    DCHECK(bus);
+    check_interrupt(cpu, bus);
+}
+
+// One op's architectural bookkeeping, shared by the block interpreter and the
+// phase-1 JIT backend. Returns true when the block must stop after the op.
+static bool step_cached_op(Cpu* cpu, Bus* bus, CachedBlock const* block, u32 index) {
+    CachedOp const* op = &block->ops[index];
+    cpu->current_pc = block->pc + 4u * index;
+    cpu->exception_taken = false;
+    cpu->in_delay_slot = cpu->delay_next;
+    cpu->delay_next = false;
+    cpu->cycles = op->fetch_cycles;
+
+    PendingLoad previous = cpu->pending_load;
+    cpu->pending_load.valid = false;
+    cpu->previous_load = previous;
+
+    cpu->pc = cpu->next_pc;
+    cpu->next_pc = cpu->pc + 4;
+    cpu->written_mask = 0;
+
+    cpu_jit_execute_cached(cpu, bus, op);
+
+    if (!cpu->exception_taken && previous.valid &&
+        (cpu->written_mask & (1u << previous.reg)) == 0) {
+        set_gpr(cpu, previous.reg, previous.value);
+    }
+    cpu->previous_load.valid = false;
+
+    if (cpu->pending_load.valid) {
+        if (op->load_mode == BLOCK_LOAD_IMMEDIATE) {
+            set_gpr(cpu, cpu->pending_load.reg, cpu->pending_load.value);
+            cpu->pending_load.valid = false;
+        } else if (op->load_mode == BLOCK_LOAD_CANCEL) {
+            cpu->pending_load.valid = false;
+        }
+    }
+
+    set_gpr(cpu, 0, 0);
+    cpu->cycles_total += cpu->cycles ? cpu->cycles : 1;
+    return cpu->exception_taken || bus->immediate;
+}
+
+bool cpu_jit_step_op(Cpu* cpu, Bus* bus, CachedBlock const* block, u32 index) {
+    DCHECK(cpu);
+    DCHECK(bus);
+    DCHECK(block);
+    DCHECK(index < block->count);
+    return step_cached_op(cpu, bus, block, index);
+}
+
 u32 cpu_run_block(Cpu* cpu, Bus* bus, CachedBlock const* block) {
     u64 start = cpu->cycles_total;
-
     for (u8 i = 0; i < block->count; i++) {
-        CachedOp const* op = &block->ops[i];
-        cpu->current_pc = block->pc + 4u * i;
-        cpu->exception_taken = false;
-        cpu->in_delay_slot = cpu->delay_next;
-        cpu->delay_next = false;
-        cpu->cycles = op->fetch_cycles;
-
-        PendingLoad previous = cpu->pending_load;
-        cpu->pending_load.valid = false;
-        cpu->previous_load = previous;
-
-        cpu->pc = cpu->next_pc;
-        cpu->next_pc = cpu->pc + 4;
-        cpu->written_mask = 0;
-
-        execute_cached(cpu, bus, op);
-
-        if (!cpu->exception_taken && previous.valid &&
-            (cpu->written_mask & (1u << previous.reg)) == 0) {
-            set_gpr(cpu, previous.reg, previous.value);
-        }
-        cpu->previous_load.valid = false;
-
-        if (cpu->pending_load.valid) {
-            if (op->load_mode == BLOCK_LOAD_IMMEDIATE) {
-                set_gpr(cpu, cpu->pending_load.reg, cpu->pending_load.value);
-                cpu->pending_load.valid = false;
-            } else if (op->load_mode == BLOCK_LOAD_CANCEL) {
-                cpu->pending_load.valid = false;
-            }
-        }
-
-        set_gpr(cpu, 0, 0);
-        cpu->cycles_total += cpu->cycles ? cpu->cycles : 1;
-
-        if (cpu->exception_taken || bus->immediate) {
+        if (step_cached_op(cpu, bus, block, i)) {
             break;
         }
     }
@@ -1361,7 +1407,20 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
             continue;
         }
 
-        cpu_run_block(cpu, bus, block);
+        // Compile once per block when the backend is active. The interpreter
+        // remains the fallback for a failed translation or paranoid mode.
+        if (cache->jit != nullptr && !cache->paranoid &&
+            block->jit_state == JitState::None) {
+            block->jit_entry = cache->jit->compile(cache->jit->ctx, bus, block);
+            block->jit_state = block->jit_entry ? JitState::Compiled : JitState::Rejected;
+        }
+
+        if (cache->jit != nullptr && !cache->paranoid && block->jit_entry != nullptr) {
+            u32 (*entry)(Cpu*, Bus*) = (u32 (*)(Cpu*, Bus*))block->jit_entry;
+            entry(cpu, bus);
+        } else {
+            cpu_run_block(cpu, bus, block);
+        }
         if (bus->immediate) {
             return CpuRunStop::Immediate;
         }

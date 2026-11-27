@@ -121,6 +121,7 @@ struct CpuWatch {
 
 struct CodeCache;
 struct CachedBlock;
+struct CachedOp;
 
 enum class CpuRunStop : u8 {
     Budget,
@@ -135,3 +136,14 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
 // Executes one pre-decoded block and reports its consumed cycles. Exposed for
 // the differential test; the scheduled path calls it internally.
 u32 cpu_run_block(Cpu* cpu, Bus* bus, CachedBlock const* block);
+
+// Cold-path helpers for the JIT. They keep the interpreter's exception, bus,
+// and cycle semantics in one place; generated code calls them only for
+// ineligible or faulting accesses.
+bool cpu_jit_step_op(Cpu* cpu, Bus* bus, CachedBlock const* block, u32 index);
+void cpu_jit_execute_cached(Cpu* cpu, Bus* bus, CachedOp const* op);
+bool cpu_jit_load(Cpu* cpu, Bus* bus, u32 addr, u32 width, bool sign, u32* out);
+bool cpu_jit_store(Cpu* cpu, Bus* bus, u32 addr, u32 width, u32 value);
+bool cpu_jit_read_aligned_word(Cpu* cpu, Bus* bus, u32 addr, u32* word);
+void cpu_jit_raise_exception(Cpu* cpu, u32 code, u32 badvaddr, u32 ce);
+void cpu_jit_check_interrupt(Cpu* cpu, Bus* bus);

@@ -5,6 +5,10 @@
 #include "disc.h"
 #include "machine.h"
 #include "mips_disasm.h"
+
+#if PSX_ENABLE_JIT
+#include "jit.h"
+#endif
 #include "rsp.h"
 #include "runner.h"
 
@@ -657,6 +661,64 @@ static void test_block_differential() {
 
     arena_destroy(arena);
 }
+
+#if PSX_ENABLE_JIT
+static void test_jit_block_differential() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+
+    u32 pc = 0x00100000;
+    bus_write32(bus, pc + 0, 0x24080003);  // addiu t0, zero, 3
+    bus_write32(bus, pc + 4, 0x24090004);  // addiu t1, zero, 4
+    bus_write32(bus, pc + 8, 0x01095021);  // addu t2, t0, t1
+    bus_write32(bus, pc + 12, 0x000A5880); // sll t3, t2, 2
+    write_jump(machine, pc + 16, pc);
+    bus_write32(bus, pc + 20, 0); // nop
+
+    CachedBlock* block = code_cache_lookup(cache, bus, pc, nullptr, 0);
+    check(block != nullptr && block->count == 6, "jit differential block built");
+
+    cache->jit = jit_create(arena);
+    check(cache->jit != nullptr, "jit backend created");
+    void* entry = cache->jit->compile(cache->jit->ctx, bus, block);
+    check(entry != nullptr, "jit block compiled");
+
+    reset_cpu_for_program(machine, pc);
+    u32 jit_cycles = ((u32 (*)(Cpu*, Bus*))entry)(&machine->cpu, bus);
+    Cpu jit_cpu = machine->cpu;
+
+    reset_cpu_for_program(machine, pc);
+    u32 block_cycles = cpu_run_block(&machine->cpu, bus, block);
+    check(jit_cycles == block_cycles, "jit cycles match the block interpreter");
+    check_cpu_same(&jit_cpu, &machine->cpu, "jit block matches the block interpreter");
+
+    u32 load_pc = 0x00100100;
+    bus_write32(bus, 0x00100080, 0xDEADBEEFu);
+    bus_write32(bus, load_pc + 0, 0x3C090010); // lui t1, 0x0010
+    bus_write32(bus, load_pc + 4, 0x8D280080); // lw t0, 0x80(t1)
+    bus_write32(bus, load_pc + 8, 0x01085021); // addu t2, t0, t0
+    write_jump(machine, load_pc + 12, load_pc);
+    bus_write32(bus, load_pc + 16, 0);
+
+    CachedBlock* load_block = code_cache_lookup(cache, bus, load_pc, nullptr, 0);
+    check(load_block != nullptr && load_block->count == 5, "jit load block built");
+    void* load_entry = cache->jit->compile(cache->jit->ctx, bus, load_block);
+    check(load_entry != nullptr, "jit load block compiled");
+
+    reset_cpu_for_program(machine, load_pc);
+    u32 load_jit_cycles = ((u32 (*)(Cpu*, Bus*))load_entry)(&machine->cpu, bus);
+    Cpu load_jit_cpu = machine->cpu;
+
+    reset_cpu_for_program(machine, load_pc);
+    u32 load_block_cycles = cpu_run_block(&machine->cpu, bus, load_block);
+    check(load_jit_cycles == load_block_cycles, "jit load cycles match the block interpreter");
+    check_cpu_same(&load_jit_cpu, &machine->cpu, "jit load block matches the block interpreter");
+
+    arena_destroy(arena);
+}
+#endif
 
 static void test_load_delay_modes() {
     Arena* arena = arena_create(64 << 20);
@@ -4253,6 +4315,9 @@ int main() {
     test_machine_run_immediate();
     test_block_build();
     test_block_differential();
+#if PSX_ENABLE_JIT
+    test_jit_block_differential();
+#endif
     test_load_delay_modes();
     test_block_entry_interrupt_epc();
     test_block_flush();
