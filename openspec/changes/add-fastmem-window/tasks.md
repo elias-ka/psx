@@ -23,10 +23,10 @@
 
 ## 4. Fault handler and generations
 
-- [ ] 4.1 Install the VEH or `sigaction` handler with window, thread, host-PC, and nested-fault checks and chain non-window faults; verify an I/O first fault and a non-window fault
-- [ ] 4.2 Patch through the dual-mapped writable alias; verify no protection change is needed in the handler and that patching works under W^X
-- [ ] 4.3 Split `map_generation` and `code_generation`, add block lookup checks and revalidation by words; verify a pure flush keeps patches and a mapping change clears them
-- [ ] 4.4 Add the slow-PC set and emit checked paths for previously faulted guest PCs; verify a flush does not cause a second fault storm on the measured workload
+- [x] 4.1 Install the VEH or `sigaction` handler with window, thread, host-PC, and nested-fault checks and chain non-window faults; verify an I/O first fault and a non-window fault
+- [x] 4.2 Patch through the dual-mapped writable alias; verify no protection change is needed in the handler and that patching works under W^X
+- [x] 4.3 Split `map_generation` and `code_generation`, add block lookup checks and revalidation by words; verify a pure flush keeps patches and a mapping change clears them
+- [x] 4.4 Add the slow-PC set and emit checked paths for previously faulted guest PCs; verify a flush does not cause a second fault storm on the measured workload
 
 ## 5. Validation and measurement
 

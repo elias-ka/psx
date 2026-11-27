@@ -46,6 +46,7 @@ inline constexpr u32 JIT_START_CYCLES_OFFSET = 0;
 // the bus code generation changes; other machines' code is untouched.
 inline constexpr u32 JIT_MAX_SPANS = 8192;
 inline constexpr u32 JIT_MAX_SITES = BLOCK_CACHE_BLOCKS * 4;
+inline constexpr u32 JIT_MAX_SLOW_PCS = 1024;
 inline constexpr u32 JIT_PATCH_SLOT_SIZE = 16;
 
 // One dynamic memory access. The fault handler matches the host PC against
@@ -79,6 +80,8 @@ struct JitContext {
     u64 patch_count;
     JitCallsite sites[JIT_MAX_SITES];
     u32 site_count;
+    u32 slow_pcs[JIT_MAX_SLOW_PCS];
+    u32 slow_pc_count;
     bool fault_handler;
 };
 
@@ -94,8 +97,26 @@ struct JitFaultState {
 
 thread_local JitFaultState t_fault;
 
-bool can_inline(BlockOp op) {
-    switch (op) {
+// Guest PCs that have faulted through the window. A recompiled block emits the
+// checked path for these instead of a fresh direct access, so a flush does not
+// cause a second fault storm. Cleared when the bus mapping changes.
+bool slow_pc_contains(JitContext const* jit, u32 pc) {
+    for (u32 i = 0; i < jit->slow_pc_count; i++) {
+        if (jit->slow_pcs[i] == pc) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void slow_pc_mark(JitContext* jit, u32 pc) {
+    if (jit->slow_pc_count >= JIT_MAX_SLOW_PCS || slow_pc_contains(jit, pc)) {
+        return;
+    }
+    jit->slow_pcs[jit->slow_pc_count++] = pc;
+}
+
+bool can_inline(BlockOp op) {    switch (op) {
     case BlockOp::Nop:
     case BlockOp::Sll:
     case BlockOp::Srl:
@@ -295,7 +316,7 @@ struct JitEmitState {
 };
 
 void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
-                 asmjit::Label epilogue, JitEmitState* emit, bool patch) {
+                 asmjit::Label epilogue, JitEmitState* emit, bool patch, bool slow_pc) {
     BlockOp id = (BlockOp)op->id;
     bool is_store = id == BlockOp::Sb || id == BlockOp::Sh || id == BlockOp::Sw;
     u32 width = 4;
@@ -367,7 +388,7 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
     a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
     a.add(x86::eax, asmjit::imm(op->aux));
 
-    if (fastmem && patch) {
+    if (fastmem && patch && !slow_pc) {
         asmjit::Label not_scratch = a.new_label();
         asmjit::Label bios_cost = a.new_label();
         asmjit::Label cost_done = a.new_label();
@@ -555,7 +576,7 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
 }
 
 void emit_inline(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
-                 asmjit::Label epilogue, JitEmitState* emit, bool patch) {
+                 asmjit::Label epilogue, JitEmitState* emit, bool patch, bool slow_pc) {
     emit_common(a, op, pc);
 
     switch ((BlockOp)op->id) {
@@ -781,7 +802,7 @@ void emit_inline(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
     case BlockOp::Sb:
     case BlockOp::Sh:
     case BlockOp::Sw:
-        emit_memory(a, bus, op, pc, epilogue, emit, patch);
+        emit_memory(a, bus, op, pc, epilogue, emit, patch, slow_pc);
         break;
     default:
         NOTREACHED();
@@ -835,7 +856,7 @@ static void* cpu_jit_chain(Cpu* cpu, Bus* bus, CodeCache* cache) {
 }
 
 void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
-                JitEmitState* emit, bool patch) {
+                JitEmitState* emit, bool patch, JitContext const* jit) {
     emit->count = 0;
     asmjit::Label return_block = a.new_label();
     asmjit::Label no_irq = a.new_label();
@@ -871,6 +892,7 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
     for (u32 i = 0; i < block->count; i++) {
         CachedOp const* op = &block->ops[i];
         u32 pc = block->pc + 4 * i;
+        bool slow_pc = slow_pc_contains(jit, pc);
 
         bool prev_delayed_load = false;
         if (i > 0) {
@@ -889,7 +911,7 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
                                 offsetof(Cpu, pending_load) + offsetof(PendingLoad, valid)),
                   asmjit::imm(0));
             a.jne(fallback);
-            emit_inline(a, bus, op, pc, return_block, emit, patch);
+            emit_inline(a, bus, op, pc, return_block, emit, patch, slow_pc);
             a.jmp(done);
             a.bind(fallback);
             emit_helper_call(a, i);
@@ -897,7 +919,7 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
             a.jnz(return_block);
             a.bind(done);
         } else if (inlinable) {
-            emit_inline(a, bus, op, pc, return_block, emit, patch);
+            emit_inline(a, bus, op, pc, return_block, emit, patch, slow_pc);
         } else {
             emit_helper_call(a, i);
             a.test(x86::al, x86::al);
@@ -1040,6 +1062,9 @@ static u8* handle_fault(u8* host_pc, u8* fault_addr, bool write) {
     }
     state.in_handler = true;
     u8* resume = patch_callsite(state.jit, span, site);
+    if (resume != nullptr) {
+        slow_pc_mark(state.jit, site->guest_pc);
+    }
     state.in_handler = false;
     return resume;
 }
@@ -1128,6 +1153,12 @@ static void jit_unbind(void* ctx) {
     }
 }
 
+static void jit_clear_slow(void* ctx) {
+    if (ctx != nullptr) {
+        ((JitContext*)ctx)->slow_pc_count = 0;
+    }
+}
+
 } // namespace
 
 static void* jit_compile(void* ctx, Bus* bus, CachedBlock* block) {
@@ -1145,7 +1176,7 @@ static void* jit_compile(void* ctx, Bus* bus, CachedBlock* block) {
 
     x86::Assembler a(&code);
     JitEmitState emit{};
-    emit_block(a, bus, block, &emit, jit->fault_handler);
+    emit_block(a, bus, block, &emit, jit->fault_handler, jit);
     err = a.finalize();
     if (err != asmjit::Error::kOk) {
         std::println(stderr, "jit: assembler failed: {}", (u32)err);
@@ -1251,6 +1282,7 @@ JitBackend* jit_create(Arena* arena) {
     ctx->compile_count = 0;
     ctx->patch_count = 0;
     ctx->site_count = 0;
+    ctx->slow_pc_count = 0;
     ctx->fault_handler = install_fault_handler();
 
     JitBackend* jit = push_struct(arena, JitBackend);
@@ -1259,5 +1291,6 @@ JitBackend* jit_create(Arena* arena) {
     jit->flush = jit_flush;
     jit->bind = jit_bind;
     jit->unbind = jit_unbind;
+    jit->clear_slow = jit_clear_slow;
     return jit;
 }

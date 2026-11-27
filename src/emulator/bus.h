@@ -77,10 +77,14 @@ struct Bus {
     u32 cache_control;
     bool fault;
 
-    // Cached instruction blocks are invalidated when this changes: a guest
-    // cache flush, a page-map/mirror change, or a machine reset. Device
-    // register writes set `immediate` so the block runner leaves the block and
-    // the machine can service the device effect before the next block.
+    // Cached instruction blocks are invalidated when `code_generation`
+    // changes: a guest cache flush, a machine reset, or a host load.
+    // `map_generation` changes only when the RAM/BIOS views or mirrors change;
+    // a pure flush can revalidate an unchanged block and keep its patched
+    // fastmem callsites. Device register writes set `immediate` so the block
+    // runner leaves the block and the machine can service the device effect
+    // before the next block.
+    u32 map_generation;
     u32 code_generation;
     bool immediate;
 };

@@ -129,11 +129,12 @@ enum class JitState : u8 {
 struct CachedBlock {
     u32 pc;
     u32 generation;
+    u32 map_generation;
     u8 count;
     u8 slot_index;
     u8 pad[2];
     CachedOp ops[BLOCK_MAX_OPS];
-    u32 words[BLOCK_MAX_OPS]; // paranoid verification
+    u32 words[BLOCK_MAX_OPS]; // paranoid verification and flush revalidation
 
     // Optional JIT code. `jit_entry` is null until the block is compiled;
     // `hot` counts executions before compilation. Appended so the interpreter
@@ -153,6 +154,8 @@ struct JitBackend {
     // Binds the running machine for fault recovery on this thread.
     void (*bind)(void* ctx, Bus* bus);
     void (*unbind)(void* ctx);
+    // Clears the guest PCs that faulted under the previous mapping.
+    void (*clear_slow)(void* ctx);
 };
 
 struct CodeCache {
@@ -166,6 +169,7 @@ struct CodeCache {
     // compiled spans when the bus mapping or guest flush changes; the watch
     // list lets the chain resolver refuse an observation PC.
     u32 jit_generation;
+    u32 jit_map_generation;
     u32 const* jit_watch_pc;
     iz jit_watch_count;
 };
@@ -173,3 +177,6 @@ struct CodeCache {
 void code_cache_init(CodeCache* cache, Arena* arena);
 CachedBlock* code_cache_lookup(CodeCache* cache, Bus* bus, u32 pc, u32 const* watch_pc,
                                iz watch_count);
+
+// True when the cached block's instruction words still match guest RAM.
+bool code_cache_words_match(CachedBlock const* block, Bus* bus);

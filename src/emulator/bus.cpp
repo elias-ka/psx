@@ -116,6 +116,7 @@ static void bus_sync_window(Bus* bus) {
 }
 
 static void bus_rebuild_pages(Bus* bus) {
+    bus->map_generation++;
     bus->code_generation++;
     mem_zero(bus->read_page, (iz)sizeof(u8*) * BUS_PAGE_COUNT);
     mem_zero(bus->write_page, (iz)sizeof(u8*) * BUS_PAGE_COUNT);
@@ -242,6 +243,7 @@ void bus_set_bios_cycles(Bus* bus, u8 cycles) {
         return;
     }
     bus->bios_cycles = cycles;
+    bus->map_generation++;
     bus->code_generation++;
     bus_rebuild_costs(bus);
 }

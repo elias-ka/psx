@@ -1361,16 +1361,40 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
     DCHECK(cache);
 
     // A guest flush, mapping change, reset, or host load retires compiled code.
-    // The block entries and the backend's spans are cleared between blocks.
-    if (cache->jit != nullptr && cache->jit_generation != bus->code_generation) {
-        for (u32 i = 0; i < cache->block_count; i++) {
-            CachedBlock* block = &cache->blocks[i];
-            block->jit_entry = nullptr;
-            block->jit_state = JitState::None;
-            block->hot = 0;
+    // A pure flush keeps a block and its patched callsites when the words and
+    // mapping are unchanged; a mapping change discards everything.
+    if (cache->jit != nullptr &&
+        (cache->jit_generation != bus->code_generation ||
+         cache->jit_map_generation != bus->map_generation)) {
+        bool const map_changed = cache->jit_map_generation != bus->map_generation;
+        bool discard = map_changed;
+        if (!discard) {
+            for (u32 i = 0; i < cache->block_count; i++) {
+                CachedBlock* block = &cache->blocks[i];
+                if (block->jit_entry == nullptr) {
+                    continue;
+                }
+                if (block->map_generation != bus->map_generation ||
+                    !code_cache_words_match(block, bus)) {
+                    discard = true;
+                    break;
+                }
+            }
         }
-        cache->jit->flush(cache->jit->ctx);
+        if (discard) {
+            for (u32 i = 0; i < cache->block_count; i++) {
+                CachedBlock* block = &cache->blocks[i];
+                block->jit_entry = nullptr;
+                block->jit_state = JitState::None;
+                block->hot = 0;
+            }
+            cache->jit->flush(cache->jit->ctx);
+            if (map_changed && cache->jit->clear_slow != nullptr) {
+                cache->jit->clear_slow(cache->jit->ctx);
+            }
+        }
         cache->jit_generation = bus->code_generation;
+        cache->jit_map_generation = bus->map_generation;
     }
     bool const jit_bound = cache->jit != nullptr && cache->jit->bind != nullptr;
     if (jit_bound) {

@@ -1124,23 +1124,30 @@ static void test_jit_generation_flush() {
     cpu_run_until(&machine->cpu, bus, cache, 20, {});
     check(block->jit_state == JitState::Compiled, "generation flush block compiled");
 
-    // Guest flush: the next run retires the compiled spans before executing.
+    // A pure guest flush with unchanged words keeps the compiled block and its
+    // patched callsites.
     bus->code_generation++;
-    cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total + 1, {});
-    check(block->jit_entry == nullptr, "guest flush clears the JIT entry");
-    check(block->jit_state == JitState::None, "guest flush resets the JIT state");
+    cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total, {});
+    check(block->jit_entry != nullptr, "pure flush keeps the JIT entry");
+    check(block->jit_state == JitState::Compiled, "pure flush keeps the JIT state");
 
+    // Changed instruction words force a rebuild and discard the compiled code.
+    bus_write32(bus, pc + 4, 0x24080001); // addiu t0, zero, 1
+    bus->code_generation++;
+    cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total, {});
+    check(block->jit_entry == nullptr, "changed words clear the JIT entry");
+    check(block->jit_state == JitState::None, "changed words reset the JIT state");
+
+    // A mapping change discards compiled code even when the words are unchanged.
     cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total + 20, {});
-    check(block->jit_state == JitState::Compiled, "block recompiles after the flush");
-
-    // Mapping changes and reset follow the same generation contract.
+    check(block->jit_state == JitState::Compiled, "block recompiles after the change");
     bus_set_ram_mirror_size(bus, BUS_RAM_SIZE);
-    cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total + 1, {});
+    cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total, {});
     check(block->jit_entry == nullptr, "mapping change clears the JIT entry");
     check(block->jit_state == JitState::None, "mapping change resets the JIT state");
 
     machine_reset(machine);
-    cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total + 1, {});
+    cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total, {});
     check(block->jit_entry == nullptr, "reset clears the JIT entry");
     check(block->jit_state == JitState::None, "reset resets the JIT state");
 
@@ -1168,6 +1175,8 @@ static void test_jit_fastmem_patch() {
         check(block != nullptr, "fastmem patch block built");
         void* entry = cache->jit->compile(cache->jit->ctx, bus, block);
         check(entry != nullptr, "fastmem patch block compiled");
+        block->jit_entry = entry;
+        block->jit_state = JitState::Compiled;
 
         u64 patches = jit_patch_count(cache->jit);
         reset_cpu_for_program(machine, pc);
@@ -1195,6 +1204,45 @@ static void test_jit_fastmem_patch() {
         u32 block_cycles = cpu_run_block(&machine->cpu, bus, block);
         check_cpu_same(&first_cpu, &machine->cpu, "patched I/O matches the interpreter");
         check(first_cycles == block_cycles, "patched I/O cycles match the interpreter");
+
+        // A pure flush with unchanged words keeps the compiled block and its
+        // patched callsite; changed words drop the compiled code.
+        bus->code_generation++;
+        CachedBlock* same = code_cache_lookup(cache, bus, pc, nullptr, 0);
+        check(same == block, "pure flush reuses the block");
+        check(block->jit_entry == entry, "pure flush keeps the patched code");
+        bus_write32(bus, pc + 8, 0x8D090004); // lw t1, 4(t0)
+        bus->code_generation++;
+        same = code_cache_lookup(cache, bus, pc, nullptr, 0);
+        check(same == block, "changed words reuse the block slot");
+        check(block->jit_entry == nullptr, "changed words drop the patched code");
+
+        // The faulted guest PC is marked, so the rebuilt block takes the
+        // checked path instead of faulting again.
+        void* checked_entry = cache->jit->compile(cache->jit->ctx, bus, block);
+        check(checked_entry != nullptr, "slow-PC block compiled");
+        u64 checked_patches = jit_patch_count(cache->jit);
+        reset_cpu_for_program(machine, pc);
+        bus->fault = false;
+        cache->jit->bind(cache->jit->ctx, bus);
+        (void)((u32 (*)(Cpu*, Bus*, CodeCache*, u64))checked_entry)(&machine->cpu, bus, nullptr, 0);
+        cache->jit->unbind(cache->jit->ctx);
+        check(jit_patch_count(cache->jit) == checked_patches, "slow-PC mark avoids a refault");
+
+        // A mapping change clears the marks, so the fresh block faults once.
+        bus_set_ram_mirror_size(bus, BUS_RAM_SIZE);
+        cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total, {});
+        CachedBlock* rebuilt = code_cache_lookup(cache, bus, pc, nullptr, 0);
+        void* refault_entry = cache->jit->compile(cache->jit->ctx, bus, rebuilt);
+        check(refault_entry != nullptr, "post-map-change block compiled");
+        u64 refault_patches = jit_patch_count(cache->jit);
+        reset_cpu_for_program(machine, pc);
+        bus->fault = false;
+        cache->jit->bind(cache->jit->ctx, bus);
+        (void)((u32 (*)(Cpu*, Bus*, CodeCache*, u64))refault_entry)(&machine->cpu, bus, nullptr, 0);
+        cache->jit->unbind(cache->jit->ctx);
+        check(jit_patch_count(cache->jit) == refault_patches + 1,
+              "mapping change clears the slow-PC mark");
 
         // A device store faults, patches, applies once, and stops the block.
         u32 store_pc = 0x00100D40;

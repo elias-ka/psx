@@ -540,6 +540,7 @@ static CachedBlock* code_cache_build(CodeCache* cache, Bus* bus, u32 pc, u32 con
     CachedBlock* block = &cache->blocks[(pc >> 2) & (BLOCK_CACHE_BLOCKS - 1)];
     block->pc = pc;
     block->generation = bus->code_generation;
+    block->map_generation = bus->map_generation;
     block->slot_index = BLOCK_NO_SLOT;
     block->count = 0;
     block->jit_entry = nullptr;
@@ -644,8 +645,22 @@ void code_cache_init(CodeCache* cache, Arena* arena) {
     cache->enabled = true;
     cache->jit = nullptr;
     cache->jit_generation = 0;
+    cache->jit_map_generation = 0;
     cache->jit_watch_pc = nullptr;
     cache->jit_watch_count = 0;
+}
+
+bool code_cache_words_match(CachedBlock const* block, Bus* bus) {
+    for (u8 i = 0; i < block->count; i++) {
+        bus->fault = false;
+        u32 inst = bus_fetch32(bus, block->pc + 4u * i);
+        if (bus->fault || inst != block->words[i]) {
+            bus->fault = false;
+            return false;
+        }
+    }
+    bus->fault = false;
+    return true;
 }
 
 CachedBlock* code_cache_lookup(CodeCache* cache, Bus* bus, u32 pc, u32 const* watch_pc,
@@ -655,22 +670,16 @@ CachedBlock* code_cache_lookup(CodeCache* cache, Bus* bus, u32 pc, u32 const* wa
     CHECK(bus);
 
     CachedBlock* block = &cache->blocks[(pc >> 2) & (BLOCK_CACHE_BLOCKS - 1)];
-    if (block->pc == pc && block->generation == bus->code_generation && block->count > 0) {
-        if (!cache->paranoid) {
+    if (block->pc == pc && block->map_generation == bus->map_generation && block->count > 0) {
+        bool stale = block->generation != bus->code_generation || cache->paranoid;
+        if (!stale) {
             return block;
         }
-        for (u8 i = 0; i < block->count; i++) {
-            bus->fault = false;
-            u32 inst = bus_fetch32(bus, pc + 4u * i);
-            if (bus->fault || inst != block->words[i]) {
-                bus->fault = false;
-                block->count = 0;
-                break;
-            }
-        }
-        if (block->count > 0) {
+        if (code_cache_words_match(block, bus)) {
+            block->generation = bus->code_generation;
             return block;
         }
+        block->count = 0;
     }
 
     return code_cache_build(cache, bus, pc, watch_pc, watch_count);
