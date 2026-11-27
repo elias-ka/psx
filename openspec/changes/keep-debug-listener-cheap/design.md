@@ -18,7 +18,7 @@ Split "a listener exists" from "a client is attached":
 
 ```
 outer loop, once per field:
-    if (debug && !debug_server_has_client(debug)) (void)debug_server_should_step(debug);
+    if (debug && !debug_server_has_client(debug)) debug_server_poll_idle(debug);
 
 inner loop, per step:
     attached     = debug && debug_server_has_client(debug);
@@ -28,8 +28,19 @@ inner loop, per step:
 ```
 
 Nothing attached: the scheduled block path runs, and the only server cost is one
-poll per field. Attached: the precise path and the per-step hooks engage, which
-is exactly when they are wanted.
+non-blocking poll per field. Attached: the precise path and the per-step hooks
+engage, which is exactly when they are wanted.
+
+## A halt must not outlive its client
+
+The first version of this polled the listener with `debug_server_should_step`,
+which accepts with a 50 ms timeout whenever `halted` is set. `halted` was set on
+attach and never cleared when the client went away, so after the first attach
+every field paid the timeout: measured 19 fields/s with the process 92% idle,
+against 90 without a listener. `debug_server_poll_idle` accepts with a zero
+timeout and clears a leftover halt, but only when a client has attached at least
+once, so `--debug-wait`'s deliberate startup halt still holds the machine.
+
 
 ## Trade-offs
 
@@ -57,8 +68,12 @@ Alternatives rejected:
 
 - Idle listener, 6000 fields: 89.8 fields/s, versus 95.6 for a run with no
   listener and 14 before this change.
+- After an attach and disconnect, 6000 fields: 75.3 fields/s (was 19 with the
+  blocking poll).
 - Field-6000 pixel-tag dump with an idle listener is byte-identical to the
-  no-listener run, so the alternate path does not perturb emulation.
+  no-listener run, so the alternate path does not perturb emulation — before and
+  after the attach.
 - Attach, `step 5`, `detach`, and reattach were exercised against a live disc
   boot: state, step, and resume all behave.
 - `ctest -R psx`: 18/18 pass.
+

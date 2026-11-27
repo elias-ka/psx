@@ -22,7 +22,7 @@ return the run to its unattached speed without resetting the machine.
 
 #### Scenario: Detaching restores speed
 
-- **WHEN** the last client detaches
+- **WHEN** the last client detaches or its connection drops
 - **THEN** the scheduled block path resumes and the field rate returns to the unattached value
 
 #### Scenario: `--precise` is unaffected

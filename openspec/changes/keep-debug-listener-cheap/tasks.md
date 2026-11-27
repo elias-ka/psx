@@ -13,6 +13,8 @@
 - [x] 2.3 Exercise attach, step, detach, and reattach against a live disc boot
 - [x] 2.4 `ctest -R psx`: 18/18 pass
 - [x] 2.5 Record the attach-latency and between-commands trade-offs in `design.md`
+- [x] 2.6 Replace the blocking idle poll with `debug_server_poll_idle`: 19 -> 75.3 fields/s after an attach and disconnect, with the frame buffer still byte-identical
+- [x] 2.7 Keep `--debug-wait`'s startup halt: only a halt left by a client that attached is cleared
 
 ## Follow-ups (separate changes)
 
