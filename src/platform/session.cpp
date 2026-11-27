@@ -150,13 +150,14 @@ SessionResult session_run(SessionConfig const& config) {
 
         u64 frame_start = host.now_ns ? host.now_ns(host.ctx) : 0;
 
-        // A listener with nothing attached costs one socket poll per field
-        // instead of one per instruction. The precise path and the
+        // A listener with nothing attached costs one non-blocking poll per
+        // field. It must never wait: the accept timeout is what turned a
+        // leftover halt into 50 ms per field. The precise path and the
         // per-instruction hooks only engage while a client is attached, so
         // `--debug-json` can stay open for a whole session without changing
-        // emulation speed, which is what makes attaching to a hang practical.
+        // emulation speed.
         if (debug && !debug_server_has_client(debug)) {
-            (void)debug_server_should_step(debug);
+            debug_server_poll_idle(debug);
         }
 
         for (;;) {

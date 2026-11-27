@@ -30,6 +30,11 @@ bool debug_server_break_at_entry(DebugServer const* server);
 u32 debug_server_port(DebugServer const* server);
 bool debug_server_has_client(DebugServer const* server);
 
+// Non-blocking poll for a run with nothing attached: accepts a pending client
+// and clears a halt left behind by one that went away. Call once per field, not
+// per step.
+void debug_server_poll_idle(DebugServer* server);
+
 // Stable register-table accessors used by the RSP target description and by
 // tests that keep the XML and g-packet layouts in sync.
 u32 debug_server_register_count();

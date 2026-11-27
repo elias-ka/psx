@@ -65,6 +65,9 @@ struct DebugServer {
     bool break_at_entry;
     bool json;
     bool halted;
+    // Set once a client has attached. A halt left behind by a client that went
+    // away must not survive, but the startup halt from `wait` must.
+    bool had_client;
     bool single_step;
     bool no_ack;
     bool skip_valid;
@@ -1214,6 +1217,27 @@ bool debug_server_has_client(DebugServer const* server) {
     return server->client != OS_SOCKET_INVALID;
 }
 
+// One non-blocking poll while the machine runs with nothing attached. It never
+// waits, accepts a pending connection, and clears a halt that a departed client
+// left behind: an unattached server must not pace the machine, and a blocking
+// accept here costs a whole field per call.
+void debug_server_poll_idle(DebugServer* server) {
+    CHECK(server);
+    if (server->client != OS_SOCKET_INVALID) {
+        return;
+    }
+    OsSocket client = os_socket_accept(server->listener, 0);
+    if (client != OS_SOCKET_INVALID) {
+        server->client = client;
+        server->had_client = true;
+        server->halted = true;
+        return;
+    }
+    if (server->halted && server->had_client) {
+        server->halted = false;
+    }
+}
+
 u32 debug_server_register_count() { return DEBUG_REG_COUNT; }
 
 char const* debug_server_register_name(DebugServer const* server, u32 index) {
@@ -2317,6 +2341,7 @@ static bool agent_should_step(DebugServer* server) {
         OsSocket client = os_socket_accept(server->listener, server->halted ? 50 : 0);
         if (client != OS_SOCKET_INVALID) {
             server->client = client;
+            server->had_client = true;
             server->halted = true;
         } else if (server->halted) {
             return false;
@@ -2456,6 +2481,7 @@ bool debug_server_should_step(DebugServer* server) {
         OsSocket client = os_socket_accept(server->listener, server->halted ? 50 : 0);
         if (client != OS_SOCKET_INVALID) {
             server->client = client;
+            server->had_client = true;
             server->halted = true;
         } else if (server->halted) {
             return false;
