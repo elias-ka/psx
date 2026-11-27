@@ -1039,7 +1039,10 @@ static u8* patch_callsite(JitContext* jit, JitSpan* span, JitCallsite* site) {
     u8* stub = span->rx + site->stub_offset;
     int32_t rel = (int32_t)(stub - (span->rx + site->slot_offset + 5));
     slot[0] = 0xE9;
-    mem_copy(slot + 1, &rel, (iz)sizeof(rel));
+    slot[1] = (u8)rel;
+    slot[2] = (u8)((u32)rel >> 8);
+    slot[3] = (u8)((u32)rel >> 16);
+    slot[4] = (u8)((u32)rel >> 24);
     jit->patch_count++;
     return span->rx + site->slot_offset;
 }

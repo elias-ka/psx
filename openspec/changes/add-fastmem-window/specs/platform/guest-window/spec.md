@@ -38,7 +38,7 @@ fault rather than alias another region.
 #### Scenario: Scratchpad tail
 
 - **WHEN** an access targets the 3 KiB after the 1 KiB scratchpad
-- **THEN** the checked path rejects it and the window does not serve it as scratchpad
+- **THEN** the checked path rejects it and generated code never direct-accesses that range
 
 ### Requirement: Window and bus share backing storage
 

@@ -137,6 +137,7 @@ struct RunResult {
     u64 cycles;
     f64 seconds;
     u64 compiles;
+    u64 patches;
     MachineProfile profile;
 };
 
@@ -243,9 +244,11 @@ static bool run_scheduled(Str rom, u64 budget, bool use_cache, bool use_jit, Jit
     out->cycles = machine->cpu.cycles_total - start_cycles;
     out->seconds = (f64)(end_ns - start_ns) / 1'000'000'000.0;
     out->compiles = 0;
+    out->patches = 0;
 #if PSX_ENABLE_JIT
     if (use_jit && machine->cache.jit != nullptr) {
         out->compiles = jit_compile_count(machine->cache.jit);
+        out->patches = jit_patch_count(machine->cache.jit);
     }
 #endif
     out->profile = {};
@@ -340,8 +343,8 @@ int main(int argc, char** argv) {
         std::println("scheduled: {:.3f} s  {:.0f} cycles/s", scheduled.seconds, rate(scheduled));
     }
     if (run_jit_path) {
-        std::println("jit:       {:.3f} s  {:.0f} cycles/s  ({} compiles)", jit.seconds, rate(jit),
-                     jit.compiles);
+        std::println("jit:       {:.3f} s  {:.0f} cycles/s  ({} compiles, {} patches)",
+                     jit.seconds, rate(jit), jit.compiles, jit.patches);
     }
     if (options.path == BenchPath::Both) {
         f64 ratio = rate(precise) > 0.0 ? rate(scheduled) / rate(precise) : 0.0;

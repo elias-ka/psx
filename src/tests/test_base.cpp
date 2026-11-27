@@ -25,6 +25,13 @@ static void check(bool condition, char const* message) {
     }
 }
 
+static void check_mode(bool condition, bool fastmem, char const* message) {
+    if (!condition) {
+        std::println(stderr, "FAIL ({}): {}", fastmem ? "fastmem" : "checked", message);
+        std::abort();
+    }
+}
+
 static void test_str() {
     Str s = "hello world";
     check(s.len == 11, "literal length");
@@ -402,6 +409,70 @@ static void test_fastmem_coherence() {
 
     arena_destroy(other_arena);
     arena_destroy(arena);
+}
+
+static void test_memory_map_mode(bool fastmem) {
+    Arena* arena = arena_create(64 << 20);
+    u32 bios_word = 0x12345678u;
+    MachineConfig config{};
+    config.fastmem = fastmem;
+    config.bios = (u8 const*)&bios_word;
+    config.bios_len = (iz)sizeof(bios_word);
+    Machine* machine = machine_create(arena, config);
+    Bus* bus = &machine->bus;
+
+    bus->fault = false;
+    bus_write32(bus, 0x00100000, 0xAABBCCDDu);
+    check_mode(bus_read32(bus, 0x00100000) == 0xAABBCCDDu, fastmem, "RAM KUSEG");
+    check_mode(bus_read32(bus, 0x80100000) == 0xAABBCCDDu, fastmem, "RAM KSEG0");
+    check_mode(bus_read32(bus, 0xA0100000) == 0xAABBCCDDu, fastmem, "RAM KSEG1");
+
+    u32 const holes[] = {0x20000000u, 0x40000000u, 0x60000000u, 0xC0000000u};
+    for (u32 i = 0; i < countof(holes); i++) {
+        bus->fault = false;
+        (void)bus_read32(bus, holes[i]);
+        check_mode(bus->fault, fastmem, "hole read faults");
+        bus->fault = false;
+        bus_write32(bus, holes[i], 1);
+        check_mode(bus->fault, fastmem, "hole write faults");
+    }
+
+    bus->fault = false;
+    bus_write32(bus, 0x1F800000, 0x11223344u);
+    check_mode(bus_read32(bus, 0x1F800000) == 0x11223344u, fastmem, "scratch KUSEG");
+    bus_write32(bus, 0x9F800000, 0x55667788u);
+    check_mode(bus_read32(bus, 0x1F800000) == 0x55667788u, fastmem, "scratch KSEG0 alias");
+    bus->fault = false;
+    (void)bus_read32(bus, 0x1F800400);
+    check_mode(bus->fault, fastmem, "scratch tail faults");
+    bus->fault = false;
+    (void)bus_read32(bus, 0xBF800000);
+    check_mode(bus->fault, fastmem, "KSEG1 scratch faults");
+
+    check_mode(bus_read32(bus, 0x1FC00000) == bios_word, fastmem, "BIOS KUSEG");
+    check_mode(bus_read32(bus, 0x9FC00000) == bios_word, fastmem, "BIOS KSEG0");
+    check_mode(bus_read32(bus, 0xBFC00000) == bios_word, fastmem, "BIOS KSEG1");
+    bus_write32(bus, 0x1FC00000, 0);
+    check_mode(bus_read32(bus, 0x1FC00000) == bios_word, fastmem, "BIOS write discarded");
+
+    bus->fault = false;
+    check_mode(bus_read32(bus, 0x1F801070) == 0, fastmem, "I/O read");
+    check_mode(!bus->fault, fastmem, "I/O read does not fault");
+    check_mode(bus_read32(bus, 0x1F000000) == 0xFFFFFFFFu, fastmem, "EXP1 dummy");
+    check_mode(bus_read32(bus, 0x1FA00000) == 0xFFFFFFFFu, fastmem, "EXP3 dummy");
+    check_mode(bus_read32(bus, 0x1F802000) == 0xFFFFFFFFu, fastmem, "DEV8 dummy");
+
+    bus->fault = false;
+    (void)bus_read32(bus, 0xFFFFFFFCu);
+    check_mode(bus->fault, fastmem, "KSEG2 top faults");
+
+    machine_destroy(machine);
+    arena_destroy(arena);
+}
+
+static void test_memory_map() {
+    test_memory_map_mode(false);
+    test_memory_map_mode(true);
 }
 
 static void test_machine_lifetime() {
@@ -1277,6 +1348,73 @@ static void test_jit_fastmem_patch() {
               "patched device store cycles match the interpreter");
     }
     arena_destroy(arena);
+}
+
+static void test_jit_fastmem_single_step(bool fastmem) {
+    Arena* arena = arena_create(64 << 20);
+    u32 bios_word = 0xDEADBEEFu;
+    MachineConfig config{};
+    config.fastmem = fastmem;
+    config.bios = (u8 const*)&bios_word;
+    config.bios_len = (iz)sizeof(bios_word);
+    Machine* machine = machine_create(arena, config);
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+
+    if (cache->jit == nullptr) {
+        cache->jit = jit_create(machine->persistent);
+    }
+    check_mode(cache->jit != nullptr, fastmem, "single-step JIT created");
+
+    u32 pc = 0x00100E00;
+    bus_write32(bus, 0x00100080, 0xCAFEBABEu);
+    bus_write32(bus, pc + 0, 0x3C080010);  // lui t0, 0x0010
+    bus_write32(bus, pc + 4, 0x35080080);  // ori t0, t0, 0x80
+    bus_write32(bus, pc + 8, 0x24091234);  // addiu t1, zero, 0x1234
+    bus_write32(bus, pc + 12, 0xAD090000); // sw t1, 0(t0)
+    bus_write32(bus, pc + 16, 0x8D0A0000); // lw t2, 0(t0)
+    bus_write32(bus, pc + 20, 0x3C0B1F80); // lui t3, 0x1F80
+    bus_write32(bus, pc + 24, 0x8D6C1070); // lw t4, 0x1070(t3)
+    bus_write32(bus, pc + 28, 0x3C0D1FC0); // lui t5, 0x1FC0
+    bus_write32(bus, pc + 32, 0x8DAE0000); // lw t6, 0(t5)
+    bus_write32(bus, pc + 36, 0x014C7821); // addu t7, t2, t4
+    bus_write32(bus, pc + 40, 0);          // nop
+
+    CachedBlock* block = code_cache_lookup(cache, bus, pc, nullptr, 0);
+    check_mode(block != nullptr && block->count >= 10, fastmem, "single-step block built");
+    void* entry = cache->jit->compile(cache->jit->ctx, bus, block);
+    check_mode(entry != nullptr, fastmem, "single-step block compiled");
+
+    reset_cpu_for_program(machine, pc);
+    bus->fault = false;
+    cache->jit->bind(cache->jit->ctx, bus);
+    u32 jit_cycles = ((u32 (*)(Cpu*, Bus*, CodeCache*, u64))entry)(
+        &machine->cpu, bus, nullptr, 0);
+    cache->jit->unbind(cache->jit->ctx);
+    Cpu jit_cpu = machine->cpu;
+
+    reset_cpu_for_program(machine, pc);
+    bus->fault = false;
+    u32 block_cycles = cpu_run_block(&machine->cpu, bus, block);
+    check_cpu_same(&jit_cpu, &machine->cpu, "fastmem JIT matches the block runner");
+    check_mode(jit_cycles == block_cycles, fastmem, "fastmem JIT cycles match the block runner");
+
+    reset_cpu_for_program(machine, pc);
+    bus->fault = false;
+    while (machine->cpu.cycles_total < jit_cycles) {
+        cpu_step(&machine->cpu, bus);
+    }
+    check_cpu_same(&jit_cpu, &machine->cpu, "fastmem JIT matches single-step");
+    check_mode(machine->cpu.cycles_total == jit_cycles, fastmem,
+               "fastmem JIT cycles match single-step");
+
+    machine_destroy(machine);
+    arena_destroy(arena);
+}
+
+static void test_jit_fastmem_single_step() {
+    test_jit_fastmem_single_step(false);
+    test_jit_fastmem_single_step(true);
 }
 
 static void test_jit_memory_differential() {
@@ -5129,6 +5267,7 @@ int main() {
     test_guest_window_mirrors();
     test_fastmem_coherence();
     test_bus_fastmem_surface();
+    test_memory_map();
     test_machine_fastmem_fallback();
     test_machine_lifetime();
     test_bus_cycles();
@@ -5153,6 +5292,7 @@ int main() {
     test_jit_hot_threshold();
     test_jit_generation_flush();
     test_jit_fastmem_patch();
+    test_jit_fastmem_single_step();
     test_jit_memory_differential();
     test_jit_exception_differential();
     test_jit_block_differential();

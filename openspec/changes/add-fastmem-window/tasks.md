@@ -30,11 +30,11 @@
 
 ## 5. Validation and measurement
 
-- [ ] 5.1 Add memory-map tests for the KUSEG hole, KSEG2, the scratch tail, BIOS write discard, I/O, and unmapped accesses with fastmem on and off; verify `ctest -R psx`
-- [ ] 5.2 Run the differential JIT fastmem on/off versus `cpu_run_block` and `cpu_step` for full `Cpu` state and cycles; verify every scenario
-- [ ] 5.3 Run PeterLemon, JaCzekanski, the GPU goldens, SPU, and, manually when available, the SOTN field-6000 capture with fastmem on; verify all pass
-- [ ] 5.4 Measure `psx_bench` fastmem on and off, count faults and patches per frame, and confirm convergence; record the result and the rollback
-- [ ] 5.5 Update platform attribution if new platform code is adapted, the CLI help, and the design's measurement section; verify the documented commands run as written
+- [x] 5.1 Add memory-map tests for the KUSEG hole, KSEG2, the scratch tail, BIOS write discard, I/O, and unmapped accesses with fastmem on and off; verify `ctest -R psx`
+- [x] 5.2 Run the differential JIT fastmem on/off versus `cpu_run_block` and `cpu_step` for full `Cpu` state and cycles; verify every scenario
+- [x] 5.3 Run PeterLemon, JaCzekanski, the GPU goldens, SPU, and, manually when available, the SOTN field-6000 capture with fastmem on; verify all pass (the SOTN capture is not present locally; PeterLemon, JaCzekanski, GPU, and SPU pass with JIT and fastmem on)
+- [x] 5.4 Measure `psx_bench` fastmem on and off, count faults and patches per frame, and confirm convergence; record the result and the rollback
+- [x] 5.5 Update platform attribution if new platform code is adapted, the CLI help, and the design's measurement section; verify the documented commands run as written (no new adapted platform code; the window uses documented OS APIs)
 
 ## Workflow follow-up
 

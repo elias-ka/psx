@@ -151,16 +151,10 @@ address. When the window is null, `r12` remains `bus->ram` and the phase-3
 software path runs.
 
 Each dynamic memory access reserves a fixed 16-byte patch slot. The slot must
-not clobber the guest address register. The preferred patch is:
-
-```asm
-mov r11, imm64   ; address of the per-callsite slow stub
-call r11         ; rax still holds the guest address
-```
-
-`r11` is caller-saved and is not the address. A `call rel32` is also valid when
-the stub is within range. The handover's `mov rax, imm64; call rax` is not
-usable because it destroys the address the stub needs.
+not clobber the guest address register. The implementation emits a `jmp rel32`
+to the per-callsite stub because the stub lives in the same code span; this is
+shorter than `mov r11, imm64; call r11`, needs no stack adjustment, and leaves
+`rax` holding the guest address.
 
 The per-callsite stub is generated with the block and embeds the metadata:
 guest PC, width, sign, write flag, destination or source register, load mode,
@@ -213,6 +207,11 @@ The slow stub:
 - raises the guest exception when `bus->fault` is set;
 - exits the block after a store that set `bus->immediate`;
 - otherwise jumps to the recorded continuation.
+
+The current backend uses `cpu_jit_load`/`cpu_jit_store` as those checked
+wrappers, keeps `cycles_total` in memory, and folds the checked data cost from
+`Cpu::cycles` into it exactly once. `r13` is the run deadline in this backend,
+not a cached cycle total.
 
 ### D6 - Mapping and flush generations
 
@@ -302,6 +301,25 @@ never uses it; the checked path enforces the 1 KiB range.
   10 MiB of all-ones or expose the scratch tail as RAM.
 - [Determinism] -> Guest state and cycles must not change; only host time
   changes. The differential suite runs fastmem on and off.
+
+## Measurement
+
+Recorded on Windows 11 with the MSVC release preset on 2026-11-27, using the
+self-contained PeterLemon `ADDU` workload:
+
+```text
+psx_bench --path jit --jit on --fastmem on  --cycles 32000000
+  jit: 0.273 s  117090234 cycles/s  (500 compiles, 258 patches)
+psx_bench --path jit --jit on --fastmem off --cycles 32000000
+  jit: 0.262 s  121937139 cycles/s  (500 compiles, 0 patches)
+```
+
+The same compile and patch counts appeared at an 8M-cycle budget, so the
+callsite patches converge instead of growing with run time. This workload is
+instruction-heavy; the window is within measurement noise here. It does not
+establish a general speedup, and the rollback stays local: `--fastmem=off`,
+`PSX_BUILD_FASTMEM=OFF`, no JIT, `paranoid`, or a host without a usable window
+all return to the checked path.
 
 ## Migration Plan
 
