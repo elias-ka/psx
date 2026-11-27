@@ -19,10 +19,15 @@ The interpreter is the differential oracle and the rollback path. The core is
 arena-based, has no exceptions or RTTI, and prefers plain data and free
 functions. Host targets are x86-64 Windows and Linux.
 
-Benchmark context: on the PeterLemon ADDU workload the block interpreter reaches
-about 72M emulated cycles/s versus 20M for precise single-step, and caching
-decode alone is worth only about 1.18x over `cpu_step`. The remaining cost is the
-per-op execution model, which is what this change targets.
+Benchmark context: on the PeterLemon ADDU workload
+(`psx_bench --rom roms/tests/PeterLemon-PSX/CPUTest/CPU/ADDU/CPUADDU.exe
+--cycles 100000000`), warmed runs on 2026-11-27 measured 71.1-73.9M emulated
+cycles/s for the scheduled block path, 19.6-20.0M for precise single-step, and
+58.6-59.5M for `--path nocache`. The block cache is therefore 1.21-1.24x over
+`cpu_step`; the rest of the ~3.6x over precise comes from scheduling devices on
+deadlines instead of every instruction. Burst-first runs were 15-25% slower
+(60.1M scheduled, 46.0M nocache), so compare warmed runs. The remaining cost is
+the per-op execution model, which is what this change targets.
 
 ## Goals / Non-Goals
 
