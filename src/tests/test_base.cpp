@@ -554,7 +554,19 @@ static bool cpu_state_same(Cpu const* a, Cpu const* b) {
 }
 
 static void check_cpu_same(Cpu const* a, Cpu const* b, char const* message) {
-    check(cpu_state_same(a, b), message);
+    if (cpu_state_same(a, b)) {
+        return;
+    }
+    std::println(stderr,
+                 "FAIL: {} (pc {:08x}/{:08x} next {:08x}/{:08x} cur {:08x}/{:08x} "
+                 "cyc {}/{} taken {}/{} delay {}/{} in {}/{} exc {}/{} "
+                 "r8 {:08x}/{:08x} r9 {:08x}/{:08x} r31 {:08x}/{:08x})",
+                 message, a->pc, b->pc, a->next_pc, b->next_pc, a->current_pc, b->current_pc,
+                 a->cycles_total, b->cycles_total, a->branch_taken, b->branch_taken,
+                 a->delay_next, b->delay_next, a->in_delay_slot, b->in_delay_slot,
+                 a->exception_taken, b->exception_taken, a->gpr[8], b->gpr[8], a->gpr[9],
+                 b->gpr[9], a->gpr[31], b->gpr[31]);
+    std::abort();
 }
 
 static void write_jump(Machine* machine, u32 at, u32 target) {
@@ -684,6 +696,103 @@ static void check_jit_block(Machine* machine, CachedBlock* block, u32 pc, char c
     u32 block_cycles = cpu_run_block(&machine->cpu, &machine->bus, block);
     check(jit_cycles == block_cycles, label);
     check_cpu_same(&jit_cpu, &machine->cpu, label);
+}
+
+static void test_jit_branch_differential() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+
+    // Taken bne.
+    u32 pc = 0x00100300;
+    bus_write32(bus, pc + 0, 0x24080001); // addiu t0, zero, 1
+    bus_write32(bus, pc + 4, 0x15090002); // bne t0, t1, +2
+    bus_write32(bus, pc + 8, 0);          // delay slot
+    bus_write32(bus, pc + 12, 0);         // target
+    CachedBlock* block = code_cache_lookup(cache, bus, pc, nullptr, 0);
+    check(block != nullptr && block->count == 3, "jit taken bne block built");
+    check_jit_block(machine, block, pc, "jit taken bne matches");
+
+    // Not-taken bne.
+    u32 nt = 0x00100340;
+    bus_write32(bus, nt + 0, 0x24080000); // addiu t0, zero, 0
+    bus_write32(bus, nt + 4, 0x15090002); // bne t0, t1, +2
+    bus_write32(bus, nt + 8, 0);
+    bus_write32(bus, nt + 12, 0);
+    block = code_cache_lookup(cache, bus, nt, nullptr, 0);
+    check(block != nullptr && block->count == 3, "jit not-taken bne block built");
+    check_jit_block(machine, block, nt, "jit not-taken bne matches");
+
+    // jal writes the link and takes the target.
+    u32 jal = 0x00100380;
+    u32 jal_target = 0x001003C0;
+    bus_write32(bus, jal + 0, 0x0C000000u | ((jal_target >> 2) & 0x03FFFFFFu));
+    bus_write32(bus, jal + 4, 0);
+    block = code_cache_lookup(cache, bus, jal, nullptr, 0);
+    check(block != nullptr && block->count == 2, "jit jal block built");
+    check_jit_block(machine, block, jal, "jit jal matches");
+
+    // bltzal links whether or not the branch is taken.
+    u32 bltzal = 0x00100400;
+    u32 bltzal_target = 0x00100440;
+    bus_write32(bus, bltzal + 0, 0x2408FFFF); // addiu t0, zero, -1
+    u32 offset = ((bltzal_target - (bltzal + 4)) >> 2) & 0xFFFFu;
+    bus_write32(bus, bltzal + 4, 0x05100000u | offset); // bltzal t0, target
+    bus_write32(bus, bltzal + 8, 0);
+    block = code_cache_lookup(cache, bus, bltzal, nullptr, 0);
+    check(block != nullptr && block->count == 3, "jit bltzal block built");
+    check_jit_block(machine, block, bltzal, "jit bltzal matches");
+
+    // beq taken and not taken.
+    u32 beq = 0x00100480;
+    bus_write32(bus, beq + 0, 0x24080000); // addiu t0, zero, 0
+    bus_write32(bus, beq + 4, 0x11090002); // beq t0, t1, +2
+    bus_write32(bus, beq + 8, 0);
+    bus_write32(bus, beq + 12, 0);
+    block = code_cache_lookup(cache, bus, beq, nullptr, 0);
+    check(block != nullptr && block->count == 3, "jit taken beq block built");
+    check_jit_block(machine, block, beq, "jit taken beq matches");
+
+    u32 beq_nt = 0x001004C0;
+    bus_write32(bus, beq_nt + 0, 0x24080001); // addiu t0, zero, 1
+    bus_write32(bus, beq_nt + 4, 0x11090002); // beq t0, t1, +2
+    bus_write32(bus, beq_nt + 8, 0);
+    bus_write32(bus, beq_nt + 12, 0);
+    block = code_cache_lookup(cache, bus, beq_nt, nullptr, 0);
+    check(block != nullptr && block->count == 3, "jit not-taken beq block built");
+    check_jit_block(machine, block, beq_nt, "jit not-taken beq matches");
+
+    // blez and bgtz.
+    u32 blez = 0x00100500;
+    bus_write32(bus, blez + 0, 0x24080000); // addiu t0, zero, 0
+    bus_write32(bus, blez + 4, 0x19000002); // blez t0, +2
+    bus_write32(bus, blez + 8, 0);
+    bus_write32(bus, blez + 12, 0);
+    block = code_cache_lookup(cache, bus, blez, nullptr, 0);
+    check(block != nullptr && block->count == 3, "jit blez block built");
+    check_jit_block(machine, block, blez, "jit blez matches");
+
+    u32 bgtz = 0x00100540;
+    bus_write32(bus, bgtz + 0, 0x24080001); // addiu t0, zero, 1
+    bus_write32(bus, bgtz + 4, 0x1D000002); // bgtz t0, +2
+    bus_write32(bus, bgtz + 8, 0);
+    bus_write32(bus, bgtz + 12, 0);
+    block = code_cache_lookup(cache, bus, bgtz, nullptr, 0);
+    check(block != nullptr && block->count == 3, "jit bgtz block built");
+    check_jit_block(machine, block, bgtz, "jit bgtz matches");
+
+    // jalr must read its target before writing the link, even when rd == rs.
+    u32 jalr = 0x00100580;
+    bus_write32(bus, jalr + 0, 0x3C080010);   // lui t0, 0x0010
+    bus_write32(bus, jalr + 4, 0x350804C0);   // ori t0, t0, 0x04C0
+    bus_write32(bus, jalr + 8, 0x01004009);   // jalr t0, t0
+    bus_write32(bus, jalr + 12, 0);           // delay slot
+    block = code_cache_lookup(cache, bus, jalr, nullptr, 0);
+    check(block != nullptr && block->count == 4, "jit jalr block built");
+    check_jit_block(machine, block, jalr, "jit jalr matches");
+
+    arena_destroy(arena);
 }
 
 static void test_jit_block_differential() {
@@ -4338,6 +4447,7 @@ int main() {
     test_block_build();
     test_block_differential();
 #if PSX_ENABLE_JIT
+    test_jit_branch_differential();
     test_jit_block_differential();
 #endif
     test_cpu_state_differential();

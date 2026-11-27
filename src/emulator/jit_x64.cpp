@@ -47,6 +47,16 @@ bool can_inline(BlockOp op) {
     case BlockOp::Ori:
     case BlockOp::Xori:
     case BlockOp::Lui:
+    case BlockOp::J:
+    case BlockOp::Jal:
+    case BlockOp::Beq:
+    case BlockOp::Bne:
+    case BlockOp::Blez:
+    case BlockOp::Bgtz:
+    case BlockOp::Regimm:
+    case BlockOp::Jr:
+    case BlockOp::Jalr:
+    case BlockOp::Bc2:
         return true;
     default:
         return false;
@@ -201,6 +211,103 @@ void emit_inline(x86::Assembler& a, CachedOp const* op, u32 pc) {
     case BlockOp::Lui:
         store_imm_gpr(a, op->rt, op->aux << 16);
         break;
+    case BlockOp::J:
+        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), asmjit::imm(op->aux));
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)), asmjit::imm(1));
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
+        break;
+    case BlockOp::Jal:
+        store_imm_gpr(a, 31, pc + 8);
+        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), asmjit::imm(op->aux));
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)), asmjit::imm(1));
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
+        break;
+    case BlockOp::Beq:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.cmp(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        a.mov(x86::ecx, asmjit::imm(op->aux));
+        a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)));
+        a.cmovne(x86::ecx, x86::edx);
+        a.sete(x86::al);
+        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), x86::ecx);
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)), x86::al);
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
+        break;
+    case BlockOp::Bne:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.cmp(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        a.mov(x86::ecx, asmjit::imm(op->aux));
+        a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)));
+        a.cmovz(x86::ecx, x86::edx);
+        a.setne(x86::al);
+        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), x86::ecx);
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)), x86::al);
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
+        break;
+    case BlockOp::Blez:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.cmp(x86::eax, asmjit::imm(0));
+        a.mov(x86::ecx, asmjit::imm(op->aux));
+        a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)));
+        a.cmovg(x86::ecx, x86::edx);
+        a.setle(x86::al);
+        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), x86::ecx);
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)), x86::al);
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
+        break;
+    case BlockOp::Bgtz:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.cmp(x86::eax, asmjit::imm(0));
+        a.mov(x86::ecx, asmjit::imm(op->aux));
+        a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)));
+        a.cmovle(x86::ecx, x86::edx);
+        a.setg(x86::al);
+        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), x86::ecx);
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)), x86::al);
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
+        break;
+    case BlockOp::Regimm:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.test(x86::eax, x86::eax);
+        a.sets(x86::al);
+        if ((op->rt & 1u) != 0) {
+            a.xor_(x86::al, asmjit::imm(1));
+        }
+        a.movzx(x86::eax, x86::al);
+        a.mov(x86::ecx, asmjit::imm(op->aux));
+        a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)));
+        a.test(x86::eax, x86::eax);
+        a.cmovz(x86::ecx, x86::edx);
+        if (op->writes_reg == 31) {
+            store_imm_gpr(a, 31, pc + 8);
+        }
+        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), x86::ecx);
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)), x86::al);
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
+        break;
+    case BlockOp::Jr:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), x86::eax);
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)), asmjit::imm(1));
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
+        break;
+    case BlockOp::Jalr:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        store_imm_gpr(a, op->rd, pc + 8);
+        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), x86::eax);
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)), asmjit::imm(1));
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
+        break;
+    case BlockOp::Bc2: {
+        bool take = (op->rt & 1u) == 0;
+        if (take) {
+            a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), asmjit::imm(op->aux));
+        }
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)),
+              asmjit::imm(take ? 1 : 0));
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
+        break;
+    }
     default:
         NOTREACHED();
         break;
