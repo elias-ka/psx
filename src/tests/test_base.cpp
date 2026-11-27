@@ -792,6 +792,7 @@ static void reset_cpu_for_program(Machine* machine, u32 pc) {
     mem_zero(cpu->gpr, (iz)sizeof(cpu->gpr));
     mem_zero(cpu->cop0, (iz)sizeof(cpu->cop0));
     gte_reset(&cpu->gte);
+    machine->bus.immediate = false;
 }
 
 static bool cpu_state_same(Cpu const* a, Cpu const* b) {
@@ -1142,7 +1143,11 @@ static void test_jit_generation_flush() {
 
 static void test_jit_memory_differential() {
     Arena* arena = arena_create(64 << 20);
-    Machine* machine = machine_create(arena, MachineConfig{});
+    u32 bios_word = 0xDEADBEEFu;
+    MachineConfig config{};
+    config.bios = (u8 const*)&bios_word;
+    config.bios_len = (iz)sizeof(bios_word);
+    Machine* machine = machine_create(arena, config);
     Bus* bus = &machine->bus;
     CodeCache* cache = &machine->cache;
 
@@ -1223,6 +1228,69 @@ static void test_jit_memory_differential() {
     block = code_cache_lookup(cache, bus, lwr, nullptr, 0);
     check(block != nullptr, "jit lwr block built");
     check_jit_block(machine, block, lwr, "jit lwr merge-base matches");
+
+    // KSEG0 and KSEG1 RAM aliases are direct window accesses.
+    u32 const alias_bases[] = {0x80100000u, 0xA0100000u};
+    for (u32 i = 0; i < countof(alias_bases); i++) {
+        u32 alias = 0x00100AC0 + i * 0x40;
+        u32 base = alias_bases[i];
+        bus_write32(bus, alias + 0, 0x3C080000u | (base >> 16)); // lui t0, base >> 16
+        bus_write32(bus, alias + 4, 0x35080080);                // ori t0, t0, 0x80
+        bus_write32(bus, alias + 8, 0x24091234);                // addiu t1, zero, 0x1234
+        bus_write32(bus, alias + 12, 0xAD090000);               // sw t1, 0(t0)
+        bus_write32(bus, alias + 16, 0x8D0A0000);               // lw t2, 0(t0)
+        bus_write32(bus, alias + 20, 0x014A5821);               // addu t3, t2, t2
+        block = code_cache_lookup(cache, bus, alias, nullptr, 0);
+        check(block != nullptr, "jit segment alias block built");
+        check_jit_block(machine, block, alias, "jit segment alias matches");
+    }
+
+    // The RAM mirror above 2 MiB reads the window alias, not the low bank.
+    bus_write32(bus, 0x00000020, 0xCAFEBABEu);
+    u32 mirror = 0x00100B40;
+    bus_write32(bus, mirror + 0, 0x3C080060); // lui t0, 0x0060
+    bus_write32(bus, mirror + 4, 0x8D090020); // lw t1, 0x20(t0)
+    block = code_cache_lookup(cache, bus, mirror, nullptr, 0);
+    check(block != nullptr, "jit RAM mirror block built");
+    check_jit_block(machine, block, mirror, "jit RAM mirror matches");
+
+    // KSEG1 BIOS reads and discarded BIOS stores.
+    u32 bios_alias = 0x00100B80;
+    bus_write32(bus, bios_alias + 0, 0x3C08BFC0);  // lui t0, 0xBFC0
+    bus_write32(bus, bios_alias + 4, 0x8D090000);  // lw t1, 0(t0)
+    block = code_cache_lookup(cache, bus, bios_alias, nullptr, 0);
+    check(block != nullptr, "jit KSEG1 BIOS block built");
+    check_jit_block(machine, block, bios_alias, "jit KSEG1 BIOS read matches");
+
+    u32 bios_store = 0x00100BC0;
+    bus_write32(bus, bios_store + 0, 0x3C081FC0);  // lui t0, 0x1FC0
+    bus_write32(bus, bios_store + 4, 0x24091111);  // addiu t1, zero, 0x1111
+    bus_write32(bus, bios_store + 8, 0xAD090000);  // sw t1, 0(t0)
+    bus_write32(bus, bios_store + 12, 0x8D0A0000); // lw t2, 0(t0)
+    block = code_cache_lookup(cache, bus, bios_store, nullptr, 0);
+    check(block != nullptr, "jit BIOS store block built");
+    check_jit_block(machine, block, bios_store, "jit BIOS store discards");
+
+    // The DEV2 mirror keeps the same direct BIOS path through 0x1FF00000.
+    bus_write32(bus, 0x1F801010, 0x0016243Fu);
+    u32 bios_mirror = 0x00100C00;
+    bus_write32(bus, bios_mirror + 0, 0x3C081FF0); // lui t0, 0x1FF0
+    bus_write32(bus, bios_mirror + 4, 0x8D090000); // lw t1, 0(t0)
+    block = code_cache_lookup(cache, bus, bios_mirror, nullptr, 0);
+    check(block != nullptr, "jit BIOS mirror block built");
+    check_jit_block(machine, block, bios_mirror, "jit BIOS mirror matches");
+    bus_write32(bus, 0x1F801010, 0x0013243Fu);
+
+    // A zero base register makes the address constant at compile time.
+    bus_write32(bus, 0x00000040, 0x13572468u);
+    u32 constant = 0x00100C40;
+    bus_write32(bus, constant + 0, 0x8C090040); // lw t1, 0x40(zero)
+    bus_write32(bus, constant + 4, 0x24092222); // addiu t1, zero, 0x2222
+    bus_write32(bus, constant + 8, 0xAC090044); // sw t1, 0x44(zero)
+    bus_write32(bus, constant + 12, 0x8C0A0044); // lw t2, 0x44(zero)
+    block = code_cache_lookup(cache, bus, constant, nullptr, 0);
+    check(block != nullptr, "jit constant address block built");
+    check_jit_block(machine, block, constant, "jit constant address matches");
 
     arena_destroy(arena);
 }

@@ -238,7 +238,11 @@ u32 bus_fetch_cycles(Bus const* bus, u32 addr) {
 
 void bus_set_bios_cycles(Bus* bus, u8 cycles) {
     CHECK(bus);
+    if (bus->bios_cycles == cycles) {
+        return;
+    }
     bus->bios_cycles = cycles;
+    bus->code_generation++;
     bus_rebuild_costs(bus);
 }
 

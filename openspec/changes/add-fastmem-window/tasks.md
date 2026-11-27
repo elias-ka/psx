@@ -16,7 +16,7 @@
 
 ## 3. JIT direct access and slow stubs
 
-- [ ] 3.1 Use `fastmem_base` in `r12` and emit direct RAM and BIOS reads and stores; verify differential JIT state and cycles with fastmem on
+- [x] 3.1 Use `fastmem_base` in `r12` and emit direct RAM and BIOS reads and stores; verify differential JIT state and cycles with fastmem on
 - [ ] 3.2 Emit fixed patch slots and per-callsite metadata and stubs without clobbering the address register; verify a first I/O fault patches and resumes the same instruction exactly once
 - [ ] 3.3 Implement slow stubs with checked access, `bus->fault`, `bus->immediate`, `current_pc`, and `r13` cycle handling; verify the differential cycle and exception scenarios
 - [ ] 3.4 Verify fallback for `--fastmem=off`, a null window, no JIT, and `paranoid`; run the suites in each mode
