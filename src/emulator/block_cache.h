@@ -114,6 +114,15 @@ struct CachedOp {
     u8 load_mode;
 };
 
+// State of the optional host-code backend for one cached block. The block
+// interpreter remains the fallback whenever this is not `Compiled`.
+enum class JitState : u8 {
+    None,
+    Pending,
+    Compiled,
+    Rejected,
+};
+
 struct CachedBlock {
     u32 pc;
     u32 generation;
@@ -122,6 +131,22 @@ struct CachedBlock {
     u8 pad[2];
     CachedOp ops[BLOCK_MAX_OPS];
     u32 words[BLOCK_MAX_OPS]; // paranoid verification
+
+    // Optional JIT code. `jit_entry` is null until the block is compiled;
+    // `hot` counts executions before compilation. Appended so the interpreter
+    // layout stays unchanged for existing callers.
+    void* jit_entry;
+    u16 hot;
+    JitState jit_state;
+    u8 jit_pad[5];
+};
+
+// Host-code backend over CachedBlock. The core owns only this table pointer;
+// the JIT library fills it in. A null `CodeCache::jit` means the JIT is off.
+struct JitBackend {
+    void* ctx;
+    void* (*compile)(void* ctx, Bus* bus, CachedBlock* block);
+    void (*flush)(void* ctx);
 };
 
 struct CodeCache {
@@ -129,6 +154,7 @@ struct CodeCache {
     u32 block_count;
     bool paranoid;
     bool enabled; // false runs the single-step path inside the scheduler
+    JitBackend* jit;
 };
 
 void code_cache_init(CodeCache* cache, Arena* arena);
