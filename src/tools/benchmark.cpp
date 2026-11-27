@@ -1,4 +1,5 @@
 #include "base.h"
+#include "fastmem_mode.h"
 #include "jit_mode.h"
 #include "machine.h"
 #include "parse.h"
@@ -31,18 +32,20 @@ struct Options {
     u64 cycles = 8'000'000;
     BenchPath path = BenchPath::Precise;
     JitMode jit = JitMode::Auto;
+    FastmemMode fastmem = FastmemMode::Auto;
     bool profile = false;
 };
 
 static void usage(char const* program) {
     std::println("Usage: {} [--rom PATH] [--cycles N] "
                  "[--path precise|scheduled|both|nocache|jit|all] "
-                 "[--jit off|on|auto] [--profile]",
+                 "[--jit off|on|auto] [--fastmem off|on|auto] [--profile]",
                  program);
     std::println("  --rom PATH   self-contained PS-EXE workload");
     std::println("  --cycles N   emulated-cycle budget (default {})", 8'000'000);
     std::println("  --path MODE  precise, scheduled, both, nocache, jit, or all (default precise)");
     std::println("  --jit MODE   host code generation for the jit path: off, on, or auto");
+    std::println("  --fastmem MODE  guest memory window: off, on, or auto");
     std::println("  --profile    report precise-path per-subsystem wall-time shares");
 }
 
@@ -102,6 +105,22 @@ static bool parse_options(int argc, char** argv, Options* options) {
                 std::println(stderr, "invalid --jit mode, expected off, on, or auto");
                 return false;
             }
+        } else if (arg == "--fastmem") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--fastmem requires a mode (off, on, or auto)");
+                return false;
+            }
+            std::string_view mode = argv[++i];
+            if (mode == "off") {
+                options->fastmem = FastmemMode::Off;
+            } else if (mode == "on") {
+                options->fastmem = FastmemMode::On;
+            } else if (mode == "auto") {
+                options->fastmem = FastmemMode::Auto;
+            } else {
+                std::println(stderr, "invalid --fastmem mode, expected off, on, or auto");
+                return false;
+            }
         } else if (arg == "--help" || arg == "-h") {
             usage(argv[0]);
             return false;
@@ -121,7 +140,7 @@ struct RunResult {
     MachineProfile profile;
 };
 
-static bool load_workload(Str rom, Machine** out_machine, Arena** out_arena) {
+static bool load_workload(Str rom, bool fastmem, Machine** out_machine, Arena** out_arena) {
     Arena* arena = arena_create(64 << 20);
     CHECK(arena);
     bool keep = false;
@@ -130,7 +149,9 @@ static bool load_workload(Str rom, Machine** out_machine, Arena** out_arena) {
             arena_destroy(arena);
     });
 
-    Machine* machine = machine_create(arena, MachineConfig{});
+    MachineConfig config{};
+    config.fastmem = fastmem;
+    Machine* machine = machine_create(arena, config);
     Str data;
     if (!file_read(arena, rom, &data)) {
         std::println(stderr, "could not read ROM: {}", rom);
@@ -149,10 +170,10 @@ static bool load_workload(Str rom, Machine** out_machine, Arena** out_arena) {
     return true;
 }
 
-static bool run_precise(Str rom, u64 budget, bool profile, RunResult* out) {
+static bool run_precise(Str rom, u64 budget, bool profile, bool fastmem, RunResult* out) {
     Machine* machine = nullptr;
     Arena* arena = nullptr;
-    if (!load_workload(rom, &machine, &arena)) {
+    if (!load_workload(rom, fastmem, &machine, &arena)) {
         return false;
     }
     DEFER({ arena_destroy(arena); });
@@ -176,10 +197,10 @@ static bool run_precise(Str rom, u64 budget, bool profile, RunResult* out) {
 }
 
 static bool run_scheduled(Str rom, u64 budget, bool use_cache, bool use_jit, JitMode jit_mode,
-                          RunResult* out) {
+                          bool fastmem, RunResult* out) {
     Machine* machine = nullptr;
     Arena* arena = nullptr;
-    if (!load_workload(rom, &machine, &arena)) {
+    if (!load_workload(rom, fastmem, &machine, &arena)) {
         return false;
     }
     DEFER({ arena_destroy(arena); });
@@ -271,30 +292,34 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    bool fastmem = options.fastmem != FastmemMode::Off;
+
     RunResult precise{};
     if (run_precise_path) {
-        if (!run_precise(options.rom, options.cycles, options.profile, &precise)) {
+        if (!run_precise(options.rom, options.cycles, options.profile, fastmem, &precise)) {
             return 1;
         }
     }
 
     RunResult scheduled{};
     if (run_scheduled_path) {
-        if (!run_scheduled(options.rom, options.cycles, true, false, options.jit, &scheduled)) {
+        if (!run_scheduled(options.rom, options.cycles, true, false, options.jit, fastmem,
+                           &scheduled)) {
             return 1;
         }
     }
 
     RunResult jit{};
     if (run_jit_path) {
-        if (!run_scheduled(options.rom, options.cycles, true, true, options.jit, &jit)) {
+        if (!run_scheduled(options.rom, options.cycles, true, true, options.jit, fastmem, &jit)) {
             return 1;
         }
     }
 
     RunResult nocache{};
     if (run_nocache_path) {
-        if (!run_scheduled(options.rom, options.cycles, false, false, options.jit, &nocache)) {
+        if (!run_scheduled(options.rom, options.cycles, false, false, options.jit, fastmem,
+                           &nocache)) {
             return 1;
         }
     }

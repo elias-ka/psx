@@ -95,8 +95,12 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
     if (options.card1.len > 0) {
         config.card_present[1] = true;
     }
+    config.fastmem = options.fastmem != FastmemMode::Off;
     Machine* machine = machine_create(persistent, config);
     launch->machine = machine;
+    if (options.fastmem == FastmemMode::On && machine->bus.fastmem_base == nullptr) {
+        std::println(stderr, "fastmem is not available; using the checked path");
+    }
     machine->gpu.filter_bilinear = options.bilinear_filter;
     machine->cache.enabled = !options.no_cache;
     machine->cache.paranoid = options.paranoid;

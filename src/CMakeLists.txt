@@ -53,6 +53,7 @@ add_library(psx_core STATIC
     "emulator/disc.cpp"
     "emulator/dma.h"
     "emulator/dma.cpp"
+    "emulator/fastmem_mode.h"
     "emulator/gpu.h"
     "emulator/gpu.cpp"
     "emulator/gte.h"
@@ -90,6 +91,11 @@ add_library(psx_core STATIC
 )
 
 target_compile_features(psx_core PUBLIC cxx_std_23)
+if(PSX_BUILD_FASTMEM)
+    target_compile_definitions(psx_core PUBLIC PSX_ENABLE_FASTMEM=1)
+else()
+    target_compile_definitions(psx_core PUBLIC PSX_ENABLE_FASTMEM=0)
+endif()
 target_include_directories(psx_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/core"
     "${CMAKE_CURRENT_SOURCE_DIR}/emulator"

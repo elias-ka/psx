@@ -310,6 +310,7 @@ static void machine_dma_write(void* ctx, u32 offset, u32 value, u32 width) {
     }
 }
 
+#if PSX_ENABLE_FASTMEM
 namespace {
 constexpr iz GUEST_WINDOW_RESERVE = (iz)4 << 30;
 constexpr iz GUEST_BACKING_BIOS = BUS_RAM_SIZE;
@@ -341,6 +342,7 @@ static bool machine_map_guest_window(GuestWindow* window) {
     return true;
 }
 } // namespace
+#endif
 
 static void machine_destroy_cb(void* ctx) { machine_destroy((Machine*)ctx); }
 
@@ -363,6 +365,7 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     machine->region = config.region;
 
     GuestWindow* window = nullptr;
+#if PSX_ENABLE_FASTMEM
     if (config.fastmem) {
         window = guest_window_create(persistent, GUEST_WINDOW_RESERVE, GUEST_BACKING_SIZE);
         if (window != nullptr && !machine_map_guest_window(window)) {
@@ -370,6 +373,7 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
             window = nullptr;
         }
     }
+#endif
 
     u8* ram = nullptr;
     u8* bios_ram = nullptr;

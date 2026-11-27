@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base.h"
+#include "fastmem_mode.h"
 #include "jit_mode.h"
 #include "region.h"
 
@@ -23,6 +24,7 @@ struct Options {
     bool no_cache = false;
     bool paranoid = false;
     JitMode jit = JitMode::Auto;
+    FastmemMode fastmem = FastmemMode::Auto;
     bool trace_cd = false;
     // Texture filtering is a presentation choice, not emulated GPU behavior.
     // Four-tap filtering inside the rasterizer costs about a third of the frame

@@ -20,6 +20,7 @@ include(CTest)
 
 option(PSX_BUILD_SDL "Build the SDL windowed application" ON)
 option(PSX_BUILD_JIT "Build the x86-64 R3000 JIT backend" ON)
+option(PSX_BUILD_FASTMEM "Build the guest fastmem window" ON)
 
 include(cmake/CompilerWarnings.cmake)
 if(PSX_BUILD_SDL OR PSX_BUILD_JIT)
