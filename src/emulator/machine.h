@@ -53,6 +53,9 @@ struct MachineConfig {
     // Optional 128 KiB memory-card images, loaded at creation and written back
     // by machine_save_cards.
     Str card_path[2] = {};
+    // When the host can provide an exact 4 KiB guest window, RAM, BIOS, and
+    // scratch use its shared views; otherwise they fall back to the arena.
+    bool fastmem = true;
 };
 
 // Optional wall-time counters for `psx_bench --profile`. Null on every normal

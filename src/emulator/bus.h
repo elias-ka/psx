@@ -32,6 +32,8 @@ enum class RegionKind : u8 {
     Sbus16,
 };
 
+struct GuestWindow;
+
 using BusReadFn = u32 (*)(void* ctx, u32 offset, u32 width);
 using BusWriteFn = void (*)(void* ctx, u32 offset, u32 value, u32 width);
 
@@ -48,6 +50,10 @@ struct Bus {
     u8* ram;
     u8* bios;
     u8* scratch;
+    GuestWindow* window;
+    // Host base of the 4 GiB guest window, or null when the machine uses the
+    // arena-backed buffers. Guest VA is the host offset from this base.
+    u8* fastmem_base;
 
     // A non-null entry is the host base pointer for that 64 KiB page; null
     // routes the access to the slow path. BIOS pages appear in the write table
@@ -74,7 +80,7 @@ struct Bus {
     bool immediate;
 };
 
-void bus_init(Bus* bus, Arena* arena, u8* ram, u8* bios, u8* scratch);
+void bus_init(Bus* bus, Arena* arena, u8* ram, u8* bios, u8* scratch, GuestWindow* window);
 void bus_reset(Bus* bus);
 
 bool bus_register(Bus* bus, u32 base, u32 size, BusReadFn read, BusWriteFn write, void* ctx,

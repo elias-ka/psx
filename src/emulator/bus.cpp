@@ -1,5 +1,7 @@
 #include "bus.h"
 
+#include "guest_window.h"
+
 static bool is_kseg1(u32 addr) { return (addr & 0xE0000000) == 0xA0000000; }
 
 static Region* find_region(Bus* bus, u32 paddr) {
@@ -111,7 +113,7 @@ static void bus_rebuild_pages(Bus* bus) {
     bus_rebuild_costs(bus);
 }
 
-void bus_init(Bus* bus, Arena* arena, u8* ram, u8* bios, u8* scratch) {
+void bus_init(Bus* bus, Arena* arena, u8* ram, u8* bios, u8* scratch, GuestWindow* window) {
     CHECK(bus);
     CHECK(arena);
     CHECK(ram);
@@ -121,6 +123,8 @@ void bus_init(Bus* bus, Arena* arena, u8* ram, u8* bios, u8* scratch) {
     bus->ram = ram;
     bus->bios = bios;
     bus->scratch = scratch;
+    bus->window = window;
+    bus->fastmem_base = window ? window->base : nullptr;
     bus->read_page = push_array(arena, u8*, BUS_PAGE_COUNT);
     bus->write_page = push_array(arena, u8*, BUS_PAGE_COUNT);
     bus->page_cycles = push_array(arena, u8, BUS_PAGE_COUNT);

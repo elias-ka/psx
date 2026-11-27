@@ -182,6 +182,32 @@ static void test_path_stem() {
     check(path_stem("dir/") == "", "stem trailing separator");
 }
 
+static void test_machine_fastmem_fallback() {
+    Arena* arena = arena_create(64 << 20);
+
+    MachineConfig config{};
+    config.fastmem = false;
+    Machine* fallback = machine_create(arena, config);
+    check(fallback->bus.fastmem_base == nullptr, "fastmem off has no window");
+    bus_write32(&fallback->bus, 0x00100000, 0x12345678);
+    check(bus_read32(&fallback->bus, 0x00100000) == 0x12345678,
+          "fastmem off uses arena RAM");
+
+    Machine* windowed = machine_create(arena, MachineConfig{});
+    if (windowed->bus.fastmem_base != nullptr) {
+        check(windowed->bus.ram == windowed->bus.fastmem_base, "window RAM starts at the base");
+        check(windowed->bus.bios == windowed->bus.fastmem_base + BUS_BIOS_BASE,
+              "window BIOS view offset");
+        check(windowed->bus.scratch == windowed->bus.fastmem_base + BUS_SCRATCH_BASE,
+              "window scratch view offset");
+        bus_write32(&windowed->bus, 0x00100000, 0xCAFEBABE);
+        check(bus_read32(&windowed->bus, 0x00100000) == 0xCAFEBABE,
+              "window RAM round trip");
+    }
+
+    arena_destroy(arena);
+}
+
 static void test_guest_window() {
     Arena* arena = arena_create(64 << 20);
     GuestWindow* window = guest_window_create(arena, 4 << 20, 64 << 10);
@@ -4668,6 +4694,7 @@ int main() {
     test_defer();
     test_path_stem();
     test_guest_window();
+    test_machine_fastmem_fallback();
     test_bus_cycles();
     test_bus_dram_ctrl();
     test_bus_generation();

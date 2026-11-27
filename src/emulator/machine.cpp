@@ -1,5 +1,7 @@
 #include "machine.h"
 
+#include "guest_window.h"
+
 #include <print>
 
 // DRAM controller. ps1_docs/system/memorycontrol.md: bits 8 and 9 are the high
@@ -308,6 +310,38 @@ static void machine_dma_write(void* ctx, u32 offset, u32 value, u32 width) {
     }
 }
 
+namespace {
+constexpr iz GUEST_WINDOW_RESERVE = (iz)4 << 30;
+constexpr iz GUEST_BACKING_BIOS = BUS_RAM_SIZE;
+constexpr iz GUEST_BACKING_SCRATCH = BUS_RAM_SIZE + BUS_BIOS_SIZE;
+constexpr iz GUEST_BACKING_SIZE = GUEST_BACKING_SCRATCH + 0x1000;
+
+constexpr u32 GUEST_RAM_ALIASES[] = {0x00000000u, 0x80000000u, 0xA0000000u};
+constexpr u32 GUEST_BIOS_ALIASES[] = {BUS_BIOS_BASE, 0x9FC00000u, 0xBFC00000u};
+constexpr u32 GUEST_SCRATCH_ALIASES[] = {BUS_SCRATCH_BASE, 0x9F800000u};
+
+static bool machine_map_guest_window(GuestWindow* window) {
+    for (u32 base : GUEST_RAM_ALIASES) {
+        for (u32 offset = 0; offset < BUS_RAM_MIRROR_MAX; offset += BUS_RAM_SIZE) {
+            if (!guest_window_map(window, 0, base + offset, BUS_RAM_SIZE, true)) {
+                return false;
+            }
+        }
+    }
+    for (u32 base : GUEST_BIOS_ALIASES) {
+        if (!guest_window_map(window, GUEST_BACKING_BIOS, base, BUS_BIOS_SIZE, false)) {
+            return false;
+        }
+    }
+    for (u32 base : GUEST_SCRATCH_ALIASES) {
+        if (!guest_window_map(window, GUEST_BACKING_SCRATCH, base, 0x1000, true)) {
+            return false;
+        }
+    }
+    return true;
+}
+} // namespace
+
 Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     CHECK(persistent);
 
@@ -315,9 +349,28 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     machine->persistent = persistent;
     machine->region = config.region;
 
-    u8* ram = push_array(persistent, u8, BUS_RAM_SIZE);
-    u8* bios_ram = push_array(persistent, u8, BUS_BIOS_SIZE);
-    u8* scratch = push_array(persistent, u8, BUS_SCRATCH_SIZE);
+    GuestWindow* window = nullptr;
+    if (config.fastmem) {
+        window = guest_window_create(persistent, GUEST_WINDOW_RESERVE, GUEST_BACKING_SIZE);
+        if (window != nullptr && !machine_map_guest_window(window)) {
+            guest_window_destroy(window);
+            window = nullptr;
+        }
+    }
+
+    u8* ram = nullptr;
+    u8* bios_ram = nullptr;
+    u8* scratch = nullptr;
+    if (window != nullptr) {
+        ram = window->base;
+        bios_ram = window->base + BUS_BIOS_BASE;
+        scratch = window->base + BUS_SCRATCH_BASE;
+    } else {
+        ram = push_array(persistent, u8, BUS_RAM_SIZE);
+        bios_ram = push_array(persistent, u8, BUS_BIOS_SIZE);
+        scratch = push_array(persistent, u8, BUS_SCRATCH_SIZE);
+    }
+
     u16* vram = push_array(persistent, u16, GPU_VRAM_PIXELS);
     u8* card_data = push_array(persistent, u8, MEMORY_CARD_SIZE * 2);
     u8* spu_ram = push_array(persistent, u8, SPU_RAM_SIZE);
@@ -329,7 +382,7 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
         mem_copy(bios_ram, config.bios, copy_len);
     }
 
-    bus_init(&machine->bus, persistent, ram, bios_ram, scratch);
+    bus_init(&machine->bus, persistent, ram, bios_ram, scratch, window);
     code_cache_init(&machine->cache, persistent);
     gpu_init(&machine->gpu, vram);
     CHECK(bus_register(&machine->bus, 0x1F801810, 0x8, machine_gpu_read, machine_gpu_write, machine,
