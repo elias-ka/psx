@@ -1,0 +1,170 @@
+# Spec Delta
+
+## Purpose
+
+Defines the optional host-code execution tier for cached R3000 blocks: when a
+block may be translated, what state and cycle behavior it must preserve, how
+compiled code is invalidated, and how the interpreter remains the fallback.
+
+## ADDED Requirements
+
+### Requirement: JIT blocks preserve cached-block semantics
+
+Executing a JIT-translated block SHALL produce the same architectural state and
+consume the same cycles as executing its cached block through the block
+interpreter, including delay slots, pending loads, exceptions, multiply and
+divide stalls, and GTE command latency.
+
+#### Scenario: Straight-line block
+
+- **WHEN** a RAM block of independent integer instructions is JIT-executed
+- **THEN** the general registers, HI/LO, program counters, and consumed cycles match block-interpreter execution
+
+#### Scenario: Load delay
+
+- **WHEN** a JIT block contains a load whose successor reads the loaded register
+- **THEN** the successor observes the value from before the load and the load commits according to the block's load mode
+
+#### Scenario: Exception
+
+- **WHEN** a JIT block takes a load, store, overflow, syscall, break, or coprocessor-unusable exception
+- **THEN** the block stops, EPC and BADVADDR match single-step execution, and execution resumes at the exception vector
+
+#### Scenario: Multiply, divide, and GTE latency
+
+- **WHEN** a JIT block executes a multiply, divide, or GTE command
+- **THEN** HI/LO, the GTE state, and the reported cycles match block-interpreter execution
+
+### Requirement: JIT executes only eligible RAM blocks
+
+The JIT SHALL execute only blocks built from main RAM that contain no observation
+PC and no unresolved load-delay state at the block boundary. Every other fetch
+SHALL use the existing single-step or block-interpreter path.
+
+#### Scenario: Eligible RAM block
+
+- **WHEN** the next block was built from main RAM and contains no observation PC or boundary pending load
+- **THEN** the JIT may execute it after the hot threshold
+
+#### Scenario: Non-RAM fetch
+
+- **WHEN** the next instruction is fetched from BIOS ROM, the scratchpad, or I/O
+- **THEN** the existing single-step path executes it and no JIT block is entered
+
+#### Scenario: Observation PC
+
+- **WHEN** the next instruction is a registered observation PC
+- **THEN** the scheduled run stops before executing it and the JIT is not entered
+
+#### Scenario: Delay-slot entry or debug run
+
+- **WHEN** execution starts in a branch delay slot or a debug client is attached
+- **THEN** the precise single-step path executes and the JIT is inactive
+
+### Requirement: JIT code is scoped to its block generation
+
+Compiled code SHALL remain valid only while its cached block's instruction words
+and bus mapping generation match the memory it was built from. A guest flush,
+mapping change, reset, or host program load SHALL prevent stale compiled code
+from executing.
+
+#### Scenario: Guest flush after writing code
+
+- **WHEN** software writes new instructions to RAM and then writes the cache-control register
+- **THEN** no compiled code built from the old words executes
+
+#### Scenario: Mapping change
+
+- **WHEN** a RAM or BIOS mirror mapping changes
+- **THEN** compiled code built under the old mapping is not entered
+
+#### Scenario: Reset or host program load
+
+- **WHEN** the machine resets or the host copies a PS-EXE into RAM
+- **THEN** no previously compiled block is reused for the changed memory
+
+#### Scenario: Compilation failure
+
+- **WHEN** code generation or executable-memory allocation fails for a block
+- **THEN** that block remains on the block-interpreter path and execution continues
+
+### Requirement: JIT preserves observation and device boundaries
+
+A JIT block SHALL stop before an observation PC, after a device-register or
+cache-flush store, and after an exception, and SHALL check for interrupts at
+block entry. Device effects SHALL be visible before the next block executes.
+
+#### Scenario: Device-register store
+
+- **WHEN** an instruction inside a JIT block stores to a device register
+- **THEN** the block ends after that store and the machine services the device effect before the next block
+
+#### Scenario: Cache-flush store
+
+- **WHEN** an instruction inside a JIT block writes the cache-control register
+- **THEN** the block ends after that instruction and the next instruction is fetched from the new mapping
+
+#### Scenario: Interrupt at block entry
+
+- **WHEN** an interrupt is pending before a JIT block starts
+- **THEN** the interrupt exception is taken with EPC identifying the block's first instruction and the block is not entered
+
+### Requirement: JIT execution is optional and fail-safe
+
+JIT execution SHALL be optional at build and run time. A cold or ineligible block
+MAY remain in the block interpreter, a failed compilation or unavailable
+executable memory SHALL fall back to it, and disabling the JIT SHALL preserve
+guest behavior.
+
+#### Scenario: Cold block
+
+- **WHEN** a block has not reached the hot threshold
+- **THEN** the block interpreter executes it
+
+#### Scenario: JIT disabled at run time
+
+- **WHEN** the JIT is disabled by the runtime switch
+- **THEN** the scheduled path behaves as the existing block interpreter and all suites pass
+
+#### Scenario: JIT disabled at build time
+
+- **WHEN** the project is built without the JIT option
+- **THEN** the emulator builds and runs without executable-memory or code-generation dependencies
+
+#### Scenario: Executable memory unavailable
+
+- **WHEN** the host cannot provide executable memory
+- **THEN** the machine continues on the block-interpreter path and reports no JIT failure to the guest
+
+### Requirement: Differential mode verifies JIT against the interpreter
+
+A differential mode SHALL execute the same cached block through the JIT and the
+block interpreter from identical CPU and bus snapshots and SHALL compare
+architectural state and consumed cycles. A divergence SHALL be reported as a
+test failure.
+
+#### Scenario: Matching block
+
+- **WHEN** a block is executed through both backends from the same snapshot
+- **THEN** registers, COP0, HI/LO, pending loads, program counters, and cycles match
+
+#### Scenario: Divergent block
+
+- **WHEN** a translated block produces different state or cycles from the block interpreter
+- **THEN** the differential run reports the block address and the differing state and fails the test
+
+### Requirement: Benchmark reports JIT throughput
+
+The headless benchmark SHALL report JIT throughput for the documented workload
+alongside the precise and block-interpreter paths, including emulated cycles,
+wall seconds, and cycles per second.
+
+#### Scenario: JIT benchmark run
+
+- **WHEN** the benchmark runs the documented workload through the JIT path
+- **THEN** it reports emulated cycles, wall seconds, and the resulting rate
+
+#### Scenario: Comparison
+
+- **WHEN** the benchmark runs more than one path
+- **THEN** it reports each path's rate and the ratio to the precise path
