@@ -315,7 +315,10 @@ namespace {
 constexpr iz GUEST_WINDOW_RESERVE = (iz)4 << 30;
 constexpr iz GUEST_BACKING_BIOS = BUS_RAM_SIZE;
 constexpr iz GUEST_BACKING_SCRATCH = BUS_RAM_SIZE + BUS_BIOS_SIZE;
-constexpr iz GUEST_BACKING_SIZE = GUEST_BACKING_SCRATCH + 0x1000;
+// Windows placeholders split at the 64 KiB allocation granularity, so the
+// scratch view covers its whole 1F80h region and the unused pages are guards.
+constexpr iz GUEST_SCRATCH_VIEW_SIZE = 0x10000;
+constexpr iz GUEST_BACKING_SIZE = GUEST_BACKING_SCRATCH + GUEST_SCRATCH_VIEW_SIZE;
 
 constexpr u32 GUEST_RAM_ALIASES[] = {0x00000000u, 0x80000000u, 0xA0000000u};
 constexpr u32 GUEST_BIOS_ALIASES[] = {BUS_BIOS_BASE, 0x9FC00000u, 0xBFC00000u};
@@ -338,14 +341,24 @@ static bool machine_map_guest_window(GuestWindow* window) {
     }
     for (u32 base : GUEST_BIOS_ALIASES) {
         for (u32 offset = 0; offset < GUEST_BIOS_MIRROR_SIZE; offset += GUEST_BIOS_VIEW_SIZE) {
+            // Writable until machine_create copies the configured image in;
+            // bus_init then protects every BIOS view read-only.
             if (!guest_window_map(window, GUEST_BACKING_BIOS, base + offset, GUEST_BIOS_VIEW_SIZE,
-                                  false)) {
+                                  true)) {
                 return false;
             }
         }
     }
     for (u32 base : GUEST_SCRATCH_ALIASES) {
-        if (!guest_window_map(window, GUEST_BACKING_SCRATCH, base, 0x1000, true)) {
+        if (!guest_window_map(window, GUEST_BACKING_SCRATCH, base, GUEST_SCRATCH_VIEW_SIZE,
+                              true)) {
+            return false;
+        }
+        // Only the first 1 KiB is scratchpad; the I/O page and the rest of the
+        // 1F80h region stay unchecked guards. ps1_docs/system/memorymap.md
+        if (!guest_window_protect(window, base + 0x1000, 0x1000, GuestWindowAccess::None) ||
+            !guest_window_protect(window, base + 0x2000, GUEST_SCRATCH_VIEW_SIZE - 0x2000,
+                                  GuestWindowAccess::None)) {
             return false;
         }
     }

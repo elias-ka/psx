@@ -345,6 +345,65 @@ static void test_guest_window_mirrors() {
     arena_destroy(arena);
 }
 
+static void test_fastmem_coherence() {
+    Arena* arena = arena_create(64 << 20);
+    Arena* other_arena = arena_create(64 << 20);
+
+    u32 bios_word = 0x12345678u;
+    MachineConfig config{};
+    config.bios = (u8 const*)&bios_word;
+    config.bios_len = (iz)sizeof(bios_word);
+    Machine* machine = machine_create(arena, config);
+    Machine* other = machine_create(other_arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    if (bus->fastmem_base != nullptr && other->bus.fastmem_base != nullptr) {
+        check(bus->fastmem_base != other->bus.fastmem_base, "windows are per machine");
+
+        // LUT stores must land in every window alias.
+        bus_write32(bus, 0x00100000u, 0x11223344u);
+        check(*(u32*)(bus->fastmem_base + 0x00100000u) == 0x11223344u,
+              "LUT write reaches the KUSEG view");
+        check(*(u32*)(bus->fastmem_base + 0x80100000u) == 0x11223344u,
+              "LUT write reaches the KSEG0 view");
+        check(*(u32*)(bus->fastmem_base + 0xA0100000u) == 0x11223344u,
+              "LUT write reaches the KSEG1 view");
+
+        // Window stores must be visible through the LUT.
+        u32 value = 0x55667788u;
+        mem_copy(bus->fastmem_base + 0x80100004u, &value, sizeof(value));
+        check(bus_read32(bus, 0x00100004u) == value, "window write reaches the KUSEG LUT");
+        check(bus_read32(bus, 0xA0100004u) == value, "window write reaches the KSEG1 LUT");
+
+        // BIOS reads agree through the LUT and the window aliases.
+        check(bus_read32(bus, BUS_BIOS_BASE) == bios_word, "BIOS load through the LUT");
+        check(*(u32*)(bus->fastmem_base + BUS_BIOS_BASE) == bios_word,
+              "BIOS load through the KUSEG view");
+        check(*(u32*)(bus->fastmem_base + 0xBFC00000u) == bios_word,
+              "BIOS load through the KSEG1 view");
+
+        // A BIOS store is discarded, not written into the shared view.
+        bus_write32(bus, BUS_BIOS_BASE, ~bios_word);
+        check(*(u32*)(bus->fastmem_base + BUS_BIOS_BASE) == bios_word,
+              "BIOS write is discarded");
+        check(bus_read32(bus, BUS_BIOS_BASE) == bios_word, "BIOS read after the discarded write");
+
+        // With the DEV2 mirror on, the LUT and the window see the same image.
+        bus_write32(bus, 0x1F801010u, 0x0016243Fu);
+        check(bus_read32(bus, 0x1FF00000u) == bios_word, "BIOS mirror through the LUT");
+        check(*(u32*)(bus->fastmem_base + 0x1FF00000u) == bios_word,
+              "BIOS mirror through the window");
+
+        // Window-backed machines do not share RAM.
+        bus_write32(&other->bus, 0x00100000u, 0xDEADBEEFu);
+        check(bus_read32(&other->bus, 0x00100000u) == 0xDEADBEEFu, "second machine RAM");
+        check(*(u32*)(bus->fastmem_base + 0x00100000u) == 0x11223344u,
+              "machines do not share RAM");
+    }
+
+    arena_destroy(other_arena);
+    arena_destroy(arena);
+}
+
 static void test_machine_lifetime() {
     u32 before = guest_window_live_count();
     for (u32 i = 0; i < 16; i++) {
@@ -358,20 +417,20 @@ static void test_machine_lifetime() {
 
 static void test_guest_window() {
     Arena* arena = arena_create(64 << 20);
-    GuestWindow* window = guest_window_create(arena, 4 << 20, 64 << 10);
+    GuestWindow* window = guest_window_create(arena, 4 << 20, 128 << 10);
     if (window != nullptr) {
         check(window->base != nullptr, "guest window reserved");
-        check(guest_window_map(window, 0, 0, 4096, true), "guest window maps a writable view");
+        check(guest_window_map(window, 0, 0, 64 << 10, true), "guest window maps a writable view");
         window->base[0] = 0x5A;
-        window->base[4095] = 0xA5;
-        check(window->base[0] == 0x5A && window->base[4095] == 0xA5,
+        window->base[(64 << 10) - 1] = 0xA5;
+        check(window->base[0] == 0x5A && window->base[(64 << 10) - 1] == 0xA5,
               "guest window view round trip");
-        check(guest_window_protect(window, 0, 4096, GuestWindowAccess::Read),
+        check(guest_window_protect(window, 0, 64 << 10, GuestWindowAccess::Read),
               "guest window protects a view");
-        check(guest_window_map(window, 4096, 8192, 4096, true),
+        check(guest_window_map(window, 64 << 10, 64 << 10, 64 << 10, true),
               "guest window maps a second view");
-        window->base[8192] = 0x11;
-        check(window->base[8192] == 0x11, "guest window second view round trip");
+        window->base[64 << 10] = 0x11;
+        check(window->base[64 << 10] == 0x11, "guest window second view round trip");
         guest_window_destroy(window);
     }
     arena_destroy(arena);
@@ -4845,6 +4904,7 @@ int main() {
     test_guest_window();
     test_guest_window_layout();
     test_guest_window_mirrors();
+    test_fastmem_coherence();
     test_bus_fastmem_surface();
     test_machine_fastmem_fallback();
     test_machine_lifetime();

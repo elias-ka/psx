@@ -105,6 +105,7 @@ void guest_window_destroy(GuestWindow* window) {
         close((int)(intptr_t)window->backing);
         window->backing = nullptr;
     }
+    window->map_count = 0;
     window->view_count = 0;
     if (live) {
         g_guest_window_count--;
@@ -114,6 +115,7 @@ void guest_window_destroy(GuestWindow* window) {
 bool guest_window_map(GuestWindow* window, iz backing_offset, u32 guest_offset, iz size,
                       bool writable) {
     if (!window || !window->base || !window->backing ||
+        window->map_count >= GUEST_WINDOW_MAX_MAPS ||
         window->view_count >= GUEST_WINDOW_MAX_VIEWS) {
         return false;
     }
@@ -132,6 +134,7 @@ bool guest_window_map(GuestWindow* window, iz backing_offset, u32 guest_offset, 
     if (result == MAP_FAILED) {
         return false;
     }
+    window->maps[window->map_count++] = {guest_offset, size};
     window->views[window->view_count++] = {
         guest_offset, size, writable ? GuestWindowAccess::ReadWrite : GuestWindowAccess::Read};
     return true;
@@ -146,23 +149,9 @@ bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size,
     if ((guest_offset % page) != 0 || (size % page) != 0) {
         return false;
     }
-    if ((iz)guest_offset + size > window->size) {
+    if ((iz)guest_offset + size > window->size ||
+        !guest_window_is_mapped(window, guest_offset, size)) {
         return false;
-    }
-
-    // Every changed range must line up with the recorded views so the access
-    // table stays exact for `guest_window_contains`.
-    iz end = (iz)guest_offset + size;
-    for (u32 i = 0; i < window->view_count; i++) {
-        GuestWindowView const& view = window->views[i];
-        iz view_end = (iz)view.guest_offset + view.size;
-        bool overlaps = view.guest_offset < end && view_end > guest_offset;
-        if (!overlaps) {
-            continue;
-        }
-        if (view.guest_offset < guest_offset || view_end > end) {
-            return false;
-        }
     }
 
     int prot = access == GuestWindowAccess::None     ? PROT_NONE
@@ -171,14 +160,7 @@ bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size,
     if (mprotect(window->base + guest_offset, (uz)size, prot) != 0) {
         return false;
     }
-    for (u32 i = 0; i < window->view_count; i++) {
-        GuestWindowView& view = window->views[i];
-        iz view_end = (iz)view.guest_offset + view.size;
-        if (view.guest_offset >= guest_offset && view_end <= end) {
-            view.access = access;
-        }
-    }
-    return true;
+    return guest_window_set_access(window, guest_offset, size, access);
 }
 
 bool file_map(Str path, FileMap* out) {

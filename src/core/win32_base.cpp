@@ -51,6 +51,9 @@ void os_release(void* map, uz) { VirtualFree(map, 0, MEM_RELEASE); }
 #ifndef MEM_REPLACE_PLACEHOLDER
 #define MEM_REPLACE_PLACEHOLDER 0x00004000
 #endif
+#ifndef MEM_PRESERVE_PLACEHOLDER
+#define MEM_PRESERVE_PLACEHOLDER 0x00080000
+#endif
 
 using VirtualAlloc2Fn = void* (WINAPI*)(void*, void*, uz, u32, u32, void*, u32);
 using MapViewOfFile3Fn = void* (WINAPI*)(void*, void*, void*, u64, uz, u32, u32, void*, u32);
@@ -60,7 +63,13 @@ static MapViewOfFile3Fn g_map_view3;
 static u32 g_guest_window_count;
 
 static bool guest_window_load_api() {
-    HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    // KernelBase exports the placeholder APIs; Kernel32 does not. Both DLLs are
+    // present on Windows 10, so prefer KernelBase and keep Kernel32 as a
+    // harmless fallback for older layouts.
+    HMODULE kernel = GetModuleHandleW(L"KernelBase.dll");
+    if (!kernel) {
+        kernel = GetModuleHandleW(L"kernel32.dll");
+    }
     if (!kernel) {
         return false;
     }
@@ -118,9 +127,10 @@ void guest_window_destroy(GuestWindow* window) {
         return;
     }
     bool live = window->base != nullptr || window->backing != nullptr;
-    for (u32 i = 0; i < window->view_count; i++) {
-        UnmapViewOfFile(window->base + window->views[i].guest_offset);
+    for (u32 i = 0; i < window->map_count; i++) {
+        UnmapViewOfFile(window->base + window->maps[i].guest_offset);
     }
+    window->map_count = 0;
     window->view_count = 0;
     if (window->base) {
         VirtualFree(window->base, 0, MEM_RELEASE);
@@ -138,6 +148,7 @@ void guest_window_destroy(GuestWindow* window) {
 bool guest_window_map(GuestWindow* window, iz backing_offset, u32 guest_offset, iz size,
                       bool writable) {
     if (!window || !window->base || !g_map_view3 ||
+        window->map_count >= GUEST_WINDOW_MAX_MAPS ||
         window->view_count >= GUEST_WINDOW_MAX_VIEWS) {
         return false;
     }
@@ -149,13 +160,17 @@ bool guest_window_map(GuestWindow* window, iz backing_offset, u32 guest_offset, 
         return false;
     }
 
+    // A view must replace a placeholder of its own size. Splitting only works
+    // at allocation granularity, so callers map 64 KiB or larger views.
     void* address = window->base + guest_offset;
+    VirtualFree(address, (SIZE_T)size, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER);
     void* result = g_map_view3(window->backing, GetCurrentProcess(), address, (u64)backing_offset,
                                (uz)size, MEM_REPLACE_PLACEHOLDER,
                                writable ? PAGE_READWRITE : PAGE_READONLY, nullptr, 0);
     if (!result) {
         return false;
     }
+    window->maps[window->map_count++] = {guest_offset, size};
     window->views[window->view_count++] = {
         guest_offset, size, writable ? GuestWindowAccess::ReadWrite : GuestWindowAccess::Read};
     return true;
@@ -170,23 +185,9 @@ bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size,
     if ((guest_offset % page) != 0 || (size % page) != 0) {
         return false;
     }
-    if ((iz)guest_offset + size > window->size) {
+    if ((iz)guest_offset + size > window->size ||
+        !guest_window_is_mapped(window, guest_offset, size)) {
         return false;
-    }
-
-    // Every changed range must line up with the recorded views so the access
-    // table stays exact for `guest_window_contains`.
-    iz end = (iz)guest_offset + size;
-    for (u32 i = 0; i < window->view_count; i++) {
-        GuestWindowView const& view = window->views[i];
-        iz view_end = (iz)view.guest_offset + view.size;
-        bool overlaps = view.guest_offset < end && view_end > guest_offset;
-        if (!overlaps) {
-            continue;
-        }
-        if (view.guest_offset < guest_offset || view_end > end) {
-            return false;
-        }
     }
 
     DWORD protection = access == GuestWindowAccess::None     ? PAGE_NOACCESS
@@ -196,14 +197,7 @@ bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size,
     if (!VirtualProtect(window->base + guest_offset, (SIZE_T)size, protection, &old)) {
         return false;
     }
-    for (u32 i = 0; i < window->view_count; i++) {
-        GuestWindowView& view = window->views[i];
-        iz view_end = (iz)view.guest_offset + view.size;
-        if (view.guest_offset >= guest_offset && view_end <= end) {
-            view.access = access;
-        }
-    }
-    return true;
+    return guest_window_set_access(window, guest_offset, size, access);
 }
 
 bool file_map(Str path, FileMap* out) {
