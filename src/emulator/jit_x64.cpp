@@ -23,6 +23,24 @@ asmjit::JitRuntime& jit_runtime() {
     return runtime;
 }
 
+#if defined(_WIN32)
+inline constexpr u32 JIT_FRAME_SIZE = 56; // 32 shadow, 8 store arg, 8 start cycles, 8 alignment
+inline constexpr u32 JIT_START_CYCLES_OFFSET = 40;
+#else
+inline constexpr u32 JIT_FRAME_SIZE = 24;
+inline constexpr u32 JIT_START_CYCLES_OFFSET = 0;
+#endif
+
+// Per-machine executable spans. `cpu_run_until` retires the whole list when
+// the bus code generation changes; other machines' code is untouched.
+inline constexpr u32 JIT_MAX_SPANS = 8192;
+
+struct JitContext {
+    void* spans[JIT_MAX_SPANS];
+    u32 span_count;
+    u64 compile_count;
+};
+
 bool can_inline(BlockOp op) {
     switch (op) {
     case BlockOp::Nop:
@@ -519,8 +537,38 @@ void emit_helper_call(x86::Assembler& a, u32 index) {
     a.call(x86::rax);
 }
 
+// Resolves the next compiled block for the tail jump. The generated code has
+// already checked the device boundary, deadline, and pending interrupt; this
+// path handles the watch list, fetch eligibility, cache lookup, and the hot
+// threshold fallback.
+static void* cpu_jit_chain(Cpu* cpu, Bus* bus, CodeCache* cache) {
+    DCHECK(cpu);
+    DCHECK(bus);
+    DCHECK(cache);
+    if (cache->jit == nullptr || cache->paranoid) {
+        return nullptr;
+    }
+    if (cpu->exception_taken || bus->immediate) {
+        return nullptr;
+    }
+    if (cpu->in_delay_slot || cpu->next_pc != cpu->pc + 4) {
+        return nullptr;
+    }
+    if (!bus_fetch_is_ram(bus, cpu->pc)) {
+        return nullptr;
+    }
+
+    CachedBlock* block =
+        code_cache_lookup(cache, bus, cpu->pc, cache->jit_watch_pc, cache->jit_watch_count);
+    if (block == nullptr || block->jit_entry == nullptr) {
+        return nullptr;
+    }
+    return block->jit_entry;
+}
+
 void emit_block(x86::Assembler& a, CachedBlock const* block, u32 ram_mirror_size) {
-    asmjit::Label epilogue = a.new_label();
+    asmjit::Label return_block = a.new_label();
+    asmjit::Label no_irq = a.new_label();
 
     a.push(x86::rbx);
     a.push(x86::rbp);
@@ -528,19 +576,25 @@ void emit_block(x86::Assembler& a, CachedBlock const* block, u32 ram_mirror_size
     a.push(x86::r13);
     a.push(x86::r14);
     a.push(x86::r15);
+    a.sub(x86::rsp, JIT_FRAME_SIZE);
 
 #if defined(_WIN32)
     a.mov(x86::rbx, x86::rcx);
     a.mov(x86::rbp, x86::rdx);
-    a.sub(x86::rsp, 40); // 32-byte shadow space plus alignment
+    a.mov(x86::r15, x86::r8);
+    a.mov(x86::rax, x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)));
+    a.mov(x86::qword_ptr(x86::rsp, JIT_START_CYCLES_OFFSET), x86::rax);
+    a.mov(x86::r13, x86::r9);
 #else
     a.mov(x86::rbx, x86::rdi);
     a.mov(x86::rbp, x86::rsi);
-    a.sub(x86::rsp, 8);
+    a.mov(x86::r15, x86::rdx);
+    a.mov(x86::rax, x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)));
+    a.mov(x86::qword_ptr(x86::rsp, JIT_START_CYCLES_OFFSET), x86::rax);
+    a.mov(x86::r13, x86::rcx);
 #endif
 
     a.mov(x86::r12, x86::qword_ptr(x86::rbp, offsetof(Bus, ram)));
-    a.mov(x86::r13, x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)));
     a.mov(x86::r14, asmjit::imm((uint64_t)(uintptr_t)block));
 
     for (u32 i = 0; i < block->count; i++) {
@@ -564,32 +618,83 @@ void emit_block(x86::Assembler& a, CachedBlock const* block, u32 ram_mirror_size
                                 offsetof(Cpu, pending_load) + offsetof(PendingLoad, valid)),
                   asmjit::imm(0));
             a.jne(fallback);
-            emit_inline(a, op, pc, ram_mirror_size, epilogue);
+            emit_inline(a, op, pc, ram_mirror_size, return_block);
             a.jmp(done);
             a.bind(fallback);
             emit_helper_call(a, i);
             a.test(x86::al, x86::al);
-            a.jnz(epilogue);
+            a.jnz(return_block);
             a.bind(done);
         } else if (inlinable) {
-            emit_inline(a, op, pc, ram_mirror_size, epilogue);
+            emit_inline(a, op, pc, ram_mirror_size, return_block);
         } else {
             emit_helper_call(a, i);
             a.test(x86::al, x86::al);
-            a.jnz(epilogue);
+            a.jnz(return_block);
         }
     }
 
-    a.bind(epilogue);
+    // Normal block end: stop at a device boundary, deadline, or pending
+    // interrupt, otherwise tail-jump into the next compiled block.
     a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, in_delay_slot)), asmjit::imm(0));
-    a.mov(x86::rax, x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)));
-    a.sub(x86::rax, x86::r13);
+    a.cmp(x86::byte_ptr(x86::rbx, offsetof(Cpu, exception_taken)), asmjit::imm(0));
+    a.jne(return_block);
+    a.cmp(x86::byte_ptr(x86::rbp, offsetof(Bus, immediate)), asmjit::imm(0));
+    a.jne(return_block);
+    a.cmp(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), x86::r13);
+    a.jae(return_block);
+
+    a.mov(x86::eax, x86::dword_ptr(x86::rbx, offsetof(Cpu, cop0) + COP0_SR * 4));
+    a.test(x86::eax, asmjit::imm(SR_IEC));
+    a.jz(no_irq);
+    a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, cop0) + COP0_CAUSE * 4));
+    a.mov(x86::ecx, x86::eax);
+    a.and_(x86::ecx, asmjit::imm((u32)(CAUSE_IP0 | CAUSE_IP1 | CAUSE_IP2)));
+    a.test(x86::ecx, x86::edx);
+    a.jne(return_block);
+    a.bind(no_irq);
+
+    a.test(x86::r15, x86::r15);
+    a.jz(return_block);
+#if defined(_WIN32)
+    a.mov(x86::rcx, x86::rbx);
+    a.mov(x86::rdx, x86::rbp);
+    a.mov(x86::r8, x86::r15);
+#else
+    a.mov(x86::rdi, x86::rbx);
+    a.mov(x86::rsi, x86::rbp);
+    a.mov(x86::rdx, x86::r15);
+#endif
+    a.mov(x86::rax, asmjit::imm((uint64_t)(uintptr_t)&cpu_jit_chain));
+    a.call(x86::rax);
+    a.test(x86::rax, x86::rax);
+    a.jz(return_block);
 
 #if defined(_WIN32)
-    a.add(x86::rsp, 40);
+    a.mov(x86::rcx, x86::rbx);
+    a.mov(x86::rdx, x86::rbp);
+    a.mov(x86::r8, x86::r15);
+    a.mov(x86::r9, x86::r13);
 #else
-    a.add(x86::rsp, 8);
+    a.mov(x86::rdi, x86::rbx);
+    a.mov(x86::rsi, x86::rbp);
+    a.mov(x86::rdx, x86::r15);
+    a.mov(x86::rcx, x86::r13);
 #endif
+    a.add(x86::rsp, JIT_FRAME_SIZE);
+    a.pop(x86::r15);
+    a.pop(x86::r14);
+    a.pop(x86::r13);
+    a.pop(x86::r12);
+    a.pop(x86::rbp);
+    a.pop(x86::rbx);
+    a.jmp(x86::rax);
+
+    a.bind(return_block);
+    a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, in_delay_slot)), asmjit::imm(0));
+    a.mov(x86::rax, x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)));
+    a.sub(x86::rax, x86::qword_ptr(x86::rsp, JIT_START_CYCLES_OFFSET));
+    a.add(x86::rsp, JIT_FRAME_SIZE);
     a.pop(x86::r15);
     a.pop(x86::r14);
     a.pop(x86::r13);
@@ -601,8 +706,10 @@ void emit_block(x86::Assembler& a, CachedBlock const* block, u32 ram_mirror_size
 
 } // namespace
 
-static void* jit_compile(void*, Bus* bus, CachedBlock* block) {
+static void* jit_compile(void* ctx, Bus* bus, CachedBlock* block) {
     DCHECK(bus);
+    JitContext* jit = (JitContext*)ctx;
+    DCHECK(jit);
     asmjit::JitRuntime& runtime = jit_runtime();
 
     asmjit::CodeHolder code;
@@ -619,24 +726,76 @@ static void* jit_compile(void*, Bus* bus, CachedBlock* block) {
         std::println(stderr, "jit: assembler failed: {}", (u32)err);
         return nullptr;
     }
-
-    void* entry = nullptr;
-    err = runtime.add(&entry, &code);
+    err = code.flatten();
     if (err != asmjit::Error::kOk) {
-        std::println(stderr, "jit: runtime.add failed: {}", (u32)err);
+        std::println(stderr, "jit: code.flatten failed: {}", (u32)err);
         return nullptr;
     }
-    return entry;
+
+    asmjit::JitAllocator::Span span;
+    err = runtime.allocator().alloc(asmjit::Out<asmjit::JitAllocator::Span>(span),
+                                    code.code_size());
+    if (err != asmjit::Error::kOk) {
+        std::println(stderr, "jit: span alloc failed: {}", (u32)err);
+        return nullptr;
+    }
+
+    err = code.relocate_to_base((uint64_t)(uintptr_t)span.rx());
+    if (err != asmjit::Error::kOk) {
+        runtime.allocator().release(span.rx());
+        std::println(stderr, "jit: relocate failed: {}", (u32)err);
+        return nullptr;
+    }
+
+    err = runtime.allocator().write(span, [&](asmjit::JitAllocator::Span& out) {
+        if (out.rw() == nullptr) {
+            return asmjit::Error::kInvalidState;
+        }
+        return code.copy_flattened_data(out.rw(), code.code_size());
+    });
+    if (err != asmjit::Error::kOk) {
+        runtime.allocator().release(span.rx());
+        std::println(stderr, "jit: span write failed: {}", (u32)err);
+        return nullptr;
+    }
+
+    if (jit->span_count >= JIT_MAX_SPANS) {
+        runtime.allocator().release(span.rx());
+        return nullptr;
+    }
+    jit->spans[jit->span_count++] = span.rx();
+    jit->compile_count++;
+    return span.rx();
 }
 
-static void jit_flush(void*) {}
+static void jit_flush(void* ctx) {
+    JitContext* jit = (JitContext*)ctx;
+    if (jit == nullptr) {
+        return;
+    }
+    for (u32 i = 0; i < jit->span_count; i++) {
+        jit_runtime().allocator().release(jit->spans[i]);
+    }
+    jit->span_count = 0;
+}
 
 bool jit_host_supported() { return asmjit::Environment::host().is_arch_x64(); }
 
+u64 jit_compile_count(JitBackend* jit) {
+    if (jit == nullptr || jit->ctx == nullptr) {
+        return 0;
+    }
+    return ((JitContext*)jit->ctx)->compile_count;
+}
+
 JitBackend* jit_create(Arena* arena) {
     CHECK(arena);
+    JitContext* ctx = push_struct(arena, JitContext);
+    ctx->span_count = 0;
+    ctx->compile_count = 0;
+
     JitBackend* jit = push_struct(arena, JitBackend);
-    jit->ctx = nullptr;
+    jit->ctx = ctx;
     jit->compile = jit_compile;
     jit->flush = jit_flush;
     return jit;

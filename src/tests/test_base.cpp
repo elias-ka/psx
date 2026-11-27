@@ -690,7 +690,8 @@ static void check_jit_block(Machine* machine, CachedBlock* block, u32 pc, char c
     check(entry != nullptr, label);
 
     reset_cpu_for_program(machine, pc);
-    u32 jit_cycles = ((u32 (*)(Cpu*, Bus*))entry)(&machine->cpu, &machine->bus);
+    u32 jit_cycles = ((u32 (*)(Cpu*, Bus*, CodeCache*, u64))entry)(
+        &machine->cpu, &machine->bus, nullptr, 0);
     Cpu jit_cpu = machine->cpu;
 
     reset_cpu_for_program(machine, pc);
@@ -840,6 +841,46 @@ static void test_jit_hot_threshold() {
     check(block->hot >= BLOCK_JIT_HOT_THRESHOLD, "hot threshold counter reaches the limit");
     check(block->jit_state == JitState::Compiled, "hot threshold block compiles");
     check(block->jit_entry != nullptr, "hot threshold block has an entry");
+
+    arena_destroy(arena);
+}
+
+static void test_jit_generation_flush() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+
+    u32 pc = 0x00100B40;
+    write_jump(machine, pc, pc);
+    bus_write32(bus, pc + 4, 0);
+    CachedBlock* block = code_cache_lookup(cache, bus, pc, nullptr, 0);
+    check(block != nullptr && block->count == 2, "generation flush block built");
+
+    cache->jit = jit_create(machine->persistent);
+    reset_cpu_for_program(machine, pc);
+    cpu_run_until(&machine->cpu, bus, cache, 20, {});
+    check(block->jit_state == JitState::Compiled, "generation flush block compiled");
+
+    // Guest flush: the next run retires the compiled spans before executing.
+    bus->code_generation++;
+    cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total + 1, {});
+    check(block->jit_entry == nullptr, "guest flush clears the JIT entry");
+    check(block->jit_state == JitState::None, "guest flush resets the JIT state");
+
+    cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total + 20, {});
+    check(block->jit_state == JitState::Compiled, "block recompiles after the flush");
+
+    // Mapping changes and reset follow the same generation contract.
+    bus_set_ram_mirror_size(bus, BUS_RAM_SIZE);
+    cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total + 1, {});
+    check(block->jit_entry == nullptr, "mapping change clears the JIT entry");
+    check(block->jit_state == JitState::None, "mapping change resets the JIT state");
+
+    machine_reset(machine);
+    cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total + 1, {});
+    check(block->jit_entry == nullptr, "reset clears the JIT entry");
+    check(block->jit_state == JitState::None, "reset resets the JIT state");
 
     arena_destroy(arena);
 }
@@ -4625,6 +4666,7 @@ int main() {
     test_jit_branch_differential();
     test_jit_r0_differential();
     test_jit_hot_threshold();
+    test_jit_generation_flush();
     test_jit_memory_differential();
     test_jit_exception_differential();
     test_jit_block_differential();

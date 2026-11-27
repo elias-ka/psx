@@ -643,6 +643,9 @@ void code_cache_init(CodeCache* cache, Arena* arena) {
     cache->paranoid = false;
     cache->enabled = true;
     cache->jit = nullptr;
+    cache->jit_generation = 0;
+    cache->jit_watch_pc = nullptr;
+    cache->jit_watch_count = 0;
 }
 
 CachedBlock* code_cache_lookup(CodeCache* cache, Bus* bus, u32 pc, u32 const* watch_pc,

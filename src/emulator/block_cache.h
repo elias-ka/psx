@@ -158,6 +158,13 @@ struct CodeCache {
     bool paranoid;
     bool enabled; // false runs the single-step path inside the scheduler
     JitBackend* jit;
+
+    // JIT bookkeeping shared with chained blocks. `jit_generation` retires all
+    // compiled spans when the bus mapping or guest flush changes; the watch
+    // list lets the chain resolver refuse an observation PC.
+    u32 jit_generation;
+    u32 const* jit_watch_pc;
+    iz jit_watch_count;
 };
 
 void code_cache_init(CodeCache* cache, Arena* arena);

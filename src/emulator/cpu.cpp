@@ -1360,6 +1360,21 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
     DCHECK(bus);
     DCHECK(cache);
 
+    // A guest flush, mapping change, reset, or host load retires compiled code.
+    // The block entries and the backend's spans are cleared between blocks.
+    if (cache->jit != nullptr && cache->jit_generation != bus->code_generation) {
+        for (u32 i = 0; i < cache->block_count; i++) {
+            CachedBlock* block = &cache->blocks[i];
+            block->jit_entry = nullptr;
+            block->jit_state = JitState::None;
+            block->hot = 0;
+        }
+        cache->jit->flush(cache->jit->ctx);
+        cache->jit_generation = bus->code_generation;
+    }
+    cache->jit_watch_pc = watch.pc;
+    cache->jit_watch_count = watch.count;
+
     while (cpu->cycles_total < deadline) {
         bool observed = false;
         for (iz i = 0; i < watch.count; i++) {
@@ -1426,8 +1441,9 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
         }
 
         if (cache->jit != nullptr && !cache->paranoid && block->jit_entry != nullptr) {
-            u32 (*entry)(Cpu*, Bus*) = (u32 (*)(Cpu*, Bus*))block->jit_entry;
-            entry(cpu, bus);
+            u32 (*entry)(Cpu*, Bus*, CodeCache*, u64) =
+                (u32 (*)(Cpu*, Bus*, CodeCache*, u64))block->jit_entry;
+            entry(cpu, bus, cache, deadline);
         } else {
             cpu_run_block(cpu, bus, block);
         }
