@@ -1,5 +1,6 @@
 // Win32 implementation of the psx v2 OS layer.
 #include "base.h"
+#include "guest_window.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -43,6 +44,129 @@ bool os_commit_range(void* start, iz len) {
 }
 
 void os_release(void* map, uz) { VirtualFree(map, 0, MEM_RELEASE); }
+
+#ifndef MEM_RESERVE_PLACEHOLDER
+#define MEM_RESERVE_PLACEHOLDER 0x00040000
+#endif
+#ifndef MEM_REPLACE_PLACEHOLDER
+#define MEM_REPLACE_PLACEHOLDER 0x00004000
+#endif
+
+using VirtualAlloc2Fn = void* (WINAPI*)(void*, void*, uz, u32, u32, void*, u32);
+using MapViewOfFile3Fn = void* (WINAPI*)(void*, void*, void*, u64, uz, u32, u32, void*, u32);
+
+static VirtualAlloc2Fn g_virtual_alloc2;
+static MapViewOfFile3Fn g_map_view3;
+
+static bool guest_window_load_api() {
+    HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    if (!kernel) {
+        return false;
+    }
+#pragma warning(push)
+#pragma warning(disable : 4191)
+    g_virtual_alloc2 = (VirtualAlloc2Fn)GetProcAddress(kernel, "VirtualAlloc2");
+    g_map_view3 = (MapViewOfFile3Fn)GetProcAddress(kernel, "MapViewOfFile3");
+#pragma warning(pop)
+    return g_virtual_alloc2 != nullptr && g_map_view3 != nullptr;
+}
+
+GuestWindow* guest_window_create(Arena* arena, iz reserve_size, iz backing_size) {
+    CHECK(arena);
+    if (reserve_size <= 0 || backing_size <= 0) {
+        return nullptr;
+    }
+    if (os_page_size() != 4096) {
+        return nullptr;
+    }
+    if ((reserve_size & 0xFFFF) != 0 || (backing_size & (os_page_size() - 1)) != 0 ||
+        backing_size > (iz)0xFFFFFFFFu) {
+        return nullptr;
+    }
+    if (!guest_window_load_api()) {
+        return nullptr;
+    }
+
+    void* base = g_virtual_alloc2(nullptr, nullptr, (uz)reserve_size,
+                                  MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0);
+    if (!base) {
+        return nullptr;
+    }
+
+    HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                                        (DWORD)backing_size, nullptr);
+    if (!section) {
+        VirtualFree(base, 0, MEM_RELEASE);
+        return nullptr;
+    }
+
+    GuestWindow* window = push_struct(arena, GuestWindow);
+    mem_zero(window, (iz)sizeof(*window));
+    window->base = (u8*)base;
+    window->size = reserve_size;
+    window->backing_size = backing_size;
+    window->backing = section;
+    return window;
+}
+
+void guest_window_destroy(GuestWindow* window) {
+    if (!window) {
+        return;
+    }
+    for (u32 i = 0; i < window->view_count; i++) {
+        UnmapViewOfFile(window->base + window->views[i].guest_offset);
+    }
+    window->view_count = 0;
+    if (window->base) {
+        VirtualFree(window->base, 0, MEM_RELEASE);
+        window->base = nullptr;
+    }
+    if (window->backing) {
+        CloseHandle((HANDLE)window->backing);
+        window->backing = nullptr;
+    }
+}
+
+bool guest_window_map(GuestWindow* window, iz backing_offset, u32 guest_offset, iz size,
+                      bool writable) {
+    if (!window || !window->base || !g_map_view3 ||
+        window->view_count >= GUEST_WINDOW_MAX_VIEWS) {
+        return false;
+    }
+    iz page = (iz)os_page_size();
+    if ((backing_offset % page) != 0 || (guest_offset % page) != 0 || (size % page) != 0) {
+        return false;
+    }
+    if ((iz)guest_offset + size > window->size || backing_offset + size > window->backing_size) {
+        return false;
+    }
+
+    void* address = window->base + guest_offset;
+    void* result = g_map_view3(window->backing, GetCurrentProcess(), address, (u64)backing_offset,
+                               (uz)size, MEM_REPLACE_PLACEHOLDER,
+                               writable ? PAGE_READWRITE : PAGE_READONLY, nullptr, 0);
+    if (!result) {
+        return false;
+    }
+    window->views[window->view_count++] = {guest_offset, size};
+    return true;
+}
+
+bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size, bool writable) {
+    if (!window || !window->base) {
+        return false;
+    }
+    iz page = (iz)os_page_size();
+    if ((guest_offset % page) != 0 || (size % page) != 0) {
+        return false;
+    }
+    if ((iz)guest_offset + size > window->size) {
+        return false;
+    }
+    DWORD old = 0;
+    return VirtualProtect(window->base + guest_offset, (SIZE_T)size,
+                          writable ? PAGE_READWRITE : PAGE_READONLY, &old) != 0;
+}
 
 bool file_map(Str path, FileMap* out) {
     CHECK(out);

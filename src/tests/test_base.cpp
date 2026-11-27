@@ -3,6 +3,7 @@
 #include "debug_server.h"
 #include "debug_state.h"
 #include "disc.h"
+#include "guest_window.h"
 #include "machine.h"
 #include "mips_disasm.h"
 
@@ -179,6 +180,26 @@ static void test_path_stem() {
     check(path_stem("noext") == "noext", "stem no extension");
     check(path_stem("") == "", "stem empty");
     check(path_stem("dir/") == "", "stem trailing separator");
+}
+
+static void test_guest_window() {
+    Arena* arena = arena_create(64 << 20);
+    GuestWindow* window = guest_window_create(arena, 4 << 20, 64 << 10);
+    if (window != nullptr) {
+        check(window->base != nullptr, "guest window reserved");
+        check(guest_window_map(window, 0, 0, 4096, true), "guest window maps a writable view");
+        window->base[0] = 0x5A;
+        window->base[4095] = 0xA5;
+        check(window->base[0] == 0x5A && window->base[4095] == 0xA5,
+              "guest window view round trip");
+        check(guest_window_protect(window, 0, 4096, false), "guest window protects a view");
+        check(guest_window_map(window, 4096, 8192, 4096, true),
+              "guest window maps a second view");
+        window->base[8192] = 0x11;
+        check(window->base[8192] == 0x11, "guest window second view round trip");
+        guest_window_destroy(window);
+    }
+    arena_destroy(arena);
 }
 
 static void test_bus_cycles() {
@@ -4646,6 +4667,7 @@ int main() {
     test_arena();
     test_defer();
     test_path_stem();
+    test_guest_window();
     test_bus_cycles();
     test_bus_dram_ctrl();
     test_bus_generation();

@@ -35,6 +35,7 @@ endfunction()
 add_library(psx_core STATIC
     "core/base.h"
     "core/base.cpp"
+    "core/guest_window.h"
     "core/parse.h"
     "core/pch.h"
     "core/str_format.h"

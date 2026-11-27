@@ -1,5 +1,6 @@
 // POSIX implementation of the psx v2 OS layer.
 #include "base.h"
+#include "guest_window.h"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -8,10 +9,17 @@
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #ifndef MAP_ANONYMOUS
 #define MAP_ANONYMOUS MAP_ANON
+#endif
+#ifndef MAP_NORESERVE
+#define MAP_NORESERVE 0
+#endif
+#ifndef MFD_CLOEXEC
+#define MFD_CLOEXEC 1
 #endif
 
 iz os_page_size() {
@@ -41,6 +49,98 @@ bool os_commit_range(void* start, iz len) {
 }
 
 void os_release(void* map, uz cap) { munmap(map, cap); }
+
+GuestWindow* guest_window_create(Arena* arena, iz reserve_size, iz backing_size) {
+    CHECK(arena);
+    if (reserve_size <= 0 || backing_size <= 0) {
+        return nullptr;
+    }
+    if (os_page_size() != 4096 || (backing_size % os_page_size()) != 0) {
+        return nullptr;
+    }
+
+    void* base = mmap(nullptr, (uz)reserve_size, PROT_NONE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (base == MAP_FAILED) {
+        return nullptr;
+    }
+
+#if defined(SYS_memfd_create)
+    int fd = (int)syscall(SYS_memfd_create, "psx-guest", MFD_CLOEXEC);
+#else
+    int fd = -1;
+#endif
+    if (fd < 0 || ftruncate(fd, (off_t)backing_size) != 0) {
+        if (fd >= 0) {
+            close(fd);
+        }
+        munmap(base, (uz)reserve_size);
+        return nullptr;
+    }
+
+    GuestWindow* window = push_struct(arena, GuestWindow);
+    mem_zero(window, (iz)sizeof(*window));
+    window->base = (u8*)base;
+    window->size = reserve_size;
+    window->backing_size = backing_size;
+    window->backing = (void*)(intptr_t)fd;
+    return window;
+}
+
+void guest_window_destroy(GuestWindow* window) {
+    if (!window) {
+        return;
+    }
+    if (window->base) {
+        munmap(window->base, (uz)window->size);
+        window->base = nullptr;
+    }
+    if (window->backing) {
+        close((int)(intptr_t)window->backing);
+        window->backing = nullptr;
+    }
+    window->view_count = 0;
+}
+
+bool guest_window_map(GuestWindow* window, iz backing_offset, u32 guest_offset, iz size,
+                      bool writable) {
+    if (!window || !window->base || !window->backing ||
+        window->view_count >= GUEST_WINDOW_MAX_VIEWS) {
+        return false;
+    }
+    iz page = (iz)os_page_size();
+    if ((backing_offset % page) != 0 || (guest_offset % page) != 0 || (size % page) != 0) {
+        return false;
+    }
+    if ((iz)guest_offset + size > window->size || backing_offset + size > window->backing_size) {
+        return false;
+    }
+
+    int fd = (int)(intptr_t)window->backing;
+    int prot = writable ? (PROT_READ | PROT_WRITE) : PROT_READ;
+    void* result = mmap(window->base + guest_offset, (uz)size, prot, MAP_SHARED | MAP_FIXED, fd,
+                        (off_t)backing_offset);
+    if (result == MAP_FAILED) {
+        return false;
+    }
+    window->views[window->view_count++] = {guest_offset, size};
+    return true;
+}
+
+bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size, bool writable) {
+    if (!window || !window->base) {
+        return false;
+    }
+    iz page = (iz)os_page_size();
+    if ((guest_offset % page) != 0 || (size % page) != 0) {
+        return false;
+    }
+    if ((iz)guest_offset + size > window->size) {
+        return false;
+    }
+    int prot = writable ? (PROT_READ | PROT_WRITE) : PROT_READ;
+    return mprotect(window->base + guest_offset, (uz)size, prot) == 0;
+}
 
 bool file_map(Str path, FileMap* out) {
     CHECK(out);

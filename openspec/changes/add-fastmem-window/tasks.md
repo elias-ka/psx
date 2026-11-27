@@ -2,7 +2,7 @@
 
 ## 1. Backing store and lifetime
 
-- [ ] 1.1 Add the `GuestWindow` struct and the platform reserve, map, protect, and release functions in `win32_base.cpp` and `posix_base.cpp`; verify a reserve and release unit test and the fallback when the API is unavailable
+- [x] 1.1 Add the `GuestWindow` struct and the platform reserve, map, protect, and release functions in `win32_base.cpp` and `posix_base.cpp`; verify a reserve and release unit test and the fallback when the API is unavailable
 - [ ] 1.2 Switch `machine_create` to window-backed RAM, BIOS, and scratch views with the arena fallback; verify `psx --bios roms/SCPH1001.BIN` reaches the BIOS shell and `psx_test` passes with the window on and off
 - [ ] 1.3 Add `machine_destroy` and call it from the session, benchmark, and test harnesses before `arena_destroy`; verify a stress test that creates and destroys many machines does not accumulate window handles
 - [ ] 1.4 Add `--fastmem=off|on|auto` and `PSX_BUILD_FASTMEM`; verify configure and build, and `--help`, with the option on and off
