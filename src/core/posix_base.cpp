@@ -132,11 +132,13 @@ bool guest_window_map(GuestWindow* window, iz backing_offset, u32 guest_offset, 
     if (result == MAP_FAILED) {
         return false;
     }
-    window->views[window->view_count++] = {guest_offset, size};
+    window->views[window->view_count++] = {
+        guest_offset, size, writable ? GuestWindowAccess::ReadWrite : GuestWindowAccess::Read};
     return true;
 }
 
-bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size, bool writable) {
+bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size,
+                          GuestWindowAccess access) {
     if (!window || !window->base) {
         return false;
     }
@@ -147,8 +149,36 @@ bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size, bool w
     if ((iz)guest_offset + size > window->size) {
         return false;
     }
-    int prot = writable ? (PROT_READ | PROT_WRITE) : PROT_READ;
-    return mprotect(window->base + guest_offset, (uz)size, prot) == 0;
+
+    // Every changed range must line up with the recorded views so the access
+    // table stays exact for `guest_window_contains`.
+    iz end = (iz)guest_offset + size;
+    for (u32 i = 0; i < window->view_count; i++) {
+        GuestWindowView const& view = window->views[i];
+        iz view_end = (iz)view.guest_offset + view.size;
+        bool overlaps = view.guest_offset < end && view_end > guest_offset;
+        if (!overlaps) {
+            continue;
+        }
+        if (view.guest_offset < guest_offset || view_end > end) {
+            return false;
+        }
+    }
+
+    int prot = access == GuestWindowAccess::None     ? PROT_NONE
+               : access == GuestWindowAccess::Read   ? PROT_READ
+                                                     : (PROT_READ | PROT_WRITE);
+    if (mprotect(window->base + guest_offset, (uz)size, prot) != 0) {
+        return false;
+    }
+    for (u32 i = 0; i < window->view_count; i++) {
+        GuestWindowView& view = window->views[i];
+        iz view_end = (iz)view.guest_offset + view.size;
+        if (view.guest_offset >= guest_offset && view_end <= end) {
+            view.access = access;
+        }
+    }
+    return true;
 }
 
 bool file_map(Str path, FileMap* out) {

@@ -11,7 +11,7 @@
 
 - [x] 2.1 Map RAM, BIOS, scratch, and guards per the design; verify RAM/KSEG0/KSEG1 aliases, the KUSEG hole, KSEG2, scratch, KSEG1 scratch, and the scratch tail in a window self-test per `ps1_docs/system/memorymap.md`
 - [x] 2.2 Add `bus_fastmem_base`, `bus_can_fastmem`, `bus_read_checked`, and `bus_write_checked`; verify the bus tests pass with the LUT and the window
-- [ ] 2.3 Rebuild the window views from `bus_rebuild_pages` on `DRAM_CTRL` and DEV2 changes; verify the RAM shrink and BIOS mirror scenarios per `ps1_docs/system/memorycontrol.md`
+- [x] 2.3 Rebuild the window views from `bus_rebuild_pages` on `DRAM_CTRL` and DEV2 changes; verify the RAM shrink and BIOS mirror scenarios per `ps1_docs/system/memorycontrol.md`
 - [ ] 2.4 Verify LUT and window coherence for RAM and BIOS writes and reads through both paths, and verify two machines coexist
 
 ## 3. JIT direct access and slow stubs

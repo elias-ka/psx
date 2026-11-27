@@ -299,6 +299,52 @@ static void test_bus_fastmem_surface() {
     arena_destroy(arena);
 }
 
+static void test_guest_window_mirrors() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    GuestWindow* window = bus->window;
+    if (window != nullptr) {
+        // Default: an 8 MiB RAM mirror and the 512 KiB BIOS image.
+        check(guest_window_contains(window, 0x00600000u, 4, true), "window RAM mirror default");
+        check(!guest_window_contains(window, 0x00800000u, 4), "window RAM guard default");
+        check(bus_can_fastmem(bus, 0x00600000u, 4, true), "fastmem RAM mirror default");
+        check(!bus_can_fastmem(bus, 0x00800000u, 4, true), "fastmem RAM guard default");
+
+        // DRAM_CTRL shrinks the mirror to a single 2 MiB bank.
+        bus_write32(bus, 0x1F801060, 0x00000888);
+        check(!guest_window_contains(window, 0x00600000u, 4), "window RAM shrink guard");
+        check(!guest_window_contains(window, 0x00200000u, 4), "window guards above the bank");
+        check(guest_window_contains(window, 0x001FFFFCu, 4, true), "window keeps the low bank");
+        check(!bus_can_fastmem(bus, 0x00600000u, 4, false), "fastmem rejects shrunk RAM");
+        bus_write32(bus, 0x100000u, 0x55667788u);
+        check(*(u32*)(bus->fastmem_base + 0x100000u) == 0x55667788u,
+              "shrink keeps window coherence");
+
+        bus_write32(bus, 0x1F801060, 0x00000B88);
+        check(guest_window_contains(window, 0x00600000u, 4, true), "window RAM restore");
+        check(bus_can_fastmem(bus, 0x00600000u, 4, true), "fastmem RAM restore");
+
+        // DEV2 with 22 address bits mirrors the BIOS through the last 4 MiB.
+        check(!bus->bios_mirror_enabled, "bios mirror off by default");
+        check(!guest_window_contains(window, 0x1FF00000u, 4), "window BIOS guard");
+        check(!bus_can_fastmem(bus, 0x1FF00000u, 4, false), "fastmem BIOS mirror off");
+        bus_write32(bus, 0x1F801010, 0x0016243Fu);
+        check(bus->bios_mirror_enabled, "dev2 enables the bios mirror");
+        check(guest_window_contains(window, 0x1FF00000u, 4), "window BIOS mirror");
+        check(bus_can_fastmem(bus, 0x1FF00000u, 1, false), "fastmem BIOS mirror read");
+        check(!bus_can_fastmem(bus, 0x1FF00000u, 1, true), "fastmem rejects mirror writes");
+        check(*(u32*)(bus->fastmem_base + 0x1FF00000u) ==
+                  *(u32*)(bus->fastmem_base + 0x1FC00000u),
+              "bios mirror content");
+
+        bus_write32(bus, 0x1F801010, 0x0013243Fu);
+        check(!bus->bios_mirror_enabled, "dev2 disables the bios mirror");
+        check(!guest_window_contains(window, 0x1FF00000u, 4), "window BIOS guard restored");
+    }
+    arena_destroy(arena);
+}
+
 static void test_machine_lifetime() {
     u32 before = guest_window_live_count();
     for (u32 i = 0; i < 16; i++) {
@@ -320,7 +366,8 @@ static void test_guest_window() {
         window->base[4095] = 0xA5;
         check(window->base[0] == 0x5A && window->base[4095] == 0xA5,
               "guest window view round trip");
-        check(guest_window_protect(window, 0, 4096, false), "guest window protects a view");
+        check(guest_window_protect(window, 0, 4096, GuestWindowAccess::Read),
+              "guest window protects a view");
         check(guest_window_map(window, 4096, 8192, 4096, true),
               "guest window maps a second view");
         window->base[8192] = 0x11;
@@ -4797,6 +4844,7 @@ int main() {
     test_path_stem();
     test_guest_window();
     test_guest_window_layout();
+    test_guest_window_mirrors();
     test_bus_fastmem_surface();
     test_machine_fastmem_fallback();
     test_machine_lifetime();

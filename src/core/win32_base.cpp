@@ -156,11 +156,13 @@ bool guest_window_map(GuestWindow* window, iz backing_offset, u32 guest_offset, 
     if (!result) {
         return false;
     }
-    window->views[window->view_count++] = {guest_offset, size};
+    window->views[window->view_count++] = {
+        guest_offset, size, writable ? GuestWindowAccess::ReadWrite : GuestWindowAccess::Read};
     return true;
 }
 
-bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size, bool writable) {
+bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size,
+                          GuestWindowAccess access) {
     if (!window || !window->base) {
         return false;
     }
@@ -171,9 +173,37 @@ bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size, bool w
     if ((iz)guest_offset + size > window->size) {
         return false;
     }
+
+    // Every changed range must line up with the recorded views so the access
+    // table stays exact for `guest_window_contains`.
+    iz end = (iz)guest_offset + size;
+    for (u32 i = 0; i < window->view_count; i++) {
+        GuestWindowView const& view = window->views[i];
+        iz view_end = (iz)view.guest_offset + view.size;
+        bool overlaps = view.guest_offset < end && view_end > guest_offset;
+        if (!overlaps) {
+            continue;
+        }
+        if (view.guest_offset < guest_offset || view_end > end) {
+            return false;
+        }
+    }
+
+    DWORD protection = access == GuestWindowAccess::None     ? PAGE_NOACCESS
+                       : access == GuestWindowAccess::Read   ? PAGE_READONLY
+                                                             : PAGE_READWRITE;
     DWORD old = 0;
-    return VirtualProtect(window->base + guest_offset, (SIZE_T)size,
-                          writable ? PAGE_READWRITE : PAGE_READONLY, &old) != 0;
+    if (!VirtualProtect(window->base + guest_offset, (SIZE_T)size, protection, &old)) {
+        return false;
+    }
+    for (u32 i = 0; i < window->view_count; i++) {
+        GuestWindowView& view = window->views[i];
+        iz view_end = (iz)view.guest_offset + view.size;
+        if (view.guest_offset >= guest_offset && view_end <= end) {
+            view.access = access;
+        }
+    }
+    return true;
 }
 
 bool file_map(Str path, FileMap* out) {

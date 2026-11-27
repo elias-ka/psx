@@ -4,6 +4,10 @@
 
 static bool is_kseg1(u32 addr) { return (addr & 0xE0000000) == 0xA0000000; }
 
+// Segment aliases share the physical map. The window maps all three so a guest
+// virtual address is always the host offset. ps1_docs/system/memorymap.md
+static u32 const SEGMENT_BASES[] = {0x00000000u, 0x80000000u, 0xA0000000u};
+
 static Region* find_region(Bus* bus, u32 paddr) {
     for (iz i = 0; i < bus->io_count; i++) {
         Region* region = &bus->io[i];
@@ -61,7 +65,6 @@ static void map_costs(Bus* bus, u32 vbase, u32 size, u8 cost) {
 static void bus_rebuild_costs(Bus* bus) {
     mem_zero(bus->page_cycles, (iz)sizeof(u8) * BUS_PAGE_COUNT);
 
-    static u32 const SEGMENT_BASES[] = {0x00000000u, 0x80000000u, 0xA0000000u};
     u32 const bios_span =
         bus->bios_mirror_enabled ? (BUS_BIOS_MIRROR_END - BUS_BIOS_BASE) : BUS_BIOS_SIZE;
 
@@ -78,12 +81,44 @@ static void bus_rebuild_costs(Bus* bus) {
     map_costs(bus, 0xFFFE0000u, 0x1000u, 5);
 }
 
+// Keep the window's protection in step with the LUT. RAM aliases above the
+// current DRAM_CTRL mirror and the BIOS mirror span when DEV2 is small become
+// guard pages, so a direct access faults instead of seeing retired bytes.
+// ps1_docs/system/memorycontrol.md
+static void bus_sync_window(Bus* bus) {
+    GuestWindow* window = bus->window;
+    if (!window) {
+        return;
+    }
+    u32 const bios_span =
+        bus->bios_mirror_enabled ? (BUS_BIOS_MIRROR_END - BUS_BIOS_BASE) : BUS_BIOS_SIZE;
+    if (bus->window_ram_span == bus->ram_mirror_size && bus->window_bios_span == bios_span) {
+        return;
+    }
+
+    for (iz i = 0; i < countof(SEGMENT_BASES); i++) {
+        u32 base = SEGMENT_BASES[i];
+        for (u32 offset = 0; offset < BUS_RAM_MIRROR_MAX; offset += BUS_RAM_MIRROR_MIN) {
+            GuestWindowAccess access = offset < bus->ram_mirror_size ? GuestWindowAccess::ReadWrite
+                                                                     : GuestWindowAccess::None;
+            CHECK(guest_window_protect(window, base + offset, BUS_RAM_MIRROR_MIN, access));
+        }
+        for (u32 offset = 0; offset < BUS_BIOS_MIRROR_END - BUS_BIOS_BASE;
+             offset += BUS_BIOS_SIZE) {
+            GuestWindowAccess access =
+                offset < bios_span ? GuestWindowAccess::Read : GuestWindowAccess::None;
+            CHECK(guest_window_protect(window, base + BUS_BIOS_BASE + offset, BUS_BIOS_SIZE,
+                                       access));
+        }
+    }
+    bus->window_ram_span = bus->ram_mirror_size;
+    bus->window_bios_span = bios_span;
+}
+
 static void bus_rebuild_pages(Bus* bus) {
     bus->code_generation++;
     mem_zero(bus->read_page, (iz)sizeof(u8*) * BUS_PAGE_COUNT);
     mem_zero(bus->write_page, (iz)sizeof(u8*) * BUS_PAGE_COUNT);
-
-    static u32 const SEGMENT_BASES[] = {0x00000000u, 0x80000000u, 0xA0000000u};
 
     // The BIOS mirror covers the last 4 MiB of the 512 MiB region
     // (ps1_docs/system/memorymap.md).
@@ -110,6 +145,7 @@ static void bus_rebuild_pages(Bus* bus) {
     DCHECK(bus->read_page[0xBF800000u >> BUS_PAGE_SHIFT] == nullptr);
     DCHECK(bus->read_page[0x1F801000u >> BUS_PAGE_SHIFT] == nullptr);
 
+    bus_sync_window(bus);
     bus_rebuild_costs(bus);
 }
 
@@ -417,7 +453,7 @@ bool bus_can_fastmem(Bus const* bus, u32 addr, u32 width, bool write) {
         return false;
     }
     if (paddr < bus->ram_mirror_size) {
-        return guest_window_contains(bus->window, addr, width);
+        return guest_window_contains(bus->window, addr, width, write);
     }
 
     u32 bios_span =

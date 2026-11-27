@@ -320,18 +320,28 @@ constexpr iz GUEST_BACKING_SIZE = GUEST_BACKING_SCRATCH + 0x1000;
 constexpr u32 GUEST_RAM_ALIASES[] = {0x00000000u, 0x80000000u, 0xA0000000u};
 constexpr u32 GUEST_BIOS_ALIASES[] = {BUS_BIOS_BASE, 0x9FC00000u, 0xBFC00000u};
 constexpr u32 GUEST_SCRATCH_ALIASES[] = {BUS_SCRATCH_BASE, 0x9F800000u};
+constexpr u32 GUEST_RAM_VIEW_SIZE = BUS_RAM_MIRROR_MIN;
+constexpr u32 GUEST_BIOS_VIEW_SIZE = BUS_BIOS_SIZE;
+constexpr u32 GUEST_BIOS_MIRROR_SIZE = BUS_BIOS_MIRROR_END - BUS_BIOS_BASE;
 
 static bool machine_map_guest_window(GuestWindow* window) {
+    // Map the maximum mirror spans once. DRAM_CTRL and DEV2 changes only
+    // toggle protection in `bus_rebuild_pages`, so a stale alias faults rather
+    // than exposing bytes that are no longer mapped by the bus LUT.
     for (u32 base : GUEST_RAM_ALIASES) {
-        for (u32 offset = 0; offset < BUS_RAM_MIRROR_MAX; offset += BUS_RAM_SIZE) {
-            if (!guest_window_map(window, 0, base + offset, BUS_RAM_SIZE, true)) {
+        for (u32 offset = 0; offset < BUS_RAM_MIRROR_MAX; offset += GUEST_RAM_VIEW_SIZE) {
+            if (!guest_window_map(window, offset & (BUS_RAM_SIZE - 1), base + offset,
+                                  GUEST_RAM_VIEW_SIZE, true)) {
                 return false;
             }
         }
     }
     for (u32 base : GUEST_BIOS_ALIASES) {
-        if (!guest_window_map(window, GUEST_BACKING_BIOS, base, BUS_BIOS_SIZE, false)) {
-            return false;
+        for (u32 offset = 0; offset < GUEST_BIOS_MIRROR_SIZE; offset += GUEST_BIOS_VIEW_SIZE) {
+            if (!guest_window_map(window, GUEST_BACKING_BIOS, base + offset, GUEST_BIOS_VIEW_SIZE,
+                                  false)) {
+                return false;
+            }
         }
     }
     for (u32 base : GUEST_SCRATCH_ALIASES) {

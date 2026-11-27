@@ -7,13 +7,20 @@
 // RAM, BIOS, and the scratchpad aliases observe the same bytes. The platform
 // implementation returns null when the host cannot provide an exact 4 KiB
 // mapping, in which case the caller keeps the checked bus path.
+enum class GuestWindowAccess : u8 {
+    None,
+    Read,
+    ReadWrite,
+};
+
 struct GuestWindowView {
     u32 guest_offset;
     iz size;
+    GuestWindowAccess access;
 };
 
 enum : u32 {
-    GUEST_WINDOW_MAX_VIEWS = 32,
+    GUEST_WINDOW_MAX_VIEWS = 96,
 };
 
 struct GuestWindow {
@@ -36,12 +43,16 @@ u32 guest_window_live_count();
 bool guest_window_map(GuestWindow* window, iz backing_offset, u32 guest_offset, iz size,
                       bool writable);
 
-// Changes the protection of an already mapped view.
-bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size, bool writable);
+// Changes the protection of an already mapped view and records the new access
+// level. Guest ranges outside the current mirror stay mapped but unreadable, so
+// a stale alias faults instead of exposing bytes.
+bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size, GuestWindowAccess access);
 
-// True when every byte of the guest range is covered by a mapped view. Gaps
-// are guards in the reservation. ps1_docs/system/memorymap.md
-static inline bool guest_window_contains(GuestWindow const* window, u32 guest_offset, iz size) {
+// True when every byte of the guest range is mapped with at least `write ?
+// ReadWrite : Read` access. Gaps are guards in the reservation.
+// ps1_docs/system/memorymap.md
+static inline bool guest_window_contains(GuestWindow const* window, u32 guest_offset, iz size,
+                                         bool write = false) {
     if (!window || size <= 0) {
         return false;
     }
@@ -55,7 +66,9 @@ static inline bool guest_window_contains(GuestWindow const* window, u32 guest_of
         for (u32 i = 0; i < window->view_count; i++) {
             GuestWindowView const& view = window->views[i];
             iz view_end = (iz)view.guest_offset + view.size;
-            if (cursor >= view.guest_offset && cursor < view_end) {
+            bool readable = view.access != GuestWindowAccess::None;
+            bool accessible = write ? view.access == GuestWindowAccess::ReadWrite : readable;
+            if (cursor >= view.guest_offset && cursor < view_end && accessible) {
                 cursor = view_end;
                 found = true;
                 break;

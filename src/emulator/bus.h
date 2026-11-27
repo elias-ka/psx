@@ -55,6 +55,11 @@ struct Bus {
     // arena-backed buffers. Guest VA is the host offset from this base.
     u8* fastmem_base;
 
+    // Mirror extents currently applied to the window views. Cached so a rebuild
+    // that does not change the map avoids protection calls.
+    u32 window_ram_span;
+    u32 window_bios_span;
+
     // A non-null entry is the host base pointer for that 64 KiB page; null
     // routes the access to the slow path. BIOS pages appear in the write table
     // as discard_page, which swallows stores to read-only ROM.
