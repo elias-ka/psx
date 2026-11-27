@@ -90,3 +90,36 @@ as future work, not part of this change.
   survive (the tag image depends on which command wrote each pixel in a live
   game frame).
 - Throughput: 72.5 -> 95.6 fields/s on the same field range, with filtering off.
+
+## Post-change profile
+
+Same scene, same method, after both changes (767 samples, 10.5 ms per field):
+
+| entry | share | before |
+| --- | --- | --- |
+| `sample_texel` | 20.7% | 22.9% + 10.5% bilinear body |
+| `execute_cached` | 19.2% | 7.9% |
+| `cpu_run_block` | 16.3% | 6.7% |
+| `write_span_textured` | 14.3% | 8.3% |
+| `cpu_run_until` | 7.0% | 3.5% |
+| `timers_step` | **4.6%** | **27.0%** |
+| `cdrom_step` + `cdrom_deliver_response` | 3.2% | 1.4% |
+
+```
+  CPU interpreter  ~47%
+  rasterizer       ~36%   (20.7% single-texel fetch, 14.3% span write)
+  timers           4.6%
+  CD-ROM           3.2%
+```
+
+The timer loop did what the model predicted. The filter did not: a single tap
+still costs about 18 ns per pixel, because the 8-bit CLUT path is two dependent
+VRAM reads with poor locality, so removing three taps saved 2.1 ms of the 5.9 ms
+raster total rather than the 3.9 ms a pure tap-count model implies. Worth
+knowing before anyone reaches for SIMD.
+
+The interpreter is now the largest single cost. It is doing its job at roughly
+6 ns per guest instruction, but at 47% of the frame it is what a GPU renderer
+would have to beat to matter, and the rasterizer at 36% is the part whose
+remaining cost is concentrated in per-pixel CLUT/decode work.
+
