@@ -33,7 +33,7 @@
 
 ## 5. Hot tier, chaining, and benchmark
 
-- [ ] 5.1 Add the hot counter and compile threshold; verify cold blocks use `cpu_run_block` and hot blocks enter the JIT
+- [x] 5.1 Add the hot counter and compile threshold; verify cold blocks use `cpu_run_block` and hot blocks enter the JIT
 - [ ] 5.2 Add block chaining with inline IRQ and deadline checks; verify the watch-PC, interrupt, and device-boundary tests and a boot to the BIOS shell with `psx --bios roms/SCPH1001.BIN`
 - [ ] 5.3 Retire the code arena on `code_generation` changes at a block boundary; verify flush, reset, mapping, and host-load tests execute no stale code
 - [ ] 5.4 Benchmark JIT versus block interpreter on ADDU and, manually when available, a game profile; record rates and compile counts, and verify the command is reproducible and not a CI timing gate

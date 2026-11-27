@@ -1412,12 +1412,17 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
             continue;
         }
 
-        // Compile once per block when the backend is active. The interpreter
-        // remains the fallback for a failed translation or paranoid mode.
+        // Compile a block only after it proves hot. The interpreter remains the
+        // fallback for a cold block, a failed translation, or paranoid mode.
         if (cache->jit != nullptr && !cache->paranoid &&
             block->jit_state == JitState::None) {
-            block->jit_entry = cache->jit->compile(cache->jit->ctx, bus, block);
-            block->jit_state = block->jit_entry ? JitState::Compiled : JitState::Rejected;
+            if (block->hot < BLOCK_JIT_HOT_THRESHOLD) {
+                block->hot++;
+            }
+            if (block->hot >= BLOCK_JIT_HOT_THRESHOLD) {
+                block->jit_entry = cache->jit->compile(cache->jit->ctx, bus, block);
+                block->jit_state = block->jit_entry ? JitState::Compiled : JitState::Rejected;
+            }
         }
 
         if (cache->jit != nullptr && !cache->paranoid && block->jit_entry != nullptr) {

@@ -11,6 +11,9 @@ enum : u32 {
     BLOCK_CACHE_BLOCKS = 4096,
     BLOCK_MAX_OPS = 16,
     BLOCK_NO_SLOT = 0xFF,
+    // Compile a block once it has run this many times. Cold exception and
+    // one-shot paths stay on the interpreter.
+    BLOCK_JIT_HOT_THRESHOLD = 4,
 };
 
 enum class BlockOp : u8 {

@@ -818,6 +818,32 @@ static void test_jit_r0_differential() {
     arena_destroy(arena);
 }
 
+static void test_jit_hot_threshold() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+
+    u32 pc = 0x00100B00;
+    write_jump(machine, pc, pc);
+    bus_write32(bus, pc + 4, 0);
+    CachedBlock* block = code_cache_lookup(cache, bus, pc, nullptr, 0);
+    check(block != nullptr && block->count == 2, "hot threshold block built");
+    check(block->jit_state == JitState::None, "hot threshold block starts cold");
+
+    cache->jit = jit_create(machine->persistent);
+    check(cache->jit != nullptr, "hot threshold backend created");
+
+    reset_cpu_for_program(machine, pc);
+    CpuWatch watch{};
+    cpu_run_until(&machine->cpu, bus, cache, 20, watch);
+    check(block->hot >= BLOCK_JIT_HOT_THRESHOLD, "hot threshold counter reaches the limit");
+    check(block->jit_state == JitState::Compiled, "hot threshold block compiles");
+    check(block->jit_entry != nullptr, "hot threshold block has an entry");
+
+    arena_destroy(arena);
+}
+
 static void test_jit_memory_differential() {
     Arena* arena = arena_create(64 << 20);
     Machine* machine = machine_create(arena, MachineConfig{});
@@ -4598,6 +4624,7 @@ int main() {
 #if PSX_ENABLE_JIT
     test_jit_branch_differential();
     test_jit_r0_differential();
+    test_jit_hot_threshold();
     test_jit_memory_differential();
     test_jit_exception_differential();
     test_jit_block_differential();
