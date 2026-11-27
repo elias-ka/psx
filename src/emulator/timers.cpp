@@ -214,8 +214,22 @@ u32 timers_step(Timers* timers, u32 cycles, u32 hblank_ticks, u32 vblank_ticks) 
             }
         }
 
-        for (u32 tick = 0; tick < ticks; tick++) {
-            timer_tick(channel);
+        // A channel only needs per-tick work when a compare or overflow event
+        // can land inside this window. Otherwise the counter advances by the
+        // whole tick count in one step, which leaves the counter, flags, and
+        // interrupt line in exactly the state the walk would produce. Timers
+        // free-run at one tick per cycle, so the walk is the hottest loop in
+        // the machine; the fast path is what makes it affordable.
+        // ps1_docs/system/timers.md
+        u32 distance_to_target = (u32)((channel->target - channel->counter) & 0xFFFF);
+        bool compare_in_window = distance_to_target != 0 && distance_to_target <= ticks;
+        bool overflow_in_window = (u32)channel->counter + ticks >= 0xFFFF;
+        if (ticks < 0x10000 && !compare_in_window && !overflow_in_window) {
+            channel->counter = (u16)(channel->counter + ticks);
+        } else {
+            for (u32 tick = 0; tick < ticks; tick++) {
+                timer_tick(channel);
+            }
         }
         if (gated && (i == 0 || i == 1) && gatm == 1 && sync_events != 0) {
             channel->counter = 0;
