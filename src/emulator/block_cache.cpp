@@ -285,6 +285,9 @@ static void decode_cached_op(Bus* bus, u32 pc, u32 inst, CachedOp* op, bool* con
             op->flags |= BLOCK_OP_CAN_FAULT;
             if (f.rs == 0 || f.rs == 2) {
                 set_writes(op, f.rt);
+                // A GTE register read has the same load-delay behavior as an
+                // integer load.
+                op->flags |= BLOCK_OP_LOADS;
             }
             if (f.rs >= 16) {
                 op->aux =

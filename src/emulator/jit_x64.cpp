@@ -8,10 +8,9 @@
 #include <cstdint>
 #include <print>
 
-// Phase-1 backend: compile a CachedBlock into a sequence of calls to the
-// interpreter's per-op helper. This proves the block ABI, stack alignment, and
-// state commit before phases 2 and 3 inline the hot operations.
 namespace {
+
+namespace x86 = asmjit::x86;
 
 asmjit::JitRuntime& jit_runtime() {
     // Keep a writable alias for the fastmem change's patch slots.
@@ -24,68 +23,282 @@ asmjit::JitRuntime& jit_runtime() {
     return runtime;
 }
 
-void emit_block(asmjit::x86::Assembler& a, CachedBlock const* block) {
+bool can_inline(BlockOp op) {
+    switch (op) {
+    case BlockOp::Nop:
+    case BlockOp::Sll:
+    case BlockOp::Srl:
+    case BlockOp::Sra:
+    case BlockOp::Sllv:
+    case BlockOp::Srlv:
+    case BlockOp::Srav:
+    case BlockOp::Addu:
+    case BlockOp::Subu:
+    case BlockOp::Addiu:
+    case BlockOp::And:
+    case BlockOp::Or:
+    case BlockOp::Xor:
+    case BlockOp::Nor:
+    case BlockOp::Slt:
+    case BlockOp::Sltu:
+    case BlockOp::Slti:
+    case BlockOp::Sltiu:
+    case BlockOp::Andi:
+    case BlockOp::Ori:
+    case BlockOp::Xori:
+    case BlockOp::Lui:
+        return true;
+    default:
+        return false;
+    }
+}
+
+void store_gpr(x86::Assembler& a, u32 reg) {
+    if (reg != 0) {
+        a.mov(x86::dword_ptr(x86::rbx, reg * 4), x86::eax);
+    }
+}
+
+void store_imm_gpr(x86::Assembler& a, u32 reg, u32 value) {
+    if (reg != 0) {
+        a.mov(x86::dword_ptr(x86::rbx, reg * 4), asmjit::imm(value));
+    }
+}
+
+// The interpreter's per-op bookkeeping. `pc` is the address of this op;
+// `Cpu::pc` follows `next_pc` so a branch delay slot carries the branch target
+// rather than the sequential address.
+void emit_common(x86::Assembler& a, CachedOp const* op, u32 pc) {
+    a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, current_pc)), asmjit::imm(pc));
+    a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, exception_taken)), asmjit::imm(0));
+    a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(0));
+    a.mov(x86::eax, x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)));
+    a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, pc)), x86::eax);
+    a.add(x86::eax, 4);
+    a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), x86::eax);
+    a.add(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)),
+          asmjit::imm((u64)op->fetch_cycles));
+}
+
+void emit_inline(x86::Assembler& a, CachedOp const* op, u32 pc) {
+    emit_common(a, op, pc);
+
+    switch ((BlockOp)op->id) {
+    case BlockOp::Nop:
+        break;
+    case BlockOp::Sll:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        a.shl(x86::eax, asmjit::imm(op->sa));
+        store_gpr(a, op->rd);
+        break;
+    case BlockOp::Srl:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        a.shr(x86::eax, asmjit::imm(op->sa));
+        store_gpr(a, op->rd);
+        break;
+    case BlockOp::Sra:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        a.sar(x86::eax, asmjit::imm(op->sa));
+        store_gpr(a, op->rd);
+        break;
+    case BlockOp::Sllv:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        a.mov(x86::ecx, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.shl(x86::eax, x86::cl);
+        store_gpr(a, op->rd);
+        break;
+    case BlockOp::Srlv:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        a.mov(x86::ecx, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.shr(x86::eax, x86::cl);
+        store_gpr(a, op->rd);
+        break;
+    case BlockOp::Srav:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        a.mov(x86::ecx, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.sar(x86::eax, x86::cl);
+        store_gpr(a, op->rd);
+        break;
+    case BlockOp::Addu:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.add(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        store_gpr(a, op->rd);
+        break;
+    case BlockOp::Subu:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.sub(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        store_gpr(a, op->rd);
+        break;
+    case BlockOp::Addiu:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.add(x86::eax, asmjit::imm(op->aux));
+        store_gpr(a, op->rt);
+        break;
+    case BlockOp::And:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.and_(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        store_gpr(a, op->rd);
+        break;
+    case BlockOp::Or:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.or_(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        store_gpr(a, op->rd);
+        break;
+    case BlockOp::Xor:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.xor_(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        store_gpr(a, op->rd);
+        break;
+    case BlockOp::Nor:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.or_(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        a.not_(x86::eax);
+        store_gpr(a, op->rd);
+        break;
+    case BlockOp::Slt:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.cmp(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        a.setl(x86::al);
+        a.movzx(x86::eax, x86::al);
+        store_gpr(a, op->rd);
+        break;
+    case BlockOp::Sltu:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.cmp(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        a.setb(x86::al);
+        a.movzx(x86::eax, x86::al);
+        store_gpr(a, op->rd);
+        break;
+    case BlockOp::Slti:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.cmp(x86::eax, asmjit::imm(op->aux));
+        a.setl(x86::al);
+        a.movzx(x86::eax, x86::al);
+        store_gpr(a, op->rt);
+        break;
+    case BlockOp::Sltiu:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.cmp(x86::eax, asmjit::imm(op->aux));
+        a.setb(x86::al);
+        a.movzx(x86::eax, x86::al);
+        store_gpr(a, op->rt);
+        break;
+    case BlockOp::Andi:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.and_(x86::eax, asmjit::imm(op->aux));
+        store_gpr(a, op->rt);
+        break;
+    case BlockOp::Ori:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.or_(x86::eax, asmjit::imm(op->aux));
+        store_gpr(a, op->rt);
+        break;
+    case BlockOp::Xori:
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        a.xor_(x86::eax, asmjit::imm(op->aux));
+        store_gpr(a, op->rt);
+        break;
+    case BlockOp::Lui:
+        store_imm_gpr(a, op->rt, op->aux << 16);
+        break;
+    default:
+        NOTREACHED();
+        break;
+    }
+}
+
+void emit_helper_call(x86::Assembler& a, u32 index) {
+#if defined(_WIN32)
+    a.mov(x86::rcx, x86::rbx);
+    a.mov(x86::rdx, x86::rbp);
+    a.mov(x86::r8, x86::r14);
+    a.mov(x86::r9d, asmjit::imm(index));
+#else
+    a.mov(x86::rdi, x86::rbx);
+    a.mov(x86::rsi, x86::rbp);
+    a.mov(x86::rdx, x86::r14);
+    a.mov(x86::ecx, asmjit::imm(index));
+#endif
+    a.mov(x86::rax, asmjit::imm((uint64_t)(uintptr_t)&cpu_jit_step_op));
+    a.call(x86::rax);
+}
+
+void emit_block(x86::Assembler& a, CachedBlock const* block) {
     asmjit::Label epilogue = a.new_label();
 
-    a.push(asmjit::x86::rbx);
-    a.push(asmjit::x86::rbp);
-    a.push(asmjit::x86::r12);
-    a.push(asmjit::x86::r13);
-    a.push(asmjit::x86::r14);
-    a.push(asmjit::x86::r15);
+    a.push(x86::rbx);
+    a.push(x86::rbp);
+    a.push(x86::r12);
+    a.push(x86::r13);
+    a.push(x86::r14);
+    a.push(x86::r15);
 
 #if defined(_WIN32)
-    a.mov(asmjit::x86::rbx, asmjit::x86::rcx);
-    a.mov(asmjit::x86::rbp, asmjit::x86::rdx);
-    a.sub(asmjit::x86::rsp, 40); // 32-byte shadow space plus alignment
+    a.mov(x86::rbx, x86::rcx);
+    a.mov(x86::rbp, x86::rdx);
+    a.sub(x86::rsp, 40); // 32-byte shadow space plus alignment
 #else
-    a.mov(asmjit::x86::rbx, asmjit::x86::rdi);
-    a.mov(asmjit::x86::rbp, asmjit::x86::rsi);
-    a.sub(asmjit::x86::rsp, 8);
+    a.mov(x86::rbx, x86::rdi);
+    a.mov(x86::rbp, x86::rsi);
+    a.sub(x86::rsp, 8);
 #endif
 
-    a.mov(asmjit::x86::r13,
-          asmjit::x86::qword_ptr(asmjit::x86::rbx, offsetof(Cpu, cycles_total)));
-    a.mov(asmjit::x86::r14,
-          asmjit::imm((uint64_t)(uintptr_t)block));
+    a.mov(x86::r13, x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)));
+    a.mov(x86::r14, asmjit::imm((uint64_t)(uintptr_t)block));
 
     for (u32 i = 0; i < block->count; i++) {
-#if defined(_WIN32)
-        a.mov(asmjit::x86::rcx, asmjit::x86::rbx);
-        a.mov(asmjit::x86::rdx, asmjit::x86::rbp);
-        a.mov(asmjit::x86::r8, asmjit::x86::r14);
-        a.mov(asmjit::x86::r9d, asmjit::imm(i));
-#else
-        a.mov(asmjit::x86::rdi, asmjit::x86::rbx);
-        a.mov(asmjit::x86::rsi, asmjit::x86::rbp);
-        a.mov(asmjit::x86::rdx, asmjit::x86::r14);
-        a.mov(asmjit::x86::ecx, asmjit::imm(i));
-#endif
-        a.mov(asmjit::x86::rax,
-              asmjit::imm((uint64_t)(uintptr_t)&cpu_jit_step_op));
-        a.call(asmjit::x86::rax);
-        a.test(asmjit::x86::al, asmjit::x86::al);
-        a.jnz(epilogue);
+        CachedOp const* op = &block->ops[i];
+        u32 pc = block->pc + 4 * i;
+
+        bool prev_delayed_load = false;
+        if (i > 0) {
+            CachedOp const* prev = &block->ops[i - 1];
+            prev_delayed_load =
+                (prev->flags & BLOCK_OP_LOADS) != 0 && prev->load_mode == BLOCK_LOAD_DELAYED;
+        }
+        bool inlinable = can_inline((BlockOp)op->id) && !prev_delayed_load;
+
+        if (i == 0 && inlinable) {
+            // The first op may have to commit a load left pending by the
+            // previous block. Keep the helper as the cold path.
+            asmjit::Label fallback = a.new_label();
+            asmjit::Label done = a.new_label();
+            a.cmp(x86::byte_ptr(x86::rbx,
+                                offsetof(Cpu, pending_load) + offsetof(PendingLoad, valid)),
+                  asmjit::imm(0));
+            a.jne(fallback);
+            emit_inline(a, op, pc);
+            a.jmp(done);
+            a.bind(fallback);
+            emit_helper_call(a, i);
+            a.test(x86::al, x86::al);
+            a.jnz(epilogue);
+            a.bind(done);
+        } else if (inlinable) {
+            emit_inline(a, op, pc);
+        } else {
+            emit_helper_call(a, i);
+            a.test(x86::al, x86::al);
+            a.jnz(epilogue);
+        }
     }
 
     a.bind(epilogue);
-    a.mov(asmjit::x86::byte_ptr(asmjit::x86::rbx, offsetof(Cpu, in_delay_slot)),
-          asmjit::imm(0));
-    a.mov(asmjit::x86::rax,
-          asmjit::x86::qword_ptr(asmjit::x86::rbx, offsetof(Cpu, cycles_total)));
-    a.sub(asmjit::x86::rax, asmjit::x86::r13);
+    a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, in_delay_slot)), asmjit::imm(0));
+    a.mov(x86::rax, x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)));
+    a.sub(x86::rax, x86::r13);
 
 #if defined(_WIN32)
-    a.add(asmjit::x86::rsp, 40);
+    a.add(x86::rsp, 40);
 #else
-    a.add(asmjit::x86::rsp, 8);
+    a.add(x86::rsp, 8);
 #endif
-    a.pop(asmjit::x86::r15);
-    a.pop(asmjit::x86::r14);
-    a.pop(asmjit::x86::r13);
-    a.pop(asmjit::x86::r12);
-    a.pop(asmjit::x86::rbp);
-    a.pop(asmjit::x86::rbx);
+    a.pop(x86::r15);
+    a.pop(x86::r14);
+    a.pop(x86::r13);
+    a.pop(x86::r12);
+    a.pop(x86::rbp);
+    a.pop(x86::rbx);
     a.ret();
 }
 
@@ -93,6 +306,7 @@ void emit_block(asmjit::x86::Assembler& a, CachedBlock const* block) {
 
 static void* jit_compile(void*, Bus*, CachedBlock* block) {
     asmjit::JitRuntime& runtime = jit_runtime();
+
     asmjit::CodeHolder code;
     asmjit::Error err = code.init(runtime.environment(), runtime.cpu_features());
     if (err != asmjit::Error::kOk) {
@@ -100,7 +314,7 @@ static void* jit_compile(void*, Bus*, CachedBlock* block) {
         return nullptr;
     }
 
-    asmjit::x86::Assembler a(&code);
+    x86::Assembler a(&code);
     emit_block(a, block);
     err = a.finalize();
     if (err != asmjit::Error::kOk) {
