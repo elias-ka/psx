@@ -4,7 +4,7 @@
 
 - [x] 1.1 Run `psx_bench --path both` and `--path nocache` on the documented ADDU workload and record the precise, scheduled, and nocache rates in `design.md`; verify the numbers are reproducible on the reference machine
 - [x] 1.2 Add `jit_entry`, `hot`, and `jit_state` to `CachedBlock` and a null `JitBackend` table to `CodeCache`; build `psx_core` and verify `ctest --test-dir out/build/x64-windows -R psx` passes with no behavior change
-- [ ] 1.3 Add asmjit through CPM in `externals/`, add `PSX_BUILD_JIT` and the `psx_jit` target with a no-op backend, and verify configure and build with the option on and off
+- [x] 1.3 Add asmjit through CPM in `externals/`, add `PSX_BUILD_JIT` and the `psx_jit` target with a no-op backend, and verify configure and build with the option on and off
 - [ ] 1.4 Add `--jit=off|on|auto` to the CLI and session options; verify `psx --help`, `psx_bench --help`, and the existing tests
 
 ## 2. Scaffold and differential harness

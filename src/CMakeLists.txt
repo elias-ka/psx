@@ -104,6 +104,17 @@ psx_set_compile_options(psx_core)
 # and platform headers so editing a device header does not rebuild every TU.
 target_precompile_headers(psx_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core/pch.h")
 
+# Optional host-code backend. Kept separate so psx_core and the unit tests do
+# not include asmjit headers or inherit its build flags.
+if(PSX_BUILD_JIT)
+    add_library(psx_jit STATIC
+        "emulator/jit.h"
+        "emulator/jit_x64.cpp"
+    )
+    target_link_libraries(psx_jit PUBLIC psx_core asmjit::asmjit)
+    psx_set_compile_options(psx_jit)
+endif()
+
 # Host layer: shared options and session, debug server and state, agent
 # protocol. No window; the frontends own SDL.
 add_library(psx_host STATIC
@@ -131,6 +142,9 @@ target_include_directories(psx_host PUBLIC
 target_include_directories(psx_host PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
 target_link_libraries(psx_host PUBLIC psx_core)
 psx_set_compile_options(psx_host)
+if(PSX_BUILD_JIT)
+    target_link_libraries(psx_host PUBLIC psx_jit)
+endif()
 
 # Manifest parsing and the PS-EXE test boot loop used by the ROM runners.
 add_library(psx_testing STATIC
@@ -226,6 +240,9 @@ add_executable(psx_bench
 
 target_link_libraries(psx_bench PRIVATE psx_core)
 psx_set_compile_options(psx_bench)
+if(PSX_BUILD_JIT)
+    target_link_libraries(psx_bench PRIVATE psx_jit)
+endif()
 
 add_executable(psx_test_gpu
     "tests/gpu_test_runner.cpp"

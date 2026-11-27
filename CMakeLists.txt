@@ -19,9 +19,10 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 include(CTest)
 
 option(PSX_BUILD_SDL "Build the SDL windowed application" ON)
+option(PSX_BUILD_JIT "Build the x86-64 R3000 JIT backend" ON)
 
 include(cmake/CompilerWarnings.cmake)
-if(PSX_BUILD_SDL)
+if(PSX_BUILD_SDL OR PSX_BUILD_JIT)
   include(cmake/CPM.cmake)
   add_subdirectory(externals)
 endif()
