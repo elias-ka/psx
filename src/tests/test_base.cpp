@@ -539,19 +539,22 @@ static void reset_cpu_for_program(Machine* machine, u32 pc) {
     gte_reset(&cpu->gte);
 }
 
+static bool cpu_state_same(Cpu const* a, Cpu const* b) {
+    return memcmp(a->gpr, b->gpr, sizeof(a->gpr)) == 0 &&
+           a->hi == b->hi && a->lo == b->lo &&
+           a->pc == b->pc && a->next_pc == b->next_pc &&
+           a->current_pc == b->current_pc && a->cycles_total == b->cycles_total &&
+           a->pending_load.valid == b->pending_load.valid &&
+           a->pending_load.reg == b->pending_load.reg &&
+           a->pending_load.value == b->pending_load.value &&
+           a->previous_load.valid == b->previous_load.valid &&
+           a->in_delay_slot == b->in_delay_slot && a->delay_next == b->delay_next &&
+           a->exception_taken == b->exception_taken &&
+           memcmp(a->cop0, b->cop0, sizeof(a->cop0)) == 0;
+}
+
 static void check_cpu_same(Cpu const* a, Cpu const* b, char const* message) {
-    check(memcmp(a->gpr, b->gpr, sizeof(a->gpr)) == 0, message);
-    check(a->hi == b->hi && a->lo == b->lo, message);
-    check(a->pc == b->pc && a->next_pc == b->next_pc && a->current_pc == b->current_pc, message);
-    check(a->cycles_total == b->cycles_total, message);
-    check(a->pending_load.valid == b->pending_load.valid &&
-              a->pending_load.reg == b->pending_load.reg &&
-              a->pending_load.value == b->pending_load.value,
-          message);
-    check(a->previous_load.valid == b->previous_load.valid, message);
-    check(a->in_delay_slot == b->in_delay_slot && a->delay_next == b->delay_next, message);
-    check(a->exception_taken == b->exception_taken, message);
-    check(memcmp(a->cop0, b->cop0, sizeof(a->cop0)) == 0, message);
+    check(cpu_state_same(a, b), message);
 }
 
 static void write_jump(Machine* machine, u32 at, u32 target) {
@@ -663,6 +666,26 @@ static void test_block_differential() {
 }
 
 #if PSX_ENABLE_JIT
+static void check_jit_block(Machine* machine, CachedBlock* block, u32 pc, char const* label) {
+    CodeCache* cache = &machine->cache;
+    if (cache->jit == nullptr) {
+        cache->jit = jit_create(machine->persistent);
+    }
+    check(cache->jit != nullptr, label);
+
+    void* entry = cache->jit->compile(cache->jit->ctx, &machine->bus, block);
+    check(entry != nullptr, label);
+
+    reset_cpu_for_program(machine, pc);
+    u32 jit_cycles = ((u32 (*)(Cpu*, Bus*))entry)(&machine->cpu, &machine->bus);
+    Cpu jit_cpu = machine->cpu;
+
+    reset_cpu_for_program(machine, pc);
+    u32 block_cycles = cpu_run_block(&machine->cpu, &machine->bus, block);
+    check(jit_cycles == block_cycles, label);
+    check_cpu_same(&jit_cpu, &machine->cpu, label);
+}
+
 static void test_jit_block_differential() {
     Arena* arena = arena_create(64 << 20);
     Machine* machine = machine_create(arena, MachineConfig{});
@@ -679,20 +702,7 @@ static void test_jit_block_differential() {
 
     CachedBlock* block = code_cache_lookup(cache, bus, pc, nullptr, 0);
     check(block != nullptr && block->count == 6, "jit differential block built");
-
-    cache->jit = jit_create(arena);
-    check(cache->jit != nullptr, "jit backend created");
-    void* entry = cache->jit->compile(cache->jit->ctx, bus, block);
-    check(entry != nullptr, "jit block compiled");
-
-    reset_cpu_for_program(machine, pc);
-    u32 jit_cycles = ((u32 (*)(Cpu*, Bus*))entry)(&machine->cpu, bus);
-    Cpu jit_cpu = machine->cpu;
-
-    reset_cpu_for_program(machine, pc);
-    u32 block_cycles = cpu_run_block(&machine->cpu, bus, block);
-    check(jit_cycles == block_cycles, "jit cycles match the block interpreter");
-    check_cpu_same(&jit_cpu, &machine->cpu, "jit block matches the block interpreter");
+    check_jit_block(machine, block, pc, "jit block matches the block interpreter");
 
     u32 load_pc = 0x00100100;
     bus_write32(bus, 0x00100080, 0xDEADBEEFu);
@@ -704,21 +714,33 @@ static void test_jit_block_differential() {
 
     CachedBlock* load_block = code_cache_lookup(cache, bus, load_pc, nullptr, 0);
     check(load_block != nullptr && load_block->count == 5, "jit load block built");
-    void* load_entry = cache->jit->compile(cache->jit->ctx, bus, load_block);
-    check(load_entry != nullptr, "jit load block compiled");
-
-    reset_cpu_for_program(machine, load_pc);
-    u32 load_jit_cycles = ((u32 (*)(Cpu*, Bus*))load_entry)(&machine->cpu, bus);
-    Cpu load_jit_cpu = machine->cpu;
-
-    reset_cpu_for_program(machine, load_pc);
-    u32 load_block_cycles = cpu_run_block(&machine->cpu, bus, load_block);
-    check(load_jit_cycles == load_block_cycles, "jit load cycles match the block interpreter");
-    check_cpu_same(&load_jit_cpu, &machine->cpu, "jit load block matches the block interpreter");
+    check_jit_block(machine, load_block, load_pc, "jit load block matches the block interpreter");
 
     arena_destroy(arena);
 }
 #endif
+
+static void test_cpu_state_differential() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+
+    Cpu expected = machine->cpu;
+    Cpu actual = machine->cpu;
+    check(cpu_state_same(&expected, &actual), "identical CPU snapshots compare equal");
+
+    actual.gpr[8] ^= 1;
+    check(!cpu_state_same(&expected, &actual), "differential detects a register divergence");
+
+    actual = expected;
+    actual.cycles_total++;
+    check(!cpu_state_same(&expected, &actual), "differential detects a cycle divergence");
+
+    actual = expected;
+    actual.cop0[COP0_CAUSE] ^= 1;
+    check(!cpu_state_same(&expected, &actual), "differential detects a COP0 divergence");
+
+    arena_destroy(arena);
+}
 
 static void test_load_delay_modes() {
     Arena* arena = arena_create(64 << 20);
@@ -4318,6 +4340,7 @@ int main() {
 #if PSX_ENABLE_JIT
     test_jit_block_differential();
 #endif
+    test_cpu_state_differential();
     test_load_delay_modes();
     test_block_entry_interrupt_epc();
     test_block_flush();
