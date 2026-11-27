@@ -130,7 +130,6 @@ SessionResult session_run(SessionConfig const& config) {
     Machine* machine = config.machine;
     DebugServer* debug = config.debug;
     HostFrontend const& host = config.host;
-    bool use_precise = config.precise || debug != nullptr;
 
     Tty tty{};
     SideloadState sideload{config.exe_data, config.sideload_pending};
@@ -150,16 +149,28 @@ SessionResult session_run(SessionConfig const& config) {
         }
 
         u64 frame_start = host.now_ns ? host.now_ns(host.ctx) : 0;
+
+        // A listener with nothing attached costs one socket poll per field
+        // instead of one per instruction. The precise path and the
+        // per-instruction hooks only engage while a client is attached, so
+        // `--debug-json` can stay open for a whole session without changing
+        // emulation speed, which is what makes attaching to a hang practical.
+        if (debug && !debug_server_has_client(debug)) {
+            (void)debug_server_should_step(debug);
+        }
+
         for (;;) {
             if (host.should_continue && !host.should_continue(host.ctx)) {
                 return {true, fields};
             }
-            if (debug && !debug_server_should_step(debug)) {
+            bool attached = debug != nullptr && debug_server_has_client(debug);
+            bool use_precise = config.precise || attached;
+            if (debug && use_precise && !debug_server_should_step(debug)) {
                 continue;
             }
             u64 cycles = use_precise ? machine_step(machine)
                                      : machine_run(machine, 4'000'000, host.stop_on_frame);
-            if (debug) {
+            if (debug && attached) {
                 debug_server_after_step(debug);
             }
             tty_poll_bios(&tty, &machine->cpu);
