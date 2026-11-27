@@ -24,7 +24,7 @@ static void print_help(char const* program, bool app) {
         std::println("  --audio-stats  print host audio queue health when the window closes");
         std::println("  --scale N      window scale: 0 = largest whole multiple that fits, "
                      "1-8 explicit (default 0)");
-        std::println("  --filter MODE  texture filtering: bilinear (default) or nearest");
+        std::println("  --filter MODE  texture filtering: nearest (default) or bilinear");
     } else {
         std::println("Usage: {} [--precise] [--no-cache] [--paranoid] [--trace-cd] "
                      "[--trace-gpu PATH] [--tag-dump PATH] [--trace-field N] "
