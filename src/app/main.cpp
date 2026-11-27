@@ -96,6 +96,7 @@ int main(int argc, char** argv) {
     }
     host_input.frontend = frontend;
     frontend_audio_stats_enable(frontend, options.audio_stats);
+    frontend_stats_enable(frontend, options.stats);
     u64 emulation_start = frontend_now_ns();
 
     // With a playback device the SPU follows the device's queue instead of the

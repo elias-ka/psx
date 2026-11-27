@@ -22,6 +22,7 @@ static void print_help(char const* program, bool app) {
                      program);
         std::println("  --no-audio     run without opening an audio device");
         std::println("  --audio-stats  print host audio queue health when the window closes");
+        std::println("  --stats        show frame rate, ms/frame, and audio queue depth in the title");
         std::println("  --scale N      window scale: 0 = largest whole multiple that fits, "
                      "1-8 explicit (default 0)");
         std::println("  --filter MODE  texture filtering: nearest (default) or bilinear");
@@ -67,6 +68,8 @@ int options_parse(int argc, char** argv, FrontendKind frontend, Options* options
             options->no_audio = true;
         } else if (arg == "--audio-stats" && app) {
             options->audio_stats = true;
+        } else if (arg == "--stats" && app) {
+            options->stats = true;
         } else if (arg == "--precise") {
             options->precise = true;
         } else if (arg == "--no-cache") {

@@ -35,6 +35,15 @@ struct Frontend {
     SDL_AtomicInt running;
     SDL_AtomicInt failed;
 
+    // Optional frame-o-meter (`--stats`). The emulation thread counts published
+    // frames; the presenting thread turns the count into a rate and shows it in
+    // the window title, so a slow scene reports a number instead of a feeling.
+    bool stats;
+    Str base_title;
+    SDL_AtomicInt stats_frames;
+    u64 stats_last_ns;
+    u32 stats_last_frames;
+
     // Queue health for `--audio-stats`. Zero-filled until the device opens.
     u32 audio_min_queued;
     u32 audio_max_queued;
@@ -159,6 +168,12 @@ void frontend_audio_stats_enable(Frontend* frontend, bool enabled) {
     }
 }
 
+void frontend_stats_enable(Frontend* frontend, bool enabled) {
+    if (frontend) {
+        frontend->stats = enabled;
+    }
+}
+
 static void frontend_audio_open(Frontend* frontend, SpuAudioSink* sink) {
     SDL_AudioSpec spec{};
     spec.format = SDL_AUDIO_S16;
@@ -252,6 +267,8 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, Str title, Sp
 
     Frontend* frontend = push_struct(arena, Frontend);
     frontend->gpu = gpu;
+    frontend->base_title = window_title;
+    SDL_SetAtomicInt(&frontend->stats_frames, 0);
     frontend->rgba = push_array(arena, u32, GPU_VRAM_PIXELS);
     frontend->frame = push_array(arena, u32, GPU_VRAM_PIXELS);
     SDL_SetAtomicInt(&frontend->pad_buttons, (int)PAD_BUTTONS_RELEASED);
@@ -407,6 +424,8 @@ void frontend_capture(Frontend* frontend) {
     SDL_SetAtomicInt(&frontend->has_frame, 1);
     SDL_UnlockMutex(frontend->frame_mutex);
 
+    SDL_AddAtomicInt(&frontend->stats_frames, 1);
+
     // One wake is enough: the presenter always takes the newest frame.
     if (SDL_GetAtomicInt(&frontend->frame_event_pending) == 0) {
         SDL_SetAtomicInt(&frontend->frame_event_pending, 1);
@@ -416,6 +435,39 @@ void frontend_capture(Frontend* frontend) {
             SDL_SetAtomicInt(&frontend->frame_event_pending, 0);
         }
     }
+}
+
+// Turns the published-frame counter into a rate for the window title. Runs on
+// the presenting thread a couple of times a second, so the arithmetic and the
+// window call stay off the emulation path.
+static void frontend_stats_tick(Frontend* frontend) {
+    if (!frontend->stats) {
+        return;
+    }
+    u64 now = (u64)SDL_GetTicksNS();
+    if (frontend->stats_last_ns == 0) {
+        frontend->stats_last_ns = now;
+        frontend->stats_last_frames = (u32)SDL_GetAtomicInt(&frontend->stats_frames);
+        return;
+    }
+    u64 elapsed_ns = now - frontend->stats_last_ns;
+    if (elapsed_ns < 500'000'000u) {
+        return;
+    }
+    u32 frames = (u32)SDL_GetAtomicInt(&frontend->stats_frames);
+    u32 delta = frames - frontend->stats_last_frames;
+    f64 seconds = (f64)elapsed_ns / 1e9;
+    f64 fps = (f64)delta / seconds;
+    f64 ms = delta ? seconds * 1000.0 / (f64)delta : 0.0;
+    f64 audio_ms = (f64)frontend_audio_queued(frontend) * 1000.0 / (f64)FRONTEND_AUDIO_RATE;
+
+    char title[256];
+    std::snprintf(title, sizeof(title), "%.*s | %.1f fps  %.1f ms/frame  audio %.0f ms",
+                  (int)frontend->base_title.len, frontend->base_title.data, fps, ms, audio_ms);
+    SDL_SetWindowTitle(frontend->window, title);
+
+    frontend->stats_last_ns = now;
+    frontend->stats_last_frames = frames;
 }
 
 bool frontend_present(Frontend* frontend) {
@@ -476,6 +528,7 @@ bool frontend_present(Frontend* frontend) {
     SDL_RenderClear(frontend->renderer);
     SDL_RenderTexture(frontend->renderer, frontend->texture, &src_rect, nullptr);
     SDL_RenderPresent(frontend->renderer);
+    frontend_stats_tick(frontend);
     return true;
 }
 

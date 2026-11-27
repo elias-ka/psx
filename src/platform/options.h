@@ -16,6 +16,8 @@ struct Options {
     u32 scale = 0; // 0 = largest whole multiple that fits the desktop
     bool no_audio = false;
     bool audio_stats = false;
+    // Window-title frame readout: fields/s, per-frame time, audio cushion.
+    bool stats = false;
     bool precise = false;
     bool no_cache = false;
     bool paranoid = false;

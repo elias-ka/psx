@@ -68,3 +68,7 @@ u32 frontend_audio_wanted(Frontend* frontend);
 
 // Enables the queue-health summary printed when the frontend closes.
 void frontend_audio_stats_enable(Frontend* frontend, bool enabled);
+
+// Shows the frame rate, per-frame time, and audio queue depth in the window
+// title. Off by default; the readout is a diagnostic, not a normal HUD.
+void frontend_stats_enable(Frontend* frontend, bool enabled);
