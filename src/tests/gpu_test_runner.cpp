@@ -1,12 +1,17 @@
 #include "base.h"
 #include "color.h"
 #include "gpu.h"
+#include "jit_mode.h"
 #include "machine.h"
 #include "parse.h"
 #include "runner.h"
 #include "sideload.h"
 #include "str_format.h"
 #include "test_harness.h"
+
+#if PSX_ENABLE_JIT
+#include "jit.h"
+#endif
 
 // Reference images are decoded at most once per test; stb's allocator is kept
 // out of the emulator core.
@@ -44,6 +49,7 @@ struct Options {
     u32 region_h = 0;
     Str dump_dir;
     NameList names;
+    JitMode jit = JitMode::Off;
 };
 
 struct CompareResult {
@@ -61,7 +67,7 @@ inline constexpr u32 COVERAGE_NOISE_PERCENT = 10; // 0.1%
 
 static void usage(char const* program) {
     std::println("Usage: {} [--manifest <path>] [--budget <cycles>] [--region x,y,w,h] "
-                 "[--dump <dir>] [test...]",
+                 "[--dump <dir>] [--jit off|on|auto] [test...]",
                  program);
 }
 
@@ -155,6 +161,22 @@ static int parse_args(int argc, char** argv, Options* options) {
                 return -1;
             }
             options->dump_dir = str_from_cstr(argv[++i]);
+        } else if (arg == "--jit") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--jit requires a mode (off, on, or auto)");
+                return -1;
+            }
+            std::string_view mode = argv[++i];
+            if (mode == "off") {
+                options->jit = JitMode::Off;
+            } else if (mode == "on") {
+                options->jit = JitMode::On;
+            } else if (mode == "auto") {
+                options->jit = JitMode::Auto;
+            } else {
+                std::println(stderr, "invalid --jit mode, expected off, on, or auto");
+                return -1;
+            }
         } else if (arg.starts_with("--")) {
             std::println(stderr, "unknown option: {}", arg);
             usage(argv[0]);
@@ -408,6 +430,23 @@ int main(int argc, char** argv) {
 
     Str base = path_dir(options.manifest_path);
     Machine* machine = machine_create(persistent, MachineConfig{});
+
+    if (options.jit != JitMode::Off) {
+#if PSX_ENABLE_JIT
+        if (!jit_host_supported()) {
+            std::println(stderr, "JIT is not available on this host");
+            return 1;
+        }
+        machine->cache.jit = jit_create(persistent);
+        if (machine->cache.jit == nullptr) {
+            std::println(stderr, "could not create the JIT backend");
+            return 1;
+        }
+#else
+        std::println(stderr, "this build has no JIT backend");
+        return 1;
+#endif
+    }
 
     iz ran = 0;
     iz passed = 0;

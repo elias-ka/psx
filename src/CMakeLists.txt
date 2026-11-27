@@ -263,6 +263,10 @@ add_executable(psx_test_gpu
 target_link_libraries(psx_test_gpu PRIVATE psx_testing)
 target_include_directories(psx_test_gpu SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
 psx_set_compile_options(psx_test_gpu)
+if(PSX_BUILD_JIT)
+    target_link_libraries(psx_test_gpu PRIVATE psx_jit)
+    target_compile_definitions(psx_test_gpu PRIVATE PSX_ENABLE_JIT=1)
+endif()
 
 add_executable(psx_test_spu
     "tests/spu_test_runner.cpp"
@@ -270,6 +274,10 @@ add_executable(psx_test_spu
 
 target_link_libraries(psx_test_spu PRIVATE psx_testing)
 psx_set_compile_options(psx_test_spu)
+if(PSX_BUILD_JIT)
+    target_link_libraries(psx_test_spu PRIVATE psx_jit)
+    target_compile_definitions(psx_test_spu PRIVATE PSX_ENABLE_JIT=1)
+endif()
 
 if(BUILD_TESTING)
     add_test(NAME psx_test_cpu_help COMMAND psx_test_cpu --help)

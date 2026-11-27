@@ -3,6 +3,7 @@
 // tests need no host audio hardware and stay deterministic.
 
 #include "base.h"
+#include "jit_mode.h"
 #include "machine.h"
 #include "parse.h"
 #include "runner.h"
@@ -11,6 +12,10 @@
 #include "str_format.h"
 #include "test_harness.h"
 #include "tty.h"
+
+#if PSX_ENABLE_JIT
+#include "jit.h"
+#endif
 
 #include <cmath>
 #include <cstdio>
@@ -200,7 +205,7 @@ bool dump_wav(Arena* arena, Str dir, Str name, Capture const* capture) {
 
 void usage(char const* program) {
     std::println("Usage: {} --bios <path> [--manifest <path>] [--budget <cycles>] "
-                 "[--dump-wav <dir>] [test...]",
+                 "[--dump-wav <dir>] [--jit off|on|auto] [test...]",
                  program);
     std::println("  --bios PATH       BIOS image used to boot the test PS-EXEs");
     std::println("  --manifest PATH   audio manifest (default roms/tests/spu_audio_tests.txt)");
@@ -216,6 +221,7 @@ struct Options {
     char const* dump_dir = nullptr;
     u32 budget = SIDELOAD_BOOT_BUDGET;
     bool host_clock = false;
+    JitMode jit = JitMode::Off;
     NameList names;
 };
 
@@ -376,6 +382,22 @@ int main(int argc, char** argv) {
             options.dump_dir = argv[++i];
         } else if (arg == "--host-clock") {
             options.host_clock = true;
+        } else if (arg == "--jit") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--jit requires a mode (off, on, or auto)");
+                return 1;
+            }
+            std::string_view mode = argv[++i];
+            if (mode == "off") {
+                options.jit = JitMode::Off;
+            } else if (mode == "on") {
+                options.jit = JitMode::On;
+            } else if (mode == "auto") {
+                options.jit = JitMode::Auto;
+            } else {
+                std::println(stderr, "invalid --jit mode, expected off, on, or auto");
+                return 1;
+            }
         } else if (arg == "--help" || arg == "-h") {
             usage(argv[0]);
             return 0;
@@ -421,6 +443,23 @@ int main(int argc, char** argv) {
     config.bios_len = bios_data.len;
     config.audio_sink = &sink;
     Machine* machine = machine_create(persistent, config);
+
+    if (options.jit != JitMode::Off) {
+#if PSX_ENABLE_JIT
+        if (!jit_host_supported()) {
+            std::println(stderr, "JIT is not available on this host");
+            return 1;
+        }
+        machine->cache.jit = jit_create(persistent);
+        if (machine->cache.jit == nullptr) {
+            std::println(stderr, "could not create the JIT backend");
+            return 1;
+        }
+#else
+        std::println(stderr, "this build has no JIT backend");
+        return 1;
+#endif
+    }
 
     Str manifest_data;
     if (!file_read(persistent, str_from_cstr(options.manifest), &manifest_data)) {

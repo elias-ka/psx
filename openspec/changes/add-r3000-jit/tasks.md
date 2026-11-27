@@ -29,7 +29,7 @@
 - [x] 4.2 Route non-RAM, misaligned, and faulting accesses to the existing C helpers; verify the PeterLemon LOADSTORE test and the CPU suites
 - [x] 4.3 Match fetch, data, and slow-path cycle accounting; verify cycle totals in the differential suite
 - [x] 4.4 Implement `BLOCK_LOAD_IMMEDIATE`, `BLOCK_LOAD_DELAYED`, and `BLOCK_LOAD_CANCEL`, including the `LWL` and `LWR` merge bases; verify the load-delay differential scenarios
-- [ ] 4.5 Run `ctest --test-dir out/build/x64-windows -R psx --output-on-failure` with `--jit=on` and verify the CPU, GPU, and SPU suites pass
+- [x] 4.5 Run `ctest --test-dir out/build/x64-windows -R psx --output-on-failure` with `--jit=on` and verify the CPU, GPU, and SPU suites pass
 
 ## 5. Hot tier, chaining, and benchmark
 
