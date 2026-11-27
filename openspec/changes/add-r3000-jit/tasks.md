@@ -34,11 +34,11 @@
 ## 5. Hot tier, chaining, and benchmark
 
 - [x] 5.1 Add the hot counter and compile threshold; verify cold blocks use `cpu_run_block` and hot blocks enter the JIT
-- [ ] 5.2 Add block chaining with inline IRQ and deadline checks; verify the watch-PC, interrupt, and device-boundary tests and a boot to the BIOS shell with `psx --bios roms/SCPH1001.BIN`
-- [ ] 5.3 Retire the code arena on `code_generation` changes at a block boundary; verify flush, reset, mapping, and host-load tests execute no stale code
-- [ ] 5.4 Benchmark JIT versus block interpreter on ADDU and, manually when available, a game profile; record rates and compile counts, and verify the command is reproducible and not a CI timing gate
-- [ ] 5.5 Update `src/THIRD_PARTY_NOTICES.md` and the CLI help for asmjit and `--jit`; verify the documented commands run as written
-- [ ] 5.6 Optionally add a block-local register cache only if the phase-4 profile shows a memory-dependency bottleneck; verify the differential suite and all ROM suites
+- [x] 5.2 Add block chaining with inline IRQ and deadline checks; verify the watch-PC, interrupt, and device-boundary tests and a boot to the BIOS shell with `psx roms/SCPH1001.BIN --jit on`
+- [x] 5.3 Retire the code arena on `code_generation` changes at a block boundary; verify flush, reset, mapping, and host-load tests execute no stale code
+- [x] 5.4 Benchmark JIT versus block interpreter on ADDU and, manually when available, a game profile; record rates and compile counts, and verify the command is reproducible and not a CI timing gate
+- [x] 5.5 Update `src/THIRD_PARTY_NOTICES.md` and the CLI help for asmjit and `--jit`; verify the documented commands run as written
+- [x] 5.6 Skip the optional block-local register cache: the benchmark is block-bound and no game profile shows a memory-dependency bottleneck; revisit with a game profile
 
 ## Workflow follow-up
 

@@ -222,6 +222,21 @@ The benchmark gains `--path jit` and `--path all`; it reports emulated cycles,
 wall seconds, and rates. Timing is reported, not asserted in CI, matching the
 existing benchmark contract.
 
+## Post-JIT benchmark
+
+`psx_bench --rom roms/tests/PeterLemon-PSX/CPUTest/CPU/ADDU/CPUADDU.exe --cycles
+50000000 --path all` on 2026-11-27, two warmed runs:
+
+| Run | Precise | Scheduled | JIT | Compiles | JIT / scheduled |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 16.3M | 48.4M | 94.1M | 500 | 1.94x |
+| 2 | 21.4M | 57.1M | 132.8M | 500 | 2.32x |
+
+The workload is a small block-bound ALU loop and the absolute rates are
+sensitive to host frequency. The JIT is consistently faster than the scheduled
+block interpreter after chaining; the game profile remains manual because the
+repository has no game image. The command is reported, not asserted in CI.
+
 ## Risks / Trade-offs
 
 - [Short blocks pay a fixed lookup/call/return cost] -> Add block chaining and
