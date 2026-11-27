@@ -14,7 +14,8 @@ static void print_help(char const* program, bool app) {
     if (app) {
         std::println("Usage: {} [--no-audio] [--audio-stats] [--scale N] "
                      "[--filter nearest|bilinear] [--precise] [--no-cache] [--paranoid] "
-                     "[--trace-cd] [--trace-gpu PATH] [--tag-dump PATH] [--trace-field N] "
+                     "[--jit MODE] [--trace-cd] [--trace-gpu PATH] [--tag-dump PATH] "
+                     "[--trace-field N] "
                      "[--trace-dev PATH] [--debug-server [ADDR:]PORT] "
                      "[--debug-json [ADDR:]PORT] [--debug-wait] [--break-at-entry] "
                      "[--cd PATH] [--card0 PATH] [--card1 PATH] [--exe PATH] "
@@ -27,8 +28,8 @@ static void print_help(char const* program, bool app) {
                      "1-8 explicit (default 0)");
         std::println("  --filter MODE  texture filtering: nearest (default) or bilinear");
     } else {
-        std::println("Usage: {} [--precise] [--no-cache] [--paranoid] [--trace-cd] "
-                     "[--trace-gpu PATH] [--tag-dump PATH] [--trace-field N] "
+        std::println("Usage: {} [--precise] [--no-cache] [--paranoid] [--jit MODE] "
+                     "[--trace-cd] [--trace-gpu PATH] [--tag-dump PATH] [--trace-field N] "
                      "[--trace-dev PATH] [--debug-server [ADDR:]PORT] "
                      "[--debug-json [ADDR:]PORT] [--debug-wait] [--break-at-entry] "
                      "[--cd PATH] [--card0 PATH] [--card1 PATH] [--exe PATH] "
@@ -38,6 +39,7 @@ static void print_help(char const* program, bool app) {
     std::println("  --precise      single-step instead of the scheduled block path");
     std::println("  --no-cache     scheduled path without the block cache");
     std::println("  --paranoid     verify cached block words on every entry");
+    std::println("  --jit MODE     host code generation: off, on, or auto (default auto)");
     std::println("  --cd PATH      mount a disc image (.cue, .bin, or .iso)");
     std::println("  --card0 PATH   load/save a 128 KiB memory-card image in port 1");
     std::println("  --card1 PATH   load/save a 128 KiB memory-card image in port 2");
@@ -76,6 +78,22 @@ int options_parse(int argc, char** argv, FrontendKind frontend, Options* options
             options->no_cache = true;
         } else if (arg == "--paranoid") {
             options->paranoid = true;
+        } else if (arg == "--jit") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--jit requires a mode (off, on, or auto)");
+                return -1;
+            }
+            std::string_view mode = argv[++i];
+            if (mode == "off") {
+                options->jit = JitMode::Off;
+            } else if (mode == "on") {
+                options->jit = JitMode::On;
+            } else if (mode == "auto") {
+                options->jit = JitMode::Auto;
+            } else {
+                std::println(stderr, "invalid --jit mode, expected off, on, or auto");
+                return -1;
+            }
         } else if (arg == "--trace-cd") {
             options->trace_cd = true;
         } else if (app && arg == "--filter") {

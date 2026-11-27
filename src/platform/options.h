@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base.h"
+#include "jit_mode.h"
 #include "region.h"
 
 // Parsed command-line options shared by the headless CLI and the windowed
@@ -21,6 +22,7 @@ struct Options {
     bool precise = false;
     bool no_cache = false;
     bool paranoid = false;
+    JitMode jit = JitMode::Auto;
     bool trace_cd = false;
     // Texture filtering is a presentation choice, not emulated GPU behavior.
     // Four-tap filtering inside the rasterizer costs about a third of the frame

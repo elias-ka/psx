@@ -58,6 +58,7 @@ add_library(psx_core STATIC
     "emulator/gte.cpp"
     "emulator/interrupts.h"
     "emulator/interrupts.cpp"
+    "emulator/jit_mode.h"
     "emulator/machine.h"
     "emulator/machine.cpp"
     "emulator/mdec.h"
@@ -144,6 +145,7 @@ target_link_libraries(psx_host PUBLIC psx_core)
 psx_set_compile_options(psx_host)
 if(PSX_BUILD_JIT)
     target_link_libraries(psx_host PUBLIC psx_jit)
+    target_compile_definitions(psx_host PUBLIC PSX_ENABLE_JIT=1)
 endif()
 
 # Manifest parsing and the PS-EXE test boot loop used by the ROM runners.
@@ -242,6 +244,7 @@ target_link_libraries(psx_bench PRIVATE psx_core)
 psx_set_compile_options(psx_bench)
 if(PSX_BUILD_JIT)
     target_link_libraries(psx_bench PRIVATE psx_jit)
+    target_compile_definitions(psx_bench PRIVATE PSX_ENABLE_JIT=1)
 endif()
 
 add_executable(psx_test_gpu

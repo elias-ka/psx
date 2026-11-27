@@ -7,6 +7,10 @@
 #include "session.h"
 #include "str_format.h"
 
+#if PSX_ENABLE_JIT
+#include "jit.h"
+#endif
+
 #include <cstdio>
 #include <print>
 
@@ -96,6 +100,21 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
     machine->gpu.filter_bilinear = options.bilinear_filter;
     machine->cache.enabled = !options.no_cache;
     machine->cache.paranoid = options.paranoid;
+
+#if PSX_ENABLE_JIT
+    bool jit_supported = jit_host_supported();
+    if (options.jit == JitMode::On && !jit_supported) {
+        std::println(stderr, "JIT is not available on this host; using the interpreter");
+    }
+    if (jit_supported && (options.jit == JitMode::On || options.jit == JitMode::Auto)) {
+        machine->cache.jit = jit_create(persistent);
+    }
+#else
+    if (options.jit == JitMode::On) {
+        std::println(stderr, "this build has no JIT backend; rebuild with PSX_BUILD_JIT=ON");
+        return false;
+    }
+#endif
 
     if (options.debug_server.len > 0) {
         DebugServerConfig debug_config{};

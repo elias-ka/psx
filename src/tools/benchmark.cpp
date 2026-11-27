@@ -1,4 +1,5 @@
 #include "base.h"
+#include "jit_mode.h"
 #include "machine.h"
 #include "parse.h"
 #include "sideload.h"
@@ -23,15 +24,18 @@ struct Options {
     Str rom = str_from_cstr("roms/tests/PeterLemon-PSX/CPUTest/CPU/ADDU/CPUADDU.exe");
     u64 cycles = 8'000'000;
     BenchPath path = BenchPath::Precise;
+    JitMode jit = JitMode::Auto;
     bool profile = false;
 };
 
 static void usage(char const* program) {
-    std::println("Usage: {} [--rom PATH] [--cycles N] [--path precise|scheduled|both] [--profile]",
+    std::println("Usage: {} [--rom PATH] [--cycles N] [--path precise|scheduled|both] "
+                 "[--jit off|on|auto] [--profile]",
                  program);
     std::println("  --rom PATH   self-contained PS-EXE workload");
     std::println("  --cycles N   emulated-cycle budget (default {})", 8'000'000);
     std::println("  --path MODE  precise, scheduled, both, or nocache (default precise)");
+    std::println("  --jit MODE   host code generation: off, on, or auto (default auto)");
     std::println("  --profile    report precise-path per-subsystem wall-time shares");
 }
 
@@ -70,6 +74,22 @@ static bool parse_options(int argc, char** argv, Options* options) {
             }
         } else if (arg == "--profile") {
             options->profile = true;
+        } else if (arg == "--jit") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--jit requires a mode (off, on, or auto)");
+                return false;
+            }
+            std::string_view mode = argv[++i];
+            if (mode == "off") {
+                options->jit = JitMode::Off;
+            } else if (mode == "on") {
+                options->jit = JitMode::On;
+            } else if (mode == "auto") {
+                options->jit = JitMode::Auto;
+            } else {
+                std::println(stderr, "invalid --jit mode, expected off, on, or auto");
+                return false;
+            }
         } else if (arg == "--help" || arg == "-h") {
             usage(argv[0]);
             return false;
