@@ -13,7 +13,7 @@
 - [x] 2.2 Implement the block prologue and epilogue, stack alignment, and the phase-1 body that calls the C handler for every op; verify one block matches `cpu_run_block` in a new differential test
 - [x] 2.3 Add the differential mode that runs JIT and block interpreter from identical snapshots and compares full `Cpu` state and cycles; verify it passes on the existing block tests and reports a divergence when a test block is deliberately altered
 - [x] 2.4 Add `psx_bench --path jit` and `--path all`; verify the report includes cycles, seconds, and rate for each path
-- [ ] 2.5 Run the PeterLemon manifest with `--jit=on` and verify 29/29 with no state or cycle divergence
+- [x] 2.5 Run the PeterLemon manifest with `--jit=on` and verify 29/29 with no state or cycle divergence
 
 ## 3. ALU and control flow
 

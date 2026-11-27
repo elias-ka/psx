@@ -1,10 +1,15 @@
 #include "gpu.h"
+#include "jit_mode.h"
 #include "machine.h"
 #include "parse.h"
 #include "runner.h"
 #include "sideload.h"
 #include "str_format.h"
 #include "test_harness.h"
+
+#if PSX_ENABLE_JIT
+#include "jit.h"
+#endif
 
 #include <cstdlib>
 #include <print>
@@ -95,6 +100,7 @@ int main(int argc, char** argv) {
     CommonOptions options{};
     options.manifest = "roms/tests/peterlemon_cpu_tests.txt";
     options.budget = 2'000'000;
+    JitMode jit = JitMode::Off;
 
     for (int i = 1; i < argc; i++) {
         std::string_view arg = argv[i];
@@ -109,8 +115,26 @@ int main(int argc, char** argv) {
                 std::println(stderr, "invalid --budget value, expected a non-negative integer");
                 return 1;
             }
+        } else if (arg == "--jit") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--jit requires a mode (off, on, or auto)");
+                return 1;
+            }
+            std::string_view mode = argv[++i];
+            if (mode == "off") {
+                jit = JitMode::Off;
+            } else if (mode == "on") {
+                jit = JitMode::On;
+            } else if (mode == "auto") {
+                jit = JitMode::Auto;
+            } else {
+                std::println(stderr, "invalid --jit mode, expected off, on, or auto");
+                return 1;
+            }
         } else if (arg == "--help" || arg == "-h") {
-            std::println("Usage: {} [--manifest <path>] [--budget <cycles>] [test...]", argv[0]);
+            std::println("Usage: {} [--manifest <path>] [--budget <cycles>] [--jit off|on|auto] "
+                         "[test...]",
+                         argv[0]);
             return 0;
         } else if (arg.starts_with("--")) {
             std::println(stderr, "unknown option: {}", arg);
@@ -142,6 +166,23 @@ int main(int argc, char** argv) {
 
     Str base = path_dir(str_from_cstr(options.manifest));
     Machine* machine = machine_create(persistent, MachineConfig{});
+
+    if (jit != JitMode::Off) {
+#if PSX_ENABLE_JIT
+        if (!jit_host_supported()) {
+            std::println(stderr, "JIT is not available on this host");
+            return 1;
+        }
+        machine->cache.jit = jit_create(persistent);
+        if (machine->cache.jit == nullptr) {
+            std::println(stderr, "could not create the JIT backend");
+            return 1;
+        }
+#else
+        std::println(stderr, "this build has no JIT backend");
+        return 1;
+#endif
+    }
 
     iz ran = 0;
     iz passed = 0;

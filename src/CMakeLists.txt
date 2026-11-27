@@ -235,6 +235,10 @@ add_executable(psx_test_peterlemon
 
 target_link_libraries(psx_test_peterlemon PRIVATE psx_testing)
 psx_set_compile_options(psx_test_peterlemon)
+if(PSX_BUILD_JIT)
+    target_link_libraries(psx_test_peterlemon PRIVATE psx_jit)
+    target_compile_definitions(psx_test_peterlemon PRIVATE PSX_ENABLE_JIT=1)
+endif()
 
 add_executable(psx_bench
     "tools/benchmark.cpp"
