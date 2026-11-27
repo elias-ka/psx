@@ -20,7 +20,7 @@
 - [x] 3.1 Lower shifts, ALU, logic, `lui`, and `slt`; verify the differential suite and `psx_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt`
 - [x] 3.2 Lower branches, jumps, `regimm`, and delay slots, including `jal`/`jalr` link ordering; verify the differential suite and the branch and delay-slot scenarios
 - [x] 3.3 Lower `r0` handling and `jalr` target-before-link; verify a dedicated differential block
-- [ ] 3.4 Run the JaCzekanski CPU/GTE manifest with `--jit=on` and verify it passes
+- [x] 3.4 Run the JaCzekanski CPU/GTE manifest with `--jit=on` and verify it passes
 - [ ] 3.5 Add JIT-on coverage for exception and delay-slot cases to the differential suite; verify `ctest -R psx`
 
 ## 4. Memory fast path

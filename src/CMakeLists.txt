@@ -228,6 +228,10 @@ add_executable(psx_test_cpu
 
 target_link_libraries(psx_test_cpu PRIVATE psx_testing)
 psx_set_compile_options(psx_test_cpu)
+if(PSX_BUILD_JIT)
+    target_link_libraries(psx_test_cpu PRIVATE psx_jit)
+    target_compile_definitions(psx_test_cpu PRIVATE PSX_ENABLE_JIT=1)
+endif()
 
 add_executable(psx_test_peterlemon
     "tests/peterlemon_runner.cpp"
