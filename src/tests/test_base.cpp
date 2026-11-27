@@ -208,6 +208,97 @@ static void test_machine_fastmem_fallback() {
     arena_destroy(arena);
 }
 
+static void test_guest_window_layout() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    GuestWindow* window = machine->bus.window;
+    if (window != nullptr) {
+        // ps1_docs/system/memorymap.md
+        check(guest_window_contains(window, 0x00000000u, 8 << 20), "window KUSEG RAM");
+        check(guest_window_contains(window, 0x80000000u, 8 << 20), "window KSEG0 RAM");
+        check(guest_window_contains(window, 0xA0000000u, 8 << 20), "window KSEG1 RAM");
+        check(guest_window_contains(window, BUS_BIOS_BASE, BUS_BIOS_SIZE), "window KUSEG BIOS");
+        check(guest_window_contains(window, 0x9FC00000u, BUS_BIOS_SIZE), "window KSEG0 BIOS");
+        check(guest_window_contains(window, 0xBFC00000u, BUS_BIOS_SIZE), "window KSEG1 BIOS");
+        check(guest_window_contains(window, 0x1F800000u, 0x1000), "window KUSEG scratch");
+        check(guest_window_contains(window, 0x9F800000u, 0x1000), "window KSEG0 scratch");
+
+        check(!guest_window_contains(window, 0x20000000u, 4), "window KUSEG hole 0x2000");
+        check(!guest_window_contains(window, 0x40000000u, 4), "window KUSEG hole 0x4000");
+        check(!guest_window_contains(window, 0x60000000u, 4), "window KUSEG hole 0x6000");
+        check(!guest_window_contains(window, 0xC0000000u, 4), "window KSEG2 guard");
+        check(!guest_window_contains(window, 0xBF800000u, 4), "window KSEG1 scratch guard");
+        check(!guest_window_contains(window, 0x1F801000u, 4), "window I/O guard");
+        check(!guest_window_contains(window, 0x1F802000u, 4), "window DEV8 guard");
+        check(!guest_window_contains(window, 0x1FA00000u, 4), "window EXP3 guard");
+        check(!guest_window_contains(window, 0x1F000000u, 4), "window EXP1 guard");
+
+        Bus* bus = &machine->bus;
+        bus->fault = false;
+        (void)bus_read32(bus, 0x20000000u);
+        check(bus->fault, "checked KUSEG hole faults");
+        bus->fault = false;
+        (void)bus_read32(bus, 0xC0000000u);
+        check(bus->fault, "checked KSEG2 faults");
+        bus->fault = false;
+        (void)bus_read32(bus, 0xBF800000u);
+        check(bus->fault, "checked KSEG1 scratch faults");
+        bus->fault = false;
+        (void)bus_read32(bus, 0x1F800400u);
+        check(bus->fault, "checked scratch tail faults");
+    }
+    arena_destroy(arena);
+}
+
+static void test_bus_fastmem_surface() {
+    Arena* arena = arena_create(64 << 20);
+
+    MachineConfig off_config{};
+    off_config.fastmem = false;
+    Machine* fallback = machine_create(arena, off_config);
+    check(bus_fastmem_base(&fallback->bus) == nullptr, "fallback has no fastmem base");
+    check(!bus_can_fastmem(&fallback->bus, 0x00100000u, 4, false),
+          "fallback rejects fastmem reads");
+
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    if (bus->fastmem_base != nullptr) {
+        check(bus_fastmem_base(bus) == bus->fastmem_base, "fastmem base accessor");
+        check(bus_can_fastmem(bus, 0x00100000u, 4, false), "fastmem KUSEG RAM read");
+        check(bus_can_fastmem(bus, 0x80100000u, 2, true), "fastmem KSEG0 RAM write");
+        check(bus_can_fastmem(bus, 0xA0100000u, 1, true), "fastmem KSEG1 RAM byte");
+        check(bus_can_fastmem(bus, BUS_BIOS_BASE, 4, false), "fastmem KUSEG BIOS read");
+        check(bus_can_fastmem(bus, 0x9FC00000u, 4, false), "fastmem KSEG0 BIOS read");
+        check(bus_can_fastmem(bus, 0xBFC00000u, 4, false), "fastmem KSEG1 BIOS read");
+
+        check(!bus_can_fastmem(bus, BUS_BIOS_BASE, 4, true), "fastmem rejects BIOS writes");
+        check(!bus_can_fastmem(bus, 0x1F800000u, 4, false), "fastmem rejects scratch");
+        check(!bus_can_fastmem(bus, 0x9F800000u, 4, false), "fastmem rejects KSEG0 scratch");
+        check(!bus_can_fastmem(bus, 0x20000000u, 4, false), "fastmem rejects KUSEG hole");
+        check(!bus_can_fastmem(bus, 0xC0000000u, 4, false), "fastmem rejects KSEG2");
+        check(!bus_can_fastmem(bus, 0x1F801000u, 4, false), "fastmem rejects I/O");
+        check(!bus_can_fastmem(bus, 0x00100002u, 4, false), "fastmem rejects misaligned");
+        check(!bus_can_fastmem(bus, 0x00100000u, 3, false), "fastmem rejects width 3");
+        check(!bus_can_fastmem(bus, BUS_RAM_MIRROR_SIZE, 4, false), "fastmem rejects past mirror");
+
+        bus_write_checked(bus, 0x00100000u, 0xA1B2C3D4u, 4);
+        check(bus_read_checked(bus, 0x00100000u, 4) == 0xA1B2C3D4u, "checked RAM round trip");
+        check(*(u32*)(bus->fastmem_base + 0x00100000u) == 0xA1B2C3D4u,
+              "checked writes reach the window");
+
+        u32 host_value = 0x55667788u;
+        mem_copy(bus->fastmem_base + 0x00100004u, &host_value, sizeof(host_value));
+        check(bus_read_checked(bus, 0xA0100004u, 4) == 0x55667788u,
+              "window writes reach the checked path");
+
+        bus->fault = false;
+        (void)bus_read_checked(bus, 0x00100000u, 3);
+        check(bus->fault, "checked access rejects width 3");
+    }
+
+    arena_destroy(arena);
+}
+
 static void test_machine_lifetime() {
     u32 before = guest_window_live_count();
     for (u32 i = 0; i < 16; i++) {
@@ -4705,6 +4796,8 @@ int main() {
     test_defer();
     test_path_stem();
     test_guest_window();
+    test_guest_window_layout();
+    test_bus_fastmem_surface();
     test_machine_fastmem_fallback();
     test_machine_lifetime();
     test_bus_cycles();

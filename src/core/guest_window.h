@@ -38,3 +38,32 @@ bool guest_window_map(GuestWindow* window, iz backing_offset, u32 guest_offset, 
 
 // Changes the protection of an already mapped view.
 bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size, bool writable);
+
+// True when every byte of the guest range is covered by a mapped view. Gaps
+// are guards in the reservation. ps1_docs/system/memorymap.md
+static inline bool guest_window_contains(GuestWindow const* window, u32 guest_offset, iz size) {
+    if (!window || size <= 0) {
+        return false;
+    }
+    iz end = (iz)guest_offset + size;
+    if (end > window->size) {
+        return false;
+    }
+    iz cursor = guest_offset;
+    while (cursor < end) {
+        bool found = false;
+        for (u32 i = 0; i < window->view_count; i++) {
+            GuestWindowView const& view = window->views[i];
+            iz view_end = (iz)view.guest_offset + view.size;
+            if (cursor >= view.guest_offset && cursor < view_end) {
+                cursor = view_end;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            return false;
+        }
+    }
+    return true;
+}

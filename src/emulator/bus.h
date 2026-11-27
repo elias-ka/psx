@@ -116,3 +116,15 @@ u32 bus_fetch32(Bus* bus, u32 addr);
 // True when the fetch address is a word-aligned main-RAM page (including the
 // RAM mirror). Cached instruction blocks are built only from these pages.
 bool bus_fetch_is_ram(Bus const* bus, u32 addr);
+
+// Guest-window accessors. `bus_can_fastmem` is true only when the window maps
+// the exact bytes and the checked path would not need a fault or device side
+// effect. RAM accepts reads and writes; BIOS accepts reads only; scratch, I/O,
+// KSEG2, the KUSEG hole, and misaligned accesses stay checked.
+u8* bus_fastmem_base(Bus const* bus);
+bool bus_can_fastmem(Bus const* bus, u32 addr, u32 width, bool write);
+
+// Checked access for the JIT's slow stubs. These never touch the window and
+// keep the existing LUT, region, and bus->fault behavior.
+u32 bus_read_checked(Bus* bus, u32 addr, u32 width);
+void bus_write_checked(Bus* bus, u32 addr, u32 value, u32 width);

@@ -395,6 +395,73 @@ bool bus_fetch_is_ram(Bus const* bus, u32 addr) {
     return value - begin >= 0x10000u;
 }
 
+u8* bus_fastmem_base(Bus const* bus) {
+    DCHECK(bus);
+    return bus->fastmem_base;
+}
+
+bool bus_can_fastmem(Bus const* bus, u32 addr, u32 width, bool write) {
+    DCHECK(bus);
+    if (!bus->window || !bus->fastmem_base) {
+        return false;
+    }
+    if (width != 1 && width != 2 && width != 4) {
+        return false;
+    }
+    if ((addr & (width - 1u)) != 0) {
+        return false;
+    }
+
+    u32 paddr = addr & 0x1FFFFFFFu;
+    if (paddr >= BUS_SCRATCH_BASE && paddr < BUS_SCRATCH_BASE + BUS_SCRATCH_SIZE) {
+        return false;
+    }
+    if (paddr < bus->ram_mirror_size) {
+        return guest_window_contains(bus->window, addr, width);
+    }
+
+    u32 bios_span =
+        bus->bios_mirror_enabled ? (BUS_BIOS_MIRROR_END - BUS_BIOS_BASE) : BUS_BIOS_SIZE;
+    if (paddr >= BUS_BIOS_BASE && paddr < BUS_BIOS_BASE + bios_span) {
+        if (write) {
+            return false;
+        }
+        return guest_window_contains(bus->window, addr, width);
+    }
+    return false;
+}
+
+u32 bus_read_checked(Bus* bus, u32 addr, u32 width) {
+    switch (width) {
+    case 1:
+        return bus_read8(bus, addr);
+    case 2:
+        return bus_read16(bus, addr);
+    case 4:
+        return bus_read32(bus, addr);
+    default:
+        bus->fault = true;
+        return 0;
+    }
+}
+
+void bus_write_checked(Bus* bus, u32 addr, u32 value, u32 width) {
+    switch (width) {
+    case 1:
+        bus_write8(bus, addr, value);
+        break;
+    case 2:
+        bus_write16(bus, addr, value);
+        break;
+    case 4:
+        bus_write32(bus, addr, value);
+        break;
+    default:
+        bus->fault = true;
+        break;
+    }
+}
+
 void bus_write8(Bus* bus, u32 addr, u32 value) { bus_write<1>(bus, addr, value); }
 void bus_write16(Bus* bus, u32 addr, u32 value) { bus_write<2>(bus, addr, value); }
 void bus_write32(Bus* bus, u32 addr, u32 value) { bus_write<4>(bus, addr, value); }
