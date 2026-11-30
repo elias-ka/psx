@@ -80,6 +80,11 @@ struct MachineProfile {
 };
 
 u64 machine_profile_now_ns();
+// Raw TSC ticks and their conversion rate. The execution-tier stats collect
+// ticks in the hot path and convert once at report time, avoiding a division
+// per block or instruction.
+u64 machine_profile_now_ticks();
+u64 machine_profile_tsc_hz();
 
 // Sample-clock source. `Cycle` derives frames from CPU cycles and is the
 // default for headless runs and tests. `Host` produces frames only when the

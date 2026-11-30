@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base.h"
+#include "execution_stats.h"
 #include "region.h"
 
 #include <cstdio>
@@ -147,6 +148,9 @@ struct Gpu {
     u32 prim_ordinal;
     u32 field_index;
     u32 trace_field;
+
+    // Optional raster wall-time attribution. Null on normal runs.
+    ExecutionStats* stats;
 };
 
 // Active display rectangle derived from the GP1 display registers.

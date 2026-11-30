@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base.h"
+#include "execution_stats.h"
 
 struct Bus;
 
@@ -177,6 +178,9 @@ struct CodeCache {
     u32 jit_map_generation;
     u32 const* jit_watch_pc;
     iz jit_watch_count;
+
+    // Optional execution-tier attribution. Null on normal runs.
+    ExecutionStats* stats;
 };
 
 void code_cache_init(CodeCache* cache, Arena* arena);

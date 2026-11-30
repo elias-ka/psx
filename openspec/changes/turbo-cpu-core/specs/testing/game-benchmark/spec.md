@@ -15,10 +15,10 @@ change guest memory, device state, the presented fields, or the final snapshot.
 - **WHEN** the game benchmark runs with execution-tier attribution enabled
 - **THEN** it reports wall time, emulated cycles, and cycles per wall second for each execution tier and each fetch-region class
 
-#### Scenario: JIT CPU throughput is derivable
+#### Scenario: Execution-core throughput is derivable
 
-- **WHEN** the attribution report includes JIT execution
-- **THEN** JIT cycles divided by JIT wall time gives the CPU throughput used by the execution-core floor
+- **WHEN** the attribution report includes the JIT, block-interpreter, and precise tiers
+- **THEN** the sum of their cycles divided by the sum of their wall time gives the execution-core throughput used by the floor
 
 #### Scenario: Raster time is separate
 

@@ -659,49 +659,86 @@ static void sync_spu_irq(Machine* machine) {
     }
 }
 
-u64 machine_profile_now_ns() {
+#if defined(_MSC_VER)
+static u64 profile_rdtsc() { return __rdtsc(); }
+#elif defined(__x86_64__) || defined(__i386__)
+static u64 profile_rdtsc() { return __builtin_ia32_rdtsc(); }
+#else
+static u64 profile_rdtsc() { return os_time_ns(); }
+#endif
+
+static u64 profile_tsc_hz = 0;
+static bool profile_host_clock = false;
+
+u64 machine_profile_tsc_hz() {
     // QPC is a VM exit on some hosts, which makes it useless for whole-frame
     // profiling: the timer would dominate the profile. The invariant TSC is a
-    // single instruction; calibrate it once against os_time_ns and convert
-    // with a fixed-point multiply.
-#if defined(_MSC_VER)
-    auto rdtsc = [] { return __rdtsc(); };
-#elif defined(__x86_64__) || defined(__i386__)
-    auto rdtsc = [] { return __builtin_ia32_rdtsc(); };
-#else
-    return os_time_ns();
-#endif
-    static u64 tsc_hz = 0;
-    if (tsc_hz == 0) {
+    // single instruction; calibrate it once against os_time_ns.
+#if defined(_MSC_VER) || defined(__x86_64__) || defined(__i386__)
+    if (profile_tsc_hz == 0 && !profile_host_clock) {
         u64 host_start = os_time_ns();
-        u64 tsc_start = rdtsc();
+        u64 tsc_start = profile_rdtsc();
         u64 host_end = host_start;
         while (host_end - host_start < 5'000'000ull) {
             host_end = os_time_ns();
         }
-        u64 tsc_end = rdtsc();
+        u64 tsc_end = profile_rdtsc();
         u64 host_delta = host_end - host_start;
         u64 tsc_delta = tsc_end - tsc_start;
         if (host_delta == 0 || tsc_delta == 0) {
-            return os_time_ns();
-        }
-        tsc_hz = tsc_delta * 1'000'000'000ull / host_delta;
-        if (tsc_hz == 0) {
-            return os_time_ns();
+            profile_host_clock = true;
+        } else {
+            profile_tsc_hz = tsc_delta * 1'000'000'000ull / host_delta;
+            if (profile_tsc_hz == 0) {
+                profile_host_clock = true;
+            }
         }
     }
-    u64 ticks = rdtsc();
-    return ticks / tsc_hz * 1'000'000'000ull + (ticks % tsc_hz) * 1'000'000'000ull / tsc_hz;
+#endif
+    if (profile_host_clock || profile_tsc_hz == 0) {
+        return 1'000'000'000ull;
+    }
+    return profile_tsc_hz;
+}
+
+u64 machine_profile_now_ticks() {
+    if (profile_host_clock) {
+        return os_time_ns();
+    }
+    return profile_rdtsc();
+}
+
+u64 machine_profile_now_ns() {
+    u64 hz = machine_profile_tsc_hz();
+    u64 ticks = machine_profile_now_ticks();
+    return ticks / hz * 1'000'000'000ull + (ticks % hz) * 1'000'000'000ull / hz;
 }
 
 u32 machine_step(Machine* machine) {
     CHECK(machine);
 
     MachineProfile* profile = machine->profile;
+    ExecutionStats* stats = machine->cache.stats;
+    if (stats != nullptr && stats->now_ticks == nullptr) {
+        stats = nullptr;
+    }
     u64 t0 = profile ? machine_profile_now_ns() : 0;
+    u32 stats_pc = stats ? machine->cpu.pc : 0;
+    u64 stats_start_ns = stats ? stats->now_ticks() : 0;
 
     u32 cycles = cpu_step(&machine->cpu, &machine->bus);
     u64 t1 = profile ? machine_profile_now_ns() : 0;
+    if (stats != nullptr) {
+        stats->precise_ticks += stats->now_ticks() - stats_start_ns;
+        stats->precise_cycles += cycles;
+        if (bus_fetch_is_ram(&machine->bus, stats_pc)) {
+            stats->ram_cycles += cycles;
+        } else if (bus_fetch_is_bios(&machine->bus, stats_pc)) {
+            stats->bios_cycles += cycles;
+        } else {
+            stats->other_cycles += cycles;
+        }
+    }
 
     // DMA starts are visible on the instruction that requests them.
     dma_run_pending(machine);
@@ -829,7 +866,6 @@ static void machine_service_slow(Machine* machine) {
     }
     u64 t2 = profile ? machine_profile_now_ns() : 0;
     cdrom_step(&machine->cdrom, delta);
-    u64 t3 = profile ? machine_profile_now_ns() : 0;
     sync_cdrom_irq(machine);
     if (profile) {
         u64 t4 = machine_profile_now_ns();

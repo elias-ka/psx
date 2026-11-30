@@ -58,11 +58,39 @@ add timer overhead; the unprofiled field numbers are the comparison baseline.
 | Crash compiles | 16,391 compiles, 116 patches |
 | SotN, 2,000 fields | 2.56 ms/field; CPU 58.2%, slow 17.0%, SPU 12.6% |
 
-The profiled Crash CPU time is 5.76 s for 1.70B emulated cycles, about 295M
-cycles/s of CPU wall time (this includes rasterization performed inside CPU
-stores). The execution-core gate is the JIT-tier value measured by the new
-attribution, not this mixed number; the first implementation task records the
-exact pre-change tier rate, and the 3x floor is applied to that value.
+With execution-tier attribution enabled, the same 3,000-field run reports
+3.58 ms/field and an execution-core rate of **319.7M cycles/s**: 1.70B cycles
+over 5,312 ms of JIT, block-interpreter, and precise time (JIT 567.7M, block
+158.1M, precise 196.5M cycles/s; RAM 86.0%, BIOS 8.7%, other 5.3%; raster
+1,813 ms; scheduler 2,300 ms). The stats build adds timer overhead, so this is
+a comparison baseline, not the unprofiled field rate.
+
+The hard execution-core gate is **3x the recorded core rate**, so the target is
+at least 959M execution-core cycles/s on the same workload, measured the same
+way. This is deliberately the sum of all three tiers, not the JIT tier alone:
+the JIT tier already runs faster than the ALU floor on its own, while the game
+still spends a large share of cycles in the block interpreter and precise path.
+Counting only the JIT tier would let a smaller JIT working set claim the gate
+while total emulation stayed slow.
+
+Baseline commands:
+
+```sh
+# Execution-core ALU baseline, no attribution overhead.
+psx_bench --path all --cycles 20000000
+# -> precise 19.8M, scheduled 79.9M, JIT 306.0M cycles/s (500 compiles)
+
+# Game baseline with tier attribution.
+psx_bench --path game \
+  --rom "C:\Users\Elias\Downloads\Crash Bandicoot (USA)\SCUS_949.00.exe" \
+  --cd "C:\Users\Elias\Downloads\Crash Bandicoot (USA)\Crash Bandicoot (USA).cue" \
+  --bios roms/SCPH1001.BIN --frames 3000 --report 1000 \
+  --press start@3600,cross@3720,cross@7600 --stats
+# -> 3.58 ms/field, 279.0 fields/s
+# -> execution core 1.70B cycles / 5,312 ms = 319.7M cycles/s
+# -> JIT 567.7M, block 158.1M, precise 196.5M cycles/s
+# -> RAM 86.0%, BIOS 8.7%, other 5.3%; raster 1,813 ms; scheduler 2,300 ms
+```
 
 ## Goals / Non-Goals
 

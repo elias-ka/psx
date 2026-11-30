@@ -123,8 +123,16 @@ void bus_write32(Bus* bus, u32 addr, u32 value);
 u32 bus_fetch32(Bus* bus, u32 addr);
 
 // True when the fetch address is a word-aligned main-RAM page (including the
-// RAM mirror). Cached instruction blocks are built only from these pages.
+// RAM mirror) above the kernel-patched low 64 KiB.
 bool bus_fetch_is_ram(Bus const* bus, u32 addr);
+
+// True when the fetch address is a word-aligned BIOS ROM page through any
+// alias or mirror. The ROM is read-only, so these fetches are cacheable.
+bool bus_fetch_is_bios(Bus const* bus, u32 addr);
+
+// True when the fetch address may back a cached block: main RAM above the low
+// 64 KiB or read-only BIOS ROM.
+bool bus_fetch_is_cacheable(Bus const* bus, u32 addr);
 
 // Guest-window accessors. `bus_can_fastmem` is true only when the window maps
 // the exact bytes and the checked path would not need a fault or device side

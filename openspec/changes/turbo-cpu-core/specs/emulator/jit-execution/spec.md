@@ -85,8 +85,8 @@ instead of executing stale code.
 On the reference machine, the documented ALU workload executed through the JIT
 path SHALL reach at least 900 million emulated cycles per second, measured with
 the headless benchmark in a Release build. The documented game workload SHALL
-reach at least 3x the pre-change JIT/CPU throughput recorded in the change
-design when measured by the benchmark's execution-tier attribution.
+reach at least 3x the pre-change execution-core throughput recorded in the
+change design, counting JIT, block-interpreter, and precise cycles together.
 
 #### Scenario: Reference ALU workload
 
@@ -96,7 +96,7 @@ design when measured by the benchmark's execution-tier attribution.
 #### Scenario: Game CPU throughput
 
 - **WHEN** the benchmark runs the documented game workload with execution-tier attribution enabled
-- **THEN** the reported JIT/CPU cycles per wall second are at least 3x the pre-change baseline
+- **THEN** the reported execution-core cycles per wall second are at least 3x the pre-change baseline
 
 #### Scenario: Differential suites still pass
 

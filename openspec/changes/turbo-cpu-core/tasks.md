@@ -2,10 +2,10 @@
 
 ## 1. Attribution and baseline
 
-- [ ] 1.1 Add optional execution-tier counters to `CodeCache`/`Cpu` and the benchmark's `--stats` flag; verify `psx_bench --path game ... --frames 3000 --stats` reports JIT, block, precise, RAM, BIOS, and raster entries without changing fields, cycles, or the final snapshot compared with the same run without `--stats`
-- [ ] 1.2 Add raster wall-time attribution around the rasterizer entry points and keep it out of the CPU tier totals; verify the attributed tier times sum to the run wall time within the documented tolerance and that raster time is non-zero on the Crash workload
-- [ ] 1.3 Record the pre-change ALU JIT, block-interpreter, and game JIT/CPU baselines in `design.md`; verify the documented commands reproduce the recorded numbers within 10% on the reference machine
-- [ ] 1.4 Document `--stats` in the benchmark help and the execution-tier measurement command; verify `psx_bench --help` shows it and the documented command runs as written
+- [x] 1.1 Add optional execution-tier counters to `CodeCache`/`Cpu` and the benchmark's `--stats` flag; verify `psx_bench --path game ... --frames 3000 --stats` reports JIT, block, precise, RAM, BIOS, and raster entries without changing fields, cycles, or the final snapshot compared with the same run without `--stats`
+- [x] 1.2 Add raster wall-time attribution around the rasterizer entry points and keep it out of the CPU tier totals; verify the attributed tier times sum to the run wall time within the documented tolerance and that raster time is non-zero on the Crash workload
+- [x] 1.3 Record the pre-change ALU JIT, block-interpreter, and game execution-core baselines in `design.md`; verify the documented commands reproduce the recorded numbers within 10% on the reference machine
+- [x] 1.4 Document `--stats` in the benchmark help and the execution-tier measurement command; verify `psx_bench --help` shows it and the documented command runs as written
 
 ## 2. Host-resident cycle accounting
 
@@ -25,7 +25,7 @@
 - [ ] 4.1 Replace the RAM-only fetch predicate with a cacheable-fetch predicate covering main RAM above 64 KiB and read-only BIOS ROM through every alias; verify RAM, BIOS, low-RAM, scratchpad, and I/O fetch classification tests pass
 - [ ] 4.2 Raise `BLOCK_CACHE_BLOCKS` to 16,384 and grow the JIT span, site, and slow-PC capacities; verify the machine-creation memory report stays within the 64 MiB test arena and a 3,000-field game run compiles its working set without exhausting spans
 - [ ] 4.3 Add BIOS block differential coverage, including a KSEG1 BIOS fetch charging 27/33 cycles and a KSEG0 alias charging the cached cost; verify the CPU and PeterLemon suites and the BIOS TTY observation pass
-- [ ] 4.4 Measure the Crash boot and gameplay buckets with BIOS blocks enabled; verify game CPU throughput reaches at least 2x the recorded baseline and record the result in `design.md`
+- [ ] 4.4 Measure the Crash boot and gameplay buckets with BIOS blocks enabled; verify game execution-core throughput reaches at least 2x the recorded baseline and record the result in `design.md`
 
 ## 5. Register cache and direct window access
 
@@ -33,7 +33,7 @@
 - [ ] 5.2 Integrate loads, immediate-load commits, delayed loads, load cancellation, and `r0` rules with the cache; verify the load-delay, pending-load, `r0`, and `LWL`/`LWR` differential cases pass
 - [ ] 5.3 Add direct RAM, BIOS-read, and scratchpad accesses with the five-byte patch slot and the shortened address guard; verify the fastmem differential cases, misaligned accesses, and the RAM/BIOS/scratch cost tests pass
 - [ ] 5.4 Add the slow-stub flush-and-return path for I/O, unmapped, misaligned, and device-store accesses; verify the device-store, device-load, bus-error, and exact-pc/cycle differential cases pass
-- [ ] 5.5 Run the ALU JIT and the documented Crash 3,000- and 9,000-field runs with `--stats`; verify ALU JIT is at least 900M cycles/s and game JIT/CPU throughput is at least 3x the recorded baseline, then record both in `design.md`
+- [ ] 5.5 Run the ALU JIT and the documented Crash 3,000- and 9,000-field runs with `--stats`; verify ALU JIT is at least 900M cycles/s and game execution-core throughput is at least 3x the recorded baseline, then record both in `design.md`
 
 ## 6. Specialized block interpreter and helper tail
 

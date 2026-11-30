@@ -418,23 +418,40 @@ u32 bus_fetch32(Bus* bus, u32 addr) {
     return bus_fetch_slow(bus, addr);
 }
 
+static bool page_in_region(u8* page, u8* base, iz size) {
+    uz value = (uz)page;
+    uz begin = (uz)base;
+    return page != nullptr && value >= begin && value < begin + (uz)size;
+}
+
 bool bus_fetch_is_ram(Bus const* bus, u32 addr) {
     DCHECK(bus);
     if ((addr & 3u) != 0) {
         return false;
     }
     u8* page = bus->read_page[addr >> BUS_PAGE_SHIFT];
-    uz begin = (uz)bus->ram;
-    uz end = (uz)(bus->ram + BUS_RAM_SIZE);
-    uz value = (uz)page;
-    if (page == nullptr || value < begin || value >= end) {
+    if (!page_in_region(page, bus->ram, BUS_RAM_SIZE)) {
         return false;
     }
 
     // The kernel patches exception handlers and other low-RAM code without
     // always flushing the code cache, unlike loaded executables. Do not cache
     // the first 64 KiB of RAM through any alias. ps1_docs/cpu/cpuspecifications.md
-    return value - begin >= 0x10000u;
+    uz offset = (uz)page - (uz)bus->ram;
+    return offset >= 0x10000u;
+}
+
+bool bus_fetch_is_bios(Bus const* bus, u32 addr) {
+    DCHECK(bus);
+    if ((addr & 3u) != 0) {
+        return false;
+    }
+    u8* page = bus->read_page[addr >> BUS_PAGE_SHIFT];
+    return page_in_region(page, bus->bios, BUS_BIOS_SIZE);
+}
+
+bool bus_fetch_is_cacheable(Bus const* bus, u32 addr) {
+    return bus_fetch_is_ram(bus, addr) || bus_fetch_is_bios(bus, addr);
 }
 
 u8* bus_fastmem_base(Bus const* bus) {

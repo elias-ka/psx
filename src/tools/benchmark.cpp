@@ -1,5 +1,6 @@
 #include "base.h"
 #include "disc.h"
+#include "execution_stats.h"
 #include "fastmem_mode.h"
 #include "gpu.h"
 #include "jit_mode.h"
@@ -48,6 +49,7 @@ struct Options {
     JitMode jit = JitMode::Auto;
     FastmemMode fastmem = FastmemMode::Auto;
     bool profile = false;
+    bool stats = false;
     bool paranoid = false;
     bool no_chain = false;
     bool trace_cd = false;
@@ -57,7 +59,7 @@ struct Options {
 static void usage(char const* program) {
     std::println("Usage: {} [--rom PATH] [--bios PATH] [--cd PATH] [--cycles N] [--frames N] "
                  "[--path precise|scheduled|both|nocache|jit|all|game] "
-                 "[--jit off|on|auto] [--fastmem off|on|auto] [--profile]",
+                 "[--jit off|on|auto] [--fastmem off|on|auto] [--profile] [--stats]",
                  program);
     std::println("  --rom PATH   self-contained PS-EXE workload");
     std::println("  --bios PATH  512 KiB BIOS image (game path boot)");
@@ -76,6 +78,7 @@ static void usage(char const* program) {
     std::println("  --trace-cd   log CD-ROM commands and responses");
     std::println("  --tty        print guest BIOS TTY output");
     std::println("  --profile    report precise-path per-subsystem wall-time shares");
+    std::println("  --stats      report JIT/block/precise/raster wall time and fetch-region cycles");
 }
 
 static bool parse_options(int argc, char** argv, Options* options) {
@@ -161,6 +164,8 @@ static bool parse_options(int argc, char** argv, Options* options) {
             }
         } else if (arg == "--profile") {
             options->profile = true;
+        } else if (arg == "--stats") {
+            options->stats = true;
         } else if (arg == "--paranoid") {
             options->paranoid = true;
         } else if (arg == "--no-chain") {
@@ -220,6 +225,7 @@ struct RunResult {
     u64 patches;
     u64 fields;
     MachineProfile profile;
+    ExecutionStats stats;
 };
 
 static bool load_workload(Str rom, bool fastmem, Machine** out_machine, Arena** out_arena) {
@@ -252,7 +258,8 @@ static bool load_workload(Str rom, bool fastmem, Machine** out_machine, Arena** 
     return true;
 }
 
-static bool run_precise(Str rom, u64 budget, bool profile, bool fastmem, RunResult* out) {
+static bool run_precise(Str rom, u64 budget, bool profile, bool stats, bool fastmem,
+                        RunResult* out) {
     Machine* machine = nullptr;
     Arena* arena = nullptr;
     if (!load_workload(rom, fastmem, &machine, &arena)) {
@@ -263,6 +270,13 @@ static bool run_precise(Str rom, u64 budget, bool profile, bool fastmem, RunResu
     MachineProfile profile_data{};
     if (profile) {
         machine->profile = &profile_data;
+    }
+    ExecutionStats stats_data{};
+    if (stats) {
+        stats_data.now_ticks = machine_profile_now_ticks;
+        stats_data.ticks_per_second = machine_profile_tsc_hz();
+        machine->cache.stats = &stats_data;
+        machine->gpu.stats = &stats_data;
     }
 
     u64 start_cycles = machine->cpu.cycles_total;
@@ -275,11 +289,12 @@ static bool run_precise(Str rom, u64 budget, bool profile, bool fastmem, RunResu
     out->cycles = machine->cpu.cycles_total - start_cycles;
     out->seconds = (f64)(end_ns - start_ns) / 1'000'000'000.0;
     out->profile = profile_data;
+    out->stats = stats_data;
     return true;
 }
 
 static bool run_scheduled(Str rom, u64 budget, bool use_cache, bool use_jit, JitMode jit_mode,
-                          bool fastmem, RunResult* out) {
+                          bool fastmem, bool stats, RunResult* out) {
     Machine* machine = nullptr;
     Arena* arena = nullptr;
     if (!load_workload(rom, fastmem, &machine, &arena)) {
@@ -287,6 +302,13 @@ static bool run_scheduled(Str rom, u64 budget, bool use_cache, bool use_jit, Jit
     }
     DEFER({ arena_destroy(arena); });
     machine->cache.enabled = use_cache;
+    ExecutionStats stats_data{};
+    if (stats) {
+        stats_data.now_ticks = machine_profile_now_ticks;
+        stats_data.ticks_per_second = machine_profile_tsc_hz();
+        machine->cache.stats = &stats_data;
+        machine->gpu.stats = &stats_data;
+    }
 
     if (use_jit && jit_mode == JitMode::Off) {
         std::println(stderr, "the jit path requires --jit on or auto");
@@ -333,6 +355,7 @@ static bool run_scheduled(Str rom, u64 budget, bool use_cache, bool use_jit, Jit
     }
 #endif
     out->profile = {};
+    out->stats = stats_data;
     return true;
 }
 
@@ -486,6 +509,13 @@ static bool run_game(Options const& options, RunResult* out) {
     if (options.profile) {
         machine->profile = &profile_data;
     }
+    ExecutionStats stats_data{};
+    if (options.stats) {
+        stats_data.now_ticks = machine_profile_now_ticks;
+        stats_data.ticks_per_second = machine_profile_tsc_hz();
+        machine->cache.stats = &stats_data;
+        machine->gpu.stats = &stats_data;
+    }
 
     if (options.jit == JitMode::On || options.jit == JitMode::Auto) {
 #if PSX_ENABLE_JIT
@@ -585,6 +615,7 @@ static bool run_game(Options const& options, RunResult* out) {
     }
 #endif
     out->profile = profile_data;
+    out->stats = stats_data;
 
     if (options.shot.len > 0) {
         Arena* scratch = arena_create(8 << 20);
@@ -643,6 +674,50 @@ static void print_profile(MachineProfile const& profile, f64 seconds) {
                  profile.slow_sio_ns / 1'000'000, profile.slow_cd_ns / 1'000'000);
     std::println("  services {}  ({:.1f} ns/sync)", profile.services,
                  profile.services ? (f64)sync_ns / (f64)profile.services : 0.0);
+}
+
+static void print_stats(ExecutionStats const& stats) {
+    u64 const tps = stats.ticks_per_second != 0 ? stats.ticks_per_second : 1;
+    auto ms = [tps](u64 ticks) { return (f64)ticks * 1000.0 / (f64)tps; };
+    auto rate = [tps](u64 cycles, u64 ticks) {
+        return ticks != 0 ? (f64)cycles * (f64)tps / (f64)ticks : 0.0;
+    };
+
+    u64 cpu_ticks =
+        stats.jit_ticks + stats.block_ticks + stats.precise_ticks + stats.scheduler_ticks;
+    u64 total = cpu_ticks + stats.raster_ticks;
+    if (total == 0) {
+        return;
+    }
+    auto pct = [total](u64 value) { return 100.0 * (f64)value / (f64)total; };
+
+    std::println("execution stats ({:.1f} ms attributed):", ms(total));
+    std::println("  jit      {:6.1f}%  {:8.1f} ms  {:10} cycles  {:.0f} cycles/s",
+                 pct(stats.jit_ticks), ms(stats.jit_ticks), stats.jit_cycles,
+                 rate(stats.jit_cycles, stats.jit_ticks));
+    std::println("  block    {:6.1f}%  {:8.1f} ms  {:10} cycles  {:.0f} cycles/s",
+                 pct(stats.block_ticks), ms(stats.block_ticks), stats.block_cycles,
+                 rate(stats.block_cycles, stats.block_ticks));
+    std::println("  precise  {:6.1f}%  {:8.1f} ms  {:10} cycles  {:.0f} cycles/s",
+                 pct(stats.precise_ticks), ms(stats.precise_ticks), stats.precise_cycles,
+                 rate(stats.precise_cycles, stats.precise_ticks));
+    std::println("  sched    {:6.1f}%  {:8.1f} ms", pct(stats.scheduler_ticks),
+                 ms(stats.scheduler_ticks));
+    std::println("  raster   {:6.1f}%  {:8.1f} ms", pct(stats.raster_ticks),
+                 ms(stats.raster_ticks));
+
+    u64 region = stats.ram_cycles + stats.bios_cycles + stats.other_cycles;
+    if (region != 0) {
+        std::println("  regions: ram {} ({:.1f}%)  bios {} ({:.1f}%)  other {} ({:.1f}%)",
+                     stats.ram_cycles, 100.0 * (f64)stats.ram_cycles / (f64)region,
+                     stats.bios_cycles, 100.0 * (f64)stats.bios_cycles / (f64)region,
+                     stats.other_cycles, 100.0 * (f64)stats.other_cycles / (f64)region);
+    }
+
+    u64 core_ticks = stats.jit_ticks + stats.block_ticks + stats.precise_ticks;
+    u64 core_cycles = stats.jit_cycles + stats.block_cycles + stats.precise_cycles;
+    std::println("  execution core: {} cycles / {:.1f} ms = {:.0f} cycles/s", core_cycles,
+                 ms(core_ticks), rate(core_cycles, core_ticks));
 }
 
 // Synthetic rasterizer workload. It measures the span writers directly so a
@@ -774,6 +849,9 @@ int main(int argc, char** argv) {
         if (options.profile) {
             print_profile(game.profile, game.seconds);
         }
+        if (options.stats) {
+            print_stats(game.stats);
+        }
         return 0;
     }
 
@@ -795,7 +873,8 @@ int main(int argc, char** argv) {
 
     RunResult precise{};
     if (run_precise_path) {
-        if (!run_precise(options.rom, options.cycles, options.profile, fastmem, &precise)) {
+        if (!run_precise(options.rom, options.cycles, options.profile, options.stats, fastmem,
+                         &precise)) {
             return 1;
         }
     }
@@ -803,14 +882,15 @@ int main(int argc, char** argv) {
     RunResult scheduled{};
     if (run_scheduled_path) {
         if (!run_scheduled(options.rom, options.cycles, true, false, options.jit, fastmem,
-                           &scheduled)) {
+                           options.stats, &scheduled)) {
             return 1;
         }
     }
 
     RunResult jit{};
     if (run_jit_path) {
-        if (!run_scheduled(options.rom, options.cycles, true, true, options.jit, fastmem, &jit)) {
+        if (!run_scheduled(options.rom, options.cycles, true, true, options.jit, fastmem,
+                           options.stats, &jit)) {
             return 1;
         }
     }
@@ -818,7 +898,7 @@ int main(int argc, char** argv) {
     RunResult nocache{};
     if (run_nocache_path) {
         if (!run_scheduled(options.rom, options.cycles, false, false, options.jit, fastmem,
-                           &nocache)) {
+                           options.stats, &nocache)) {
             return 1;
         }
     }
@@ -831,16 +911,28 @@ int main(int argc, char** argv) {
         if (options.profile) {
             print_profile(precise.profile, precise.seconds);
         }
+        if (options.stats) {
+            print_stats(precise.stats);
+        }
     }
     if (run_nocache_path) {
         std::println("nocache:   {:.3f} s  {:.0f} cycles/s", nocache.seconds, rate(nocache));
+        if (options.stats) {
+            print_stats(nocache.stats);
+        }
     }
     if (run_scheduled_path) {
         std::println("scheduled: {:.3f} s  {:.0f} cycles/s", scheduled.seconds, rate(scheduled));
+        if (options.stats) {
+            print_stats(scheduled.stats);
+        }
     }
     if (run_jit_path) {
         std::println("jit:       {:.3f} s  {:.0f} cycles/s  ({} compiles, {} patches)",
                      jit.seconds, rate(jit), jit.compiles, jit.patches);
+        if (options.stats) {
+            print_stats(jit.stats);
+        }
     }
     if (options.path == BenchPath::Both) {
         f64 ratio = rate(precise) > 0.0 ? rate(scheduled) / rate(precise) : 0.0;

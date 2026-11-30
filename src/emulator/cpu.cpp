@@ -1355,10 +1355,54 @@ u32 cpu_run_block(Cpu* cpu, Bus* bus, CachedBlock const* block) {
     return (u32)(cpu->cycles_total - start);
 }
 
+static void stats_record(ExecutionStats* stats, u64* tier_ns, u64* tier_cycles, u64 start_ns,
+                         u64 start_cycles, Cpu* cpu, Bus* bus, u32 pc) {
+    u64 cycles = cpu->cycles_total - start_cycles;
+    *tier_ns += stats->now_ticks() - start_ns;
+    *tier_cycles += cycles;
+    if (bus_fetch_is_ram(bus, pc)) {
+        stats->ram_cycles += cycles;
+    } else if (bus_fetch_is_bios(bus, pc)) {
+        stats->bios_cycles += cycles;
+    } else {
+        stats->other_cycles += cycles;
+    }
+}
+
+static void cpu_step_timed(Cpu* cpu, Bus* bus, ExecutionStats* stats) {
+    if (stats == nullptr) {
+        cpu_step(cpu, bus);
+        return;
+    }
+    u32 pc = cpu->pc;
+    u64 start_ns = stats->now_ticks();
+    u64 start_cycles = cpu->cycles_total;
+    cpu_step(cpu, bus);
+    stats_record(stats, &stats->precise_ticks, &stats->precise_cycles, start_ns, start_cycles, cpu,
+                 bus, pc);
+}
+
 CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, CpuWatch watch) {
     DCHECK(cpu);
     DCHECK(bus);
     DCHECK(cache);
+
+    ExecutionStats* stats = cache->stats;
+    if (stats != nullptr && stats->now_ticks == nullptr) {
+        stats = nullptr;
+    }
+    u64 const stats_start_ns = stats ? stats->now_ticks() : 0;
+    u64 const stats_tiers_before =
+        stats ? stats->jit_ticks + stats->block_ticks + stats->precise_ticks : 0;
+    DEFER({
+        if (stats != nullptr) {
+            u64 total = stats->now_ticks() - stats_start_ns;
+            stats->total_ticks += total;
+            u64 attributed =
+                stats->jit_ticks + stats->block_ticks + stats->precise_ticks - stats_tiers_before;
+            stats->scheduler_ticks += total > attributed ? total - attributed : 0;
+        }
+    });
 
     // A guest flush, mapping change, reset, or host load retires compiled code.
     // A pure flush keeps a block and its patched callsites when the words and
@@ -1428,7 +1472,7 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
         // A delay-slot entry, a non-linear successor, or a non-RAM fetch uses
         // the exact single-step path.
         if (!cache->enabled) {
-            cpu_step(cpu, bus);
+            cpu_step_timed(cpu, bus, stats);
             if (bus->immediate) {
                 return CpuRunStop::Immediate;
             }
@@ -1436,7 +1480,7 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
         }
 
         if (cpu->in_delay_slot || cpu->next_pc != cpu->pc + 4 || !bus_fetch_is_ram(bus, cpu->pc)) {
-            cpu_step(cpu, bus);
+            cpu_step_timed(cpu, bus, stats);
             if (bus->immediate) {
                 return CpuRunStop::Immediate;
             }
@@ -1445,7 +1489,7 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
 
         CachedBlock* block = code_cache_lookup(cache, bus, cpu->pc, watch.pc, watch.count);
         if (!block) {
-            cpu_step(cpu, bus);
+            cpu_step_timed(cpu, bus, stats);
             if (bus->immediate) {
                 return CpuRunStop::Immediate;
             }
@@ -1477,9 +1521,23 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
         if (cache->jit != nullptr && !cache->paranoid && block->jit_entry != nullptr) {
             u32 (*entry)(Cpu*, Bus*, CodeCache*, u64) =
                 (u32 (*)(Cpu*, Bus*, CodeCache*, u64))block->jit_entry;
-            entry(cpu, bus, cache, deadline);
-        } else {
+            if (stats == nullptr) {
+                entry(cpu, bus, cache, deadline);
+            } else {
+                u64 start_ns = stats->now_ticks();
+                u64 start_cycles = cpu->cycles_total;
+                entry(cpu, bus, cache, deadline);
+                stats_record(stats, &stats->jit_ticks, &stats->jit_cycles, start_ns, start_cycles, cpu,
+                             bus, block->pc);
+            }
+        } else if (stats == nullptr) {
             cpu_run_block(cpu, bus, block);
+        } else {
+            u64 start_ns = stats->now_ticks();
+            u64 start_cycles = cpu->cycles_total;
+            cpu_run_block(cpu, bus, block);
+            stats_record(stats, &stats->block_ticks, &stats->block_cycles, start_ns, start_cycles,
+                         cpu, bus, block->pc);
         }
         if (bus->immediate) {
             return CpuRunStop::Immediate;

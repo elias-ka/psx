@@ -650,6 +650,7 @@ void code_cache_init(CodeCache* cache, Arena* arena) {
     cache->jit_map_generation = 0;
     cache->jit_watch_pc = nullptr;
     cache->jit_watch_count = 0;
+    cache->stats = nullptr;
 }
 
 bool code_cache_words_match(CachedBlock const* block, Bus* bus) {

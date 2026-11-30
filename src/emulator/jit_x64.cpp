@@ -436,8 +436,6 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
         // is intentionally only a hint: a KUSEG-hole or KSEG2 address can pass
         // it, but the direct access uses the full guest address and faults.
         // ps1_docs/system/memorymap.md
-        u32 const bios_span =
-            bus->bios_mirror_enabled ? (BUS_BIOS_MIRROR_END - BUS_BIOS_BASE) : BUS_BIOS_SIZE;
         asmjit::Label direct = a.new_label();
         a.mov(x86::edx, x86::eax);
         a.and_(x86::edx, asmjit::imm(0x1FFFFFFFu));

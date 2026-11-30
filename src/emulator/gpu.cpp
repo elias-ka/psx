@@ -72,16 +72,18 @@ static void gpu_clear_state(Gpu* gpu) {
     u32 field_index = gpu->field_index;
     u32 trace_field = gpu->trace_field;
     bool filter_bilinear = gpu->filter_bilinear;
+    ExecutionStats* stats = gpu->stats;
     mem_zero(gpu, (iz)sizeof(*gpu));
     gpu->vram = vram;
-    // The trace and the picture settings outlive a soft reset: a game resets the
-    // GPU during boot.
+    // The trace, picture settings, and stats binding outlive a soft reset: a
+    // game resets the GPU during boot.
     gpu->trace_file = trace_file;
     gpu->pixel_tags = pixel_tags;
     gpu->tag_snapshot = tag_snapshot;
     gpu->field_index = field_index;
     gpu->trace_field = trace_field;
     gpu->filter_bilinear = filter_bilinear;
+    gpu->stats = stats;
     gpu->status = 0x14802000;
 
     // GP1(00) display defaults: 256x240 NTSC, display off, Y1=0x10, Y2=0x100.
@@ -434,6 +436,25 @@ static void trace_command(Gpu* gpu, u8 opcode, u32 const* params, iz count) {
     std::fflush(gpu->trace_file);
 }
 
+static void raster_draw_timed(Gpu* gpu, RasterState const* state, RasterPrim const* prim) {
+    ExecutionStats* stats = gpu->stats;
+    u64 start = stats ? stats->now_ticks() : 0;
+    raster_draw(gpu->vram, state, prim);
+    if (stats) {
+        stats->raster_ticks += stats->now_ticks() - start;
+    }
+}
+
+static void raster_draw_line_timed(Gpu* gpu, RasterState const* state, s32 x0, s32 y0, s32 x1,
+                                   s32 y1, u32 color0, u32 color1, bool gouraud, bool semi) {
+    ExecutionStats* stats = gpu->stats;
+    u64 start = stats ? stats->now_ticks() : 0;
+    raster_draw_line(gpu->vram, state, x0, y0, x1, y1, color0, color1, gouraud, semi);
+    if (stats) {
+        stats->raster_ticks += stats->now_ticks() - start;
+    }
+}
+
 static void decode_polygon(Gpu* gpu, u8 opcode) {
     bool textured = (opcode & 0x04) != 0;
     bool gouraud = (opcode & 0x10) != 0;
@@ -488,7 +509,7 @@ static void decode_polygon(Gpu* gpu, u8 opcode) {
 
     RasterState state{};
     make_raster_state(gpu, &state);
-    raster_draw(gpu->vram, &state, &prim);
+    raster_draw_timed(gpu, &state, &prim);
 }
 
 static void decode_rect(Gpu* gpu, u8 opcode) {
@@ -553,7 +574,7 @@ static void decode_rect(Gpu* gpu, u8 opcode) {
 
     RasterState state{};
     make_raster_state(gpu, &state);
-    raster_draw(gpu->vram, &state, &prim);
+    raster_draw_timed(gpu, &state, &prim);
 }
 
 static void apply_draw_state(Gpu* gpu, u32 opcode) {
@@ -594,7 +615,7 @@ static void draw_line_segment(Gpu* gpu, s32 x0, s32 y0, s32 x1, s32 y1, u32 colo
                               bool gouraud, bool semi) {
     RasterState state{};
     make_raster_state(gpu, &state);
-    raster_draw_line(gpu->vram, &state, x0, y0, x1, y1, color0, color1, gouraud, semi);
+    raster_draw_line_timed(gpu, &state, x0, y0, x1, y1, color0, color1, gouraud, semi);
 }
 
 static void decode_line(Gpu* gpu, u8 opcode) {
@@ -910,9 +931,11 @@ void gpu_init(Gpu* gpu, u16* vram) {
 void gpu_reset(Gpu* gpu) {
     CHECK(gpu);
     u16* vram = gpu->vram;
+    ExecutionStats* stats = gpu->stats;
     mem_zero(vram, GPU_VRAM_PIXELS * (iz)sizeof(u16));
     mem_zero(gpu, (iz)sizeof(*gpu));
     gpu->vram = vram;
+    gpu->stats = stats;
     gpu_clear_state(gpu);
 }
 
