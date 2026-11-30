@@ -1,15 +1,20 @@
 #include "base.h"
+#include "disc.h"
 #include "fastmem_mode.h"
+#include "gpu.h"
 #include "jit_mode.h"
 #include "machine.h"
 #include "parse.h"
+#include "raster.h"
 #include "sideload.h"
 #include "str_format.h"
+#include "tty.h"
 
 #if PSX_ENABLE_JIT
 #include "jit.h"
 #endif
 
+#include <cstdio>
 #include <cstdlib>
 #include <print>
 #include <string_view>
@@ -25,27 +30,51 @@ enum class BenchPath {
     ScheduledNoCache,
     Jit,
     All,
+    Game,
+    Raster,
 };
 
 struct Options {
     Str rom = str_from_cstr("roms/tests/PeterLemon-PSX/CPUTest/CPU/ADDU/CPUADDU.exe");
+    bool rom_set = false;
+    Str bios;
+    Str cd;
+    Str shot;
+    Str press;
+    u32 report = 0;
     u64 cycles = 8'000'000;
+    u32 frames = 0;
     BenchPath path = BenchPath::Precise;
     JitMode jit = JitMode::Auto;
     FastmemMode fastmem = FastmemMode::Auto;
     bool profile = false;
+    bool paranoid = false;
+    bool no_chain = false;
+    bool trace_cd = false;
+    bool tty = false;
 };
 
 static void usage(char const* program) {
-    std::println("Usage: {} [--rom PATH] [--cycles N] "
-                 "[--path precise|scheduled|both|nocache|jit|all] "
+    std::println("Usage: {} [--rom PATH] [--bios PATH] [--cd PATH] [--cycles N] [--frames N] "
+                 "[--path precise|scheduled|both|nocache|jit|all|game] "
                  "[--jit off|on|auto] [--fastmem off|on|auto] [--profile]",
                  program);
     std::println("  --rom PATH   self-contained PS-EXE workload");
+    std::println("  --bios PATH  512 KiB BIOS image (game path boot)");
+    std::println("  --cd PATH    disc image (game path boot)");
+    std::println("  --shot PATH  write the final game frame as a PPM image");
+    std::println("  --press LIST press buttons at fields, e.g. start@3300,cross@3420");
+    std::println("  --report N   print a speed bucket every N fields");
     std::println("  --cycles N   emulated-cycle budget (default {})", 8'000'000);
-    std::println("  --path MODE  precise, scheduled, both, nocache, jit, or all (default precise)");
+    std::println("  --frames N   field budget for the game path");
+    std::println("  --path MODE  precise, scheduled, both, nocache, jit, all, game, or raster "
+                 "(default precise)");
     std::println("  --jit MODE   host code generation for the jit path: off, on, or auto");
     std::println("  --fastmem MODE  guest memory window: off, on, or auto");
+    std::println("  --paranoid   verify cached block words on every entry");
+    std::println("  --no-chain   keep JIT blocks but return to the runner at each block end");
+    std::println("  --trace-cd   log CD-ROM commands and responses");
+    std::println("  --tty        print guest BIOS TTY output");
     std::println("  --profile    report precise-path per-subsystem wall-time shares");
 }
 
@@ -58,6 +87,45 @@ static bool parse_options(int argc, char** argv, Options* options) {
                 return false;
             }
             options->rom = str_from_cstr(argv[++i]);
+            options->rom_set = true;
+        } else if (arg == "--bios") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--bios requires a path");
+                return false;
+            }
+            options->bios = str_from_cstr(argv[++i]);
+        } else if (arg == "--cd") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--cd requires a path");
+                return false;
+            }
+            options->cd = str_from_cstr(argv[++i]);
+        } else if (arg == "--shot") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--shot requires a path");
+                return false;
+            }
+            options->shot = str_from_cstr(argv[++i]);
+        } else if (arg == "--press") {
+            if (i + 1 >= argc) {
+                std::println(stderr, "--press requires a button@frame list");
+                return false;
+            }
+            options->press = str_from_cstr(argv[++i]);
+        } else if (arg == "--report") {
+            u64 report = 0;
+            if (i + 1 >= argc || !parse_u64(str_from_cstr(argv[++i]), &report)) {
+                std::println(stderr, "invalid --report value, expected a field count");
+                return false;
+            }
+            options->report = (u32)report;
+        } else if (arg == "--frames") {
+            u64 frames = 0;
+            if (i + 1 >= argc || !parse_u64(str_from_cstr(argv[++i]), &frames)) {
+                std::println(stderr, "invalid --frames value, expected a non-negative integer");
+                return false;
+            }
+            options->frames = (u32)frames;
         } else if (arg == "--cycles") {
             if (i + 1 >= argc || !parse_u64(str_from_cstr(argv[++i]), &options->cycles)) {
                 std::println(stderr, "invalid --cycles value, expected a non-negative integer");
@@ -81,14 +149,26 @@ static bool parse_options(int argc, char** argv, Options* options) {
                 options->path = BenchPath::Jit;
             } else if (mode == "all") {
                 options->path = BenchPath::All;
+            } else if (mode == "game") {
+                options->path = BenchPath::Game;
+            } else if (mode == "raster") {
+                options->path = BenchPath::Raster;
             } else {
                 std::println(stderr,
                              "invalid --path mode, expected precise, scheduled, both, nocache, "
-                             "jit, or all");
+                             "jit, all, game, or raster");
                 return false;
             }
         } else if (arg == "--profile") {
             options->profile = true;
+        } else if (arg == "--paranoid") {
+            options->paranoid = true;
+        } else if (arg == "--no-chain") {
+            options->no_chain = true;
+        } else if (arg == "--trace-cd") {
+            options->trace_cd = true;
+        } else if (arg == "--tty") {
+            options->tty = true;
         } else if (arg == "--jit") {
             if (i + 1 >= argc) {
                 std::println(stderr, "--jit requires a mode (off, on, or auto)");
@@ -138,6 +218,7 @@ struct RunResult {
     f64 seconds;
     u64 compiles;
     u64 patches;
+    u64 fields;
     MachineProfile profile;
 };
 
@@ -255,20 +336,410 @@ static bool run_scheduled(Str rom, u64 budget, bool use_cache, bool use_jit, Jit
     return true;
 }
 
+// Scripted controller input for the game path. Each entry holds a button for
+// eight fields, long enough for every game loop to sample it at least once.
+struct GamePress {
+    u32 frame;
+    u16 buttons;
+};
+
+struct GameInput {
+    GamePress entries[32];
+    u32 count;
+    u32 frame;
+};
+
+static bool parse_pad_button(Str name, u16* out) {
+    struct NamedButton {
+        char const* name;
+        u16 bit;
+    };
+    static NamedButton const BUTTONS[] = {
+        {"select", PAD_BUTTON_SELECT}, {"start", PAD_BUTTON_START},
+        {"up", PAD_BUTTON_UP},         {"right", PAD_BUTTON_RIGHT},
+        {"down", PAD_BUTTON_DOWN},     {"left", PAD_BUTTON_LEFT},
+        {"l2", PAD_BUTTON_L2},         {"r2", PAD_BUTTON_R2},
+        {"l1", PAD_BUTTON_L1},         {"r1", PAD_BUTTON_R1},
+        {"triangle", PAD_BUTTON_TRIANGLE},
+        {"circle", PAD_BUTTON_CIRCLE}, {"cross", PAD_BUTTON_CROSS},
+        {"square", PAD_BUTTON_SQUARE},
+    };
+    for (iz i = 0; i < countof(BUTTONS); i++) {
+        if (str_equal_fold(name, str_from_cstr(BUTTONS[i].name))) {
+            *out = BUTTONS[i].bit;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool parse_game_presses(Str text, GameInput* input) {
+    iz pos = 0;
+    while (pos < text.len) {
+        iz comma = pos;
+        while (comma < text.len && text.data[comma] != ',') {
+            comma++;
+        }
+        Str item{text.data + pos, comma - pos};
+        iz at = 0;
+        while (at < item.len && item.data[at] != '@') {
+            at++;
+        }
+        if (at == 0 || at >= item.len || input->count >= (u32)countof(input->entries)) {
+            return false;
+        }
+        Str button{item.data, at};
+        Str frame_text{item.data + at + 1, item.len - at - 1};
+        u64 frame = 0;
+        u16 bits = 0;
+        if (!parse_pad_button(str_trim(button), &bits) ||
+            !parse_u64(str_trim(frame_text), &frame)) {
+            return false;
+        }
+        input->entries[input->count++] = {(u32)frame, bits};
+        pos = comma + 1;
+    }
+    return true;
+}
+
+static u16 game_pad_input(void* ctx) {
+    GameInput* input = (GameInput*)ctx;
+    u16 buttons = PAD_BUTTONS_RELEASED;
+    for (u32 i = 0; i < input->count; i++) {
+        GamePress const& press = input->entries[i];
+        if (input->frame >= press.frame && input->frame < press.frame + 8) {
+            buttons &= (u16)~press.buttons;
+        }
+    }
+    return buttons;
+}
+
+// Full-machine field loop: boot a BIOS and/or disc or sideload a PS-EXE, then
+// run until `options.frames` fields have been presented. Reports wall-clock
+// milliseconds per field, which is the number that decides whether a game runs
+// at its 60 Hz target.
+static bool run_game(Options const& options, RunResult* out) {
+    Arena* arena = arena_create(256 << 20);
+    CHECK(arena);
+    bool keep = false;
+    DEFER({
+        if (!keep)
+            arena_destroy(arena);
+    });
+
+    Disc disc{};
+    bool disc_loaded = false;
+    if (options.cd.len > 0) {
+        Str error;
+        if (!disc_load(&disc, options.cd, ConsoleRegion::America, &error)) {
+            std::println(stderr, "could not load disc: {}", error);
+            return false;
+        }
+        disc_loaded = true;
+    }
+    DEFER({
+        if (disc_loaded)
+            disc_unload(&disc);
+    });
+
+    Str bios_data;
+    if (options.bios.len > 0) {
+        if (!file_read(arena, options.bios, &bios_data) ||
+            bios_data.len != (iz)BUS_BIOS_SIZE) {
+            std::println(stderr, "could not read a 512 KiB BIOS: {}", options.bios);
+            return false;
+        }
+    }
+
+    Str exe_data;
+    if (options.rom_set) {
+        if (!file_read(arena, options.rom, &exe_data)) {
+            std::println(stderr, "could not read EXE: {}", options.rom);
+            return false;
+        }
+    }
+    if (exe_data.len == 0 && !disc_loaded) {
+        std::println(stderr, "the game path needs --rom, --cd, or both");
+        return false;
+    }
+
+    GameInput input{};
+    if (options.press.len > 0 && !parse_game_presses(options.press, &input)) {
+        std::println(stderr, "invalid --press list: {}", options.press);
+        return false;
+    }
+
+    MachineConfig config{};
+    config.bios = (u8 const*)bios_data.data;
+    config.bios_len = bios_data.len;
+    config.disc = disc_loaded ? &disc : nullptr;
+    config.region = disc_loaded ? disc.region : ConsoleRegion::America;
+    config.fastmem = options.fastmem != FastmemMode::Off;
+    config.pad_input = game_pad_input;
+    config.pad_input_ctx = &input;
+    config.trace_cd = options.trace_cd;
+    Machine* machine = machine_create(arena, config);
+    machine->cache.enabled = true;
+    machine->cache.paranoid = options.paranoid;
+    machine->cache.no_chain = options.no_chain;
+    MachineProfile profile_data{};
+    if (options.profile) {
+        machine->profile = &profile_data;
+    }
+
+    if (options.jit == JitMode::On || options.jit == JitMode::Auto) {
+#if PSX_ENABLE_JIT
+        if (!jit_host_supported()) {
+            std::println(stderr, "JIT is not available on this host");
+            return false;
+        }
+        machine->cache.jit = jit_create(machine->persistent);
+        if (machine->cache.jit == nullptr) {
+            std::println(stderr, "could not create the JIT backend");
+            return false;
+        }
+#endif
+    }
+
+    bool sideload_pending = exe_data.len > 0 && bios_data.len > 0;
+    if (exe_data.len > 0 && !sideload_pending) {
+        PsxExe exe{};
+        if (!psx_exe_load(machine, exe_data, &exe)) {
+            std::println(stderr, "invalid PS-EXE: {}", options.rom);
+            return false;
+        }
+    }
+
+    u64 const boot_budget = SIDELOAD_BOOT_BUDGET;
+    u64 boot_remain = boot_budget;
+    u32 fields = 0;
+    u64 const start_cycles = machine->cpu.cycles_total;
+    u64 const start_ns = machine_profile_now_ns();
+    u64 bucket_start_ns = start_ns;
+    u64 bucket_start_cycles = start_cycles;
+    u32 bucket_start_fields = 0;
+    Tty tty{};
+
+    while (fields < options.frames) {
+        input.frame = fields;
+        u64 before = machine->cpu.cycles_total;
+        machine_run(machine, 4'000'000, true);
+        bool at_hook = sideload_at_hook(machine->cpu.pc);
+
+        tty_poll_bios(&tty, &machine->cpu);
+        if (options.tty && tty.len > 0) {
+            std::fwrite(tty.data, 1, (size_t)tty.len, stdout);
+            std::fflush(stdout);
+            tty.len = 0;
+        }
+
+        if (machine_watch_contains(machine, machine->cpu.pc)) {
+            if (at_hook && sideload_pending) {
+                PsxExe exe{};
+                if (!psx_exe_load(machine, exe_data, &exe)) {
+                    std::println(stderr, "invalid PS-EXE: {}", options.rom);
+                    return false;
+                }
+                sideload_pending = false;
+            }
+            machine_ack_watch(machine);
+        }
+        if (sideload_pending) {
+            u64 used = machine->cpu.cycles_total - before;
+            if (used >= boot_remain) {
+                std::println(stderr, "BIOS did not reach the sideload hook");
+                return false;
+            }
+            boot_remain -= used;
+        }
+
+        if (machine->gpu.frame_ready) {
+            machine->gpu.frame_ready = false;
+            fields++;
+        }
+
+        if (options.report > 0 && fields - bucket_start_fields >= options.report) {
+            u64 now = machine_profile_now_ns();
+            u64 delta_fields = fields - bucket_start_fields;
+            f64 delta_s = (f64)(now - bucket_start_ns) / 1'000'000'000.0;
+            f64 delta_cycles = (f64)(machine->cpu.cycles_total - bucket_start_cycles);
+            std::println("fields {:5}: {:.2f} ms/field  {:.1f} fields/s  {:.0f} cycles/s", fields,
+                         delta_s * 1000.0 / (f64)delta_fields, (f64)delta_fields / delta_s,
+                         delta_cycles / delta_s);
+            bucket_start_ns = now;
+            bucket_start_cycles = machine->cpu.cycles_total;
+            bucket_start_fields = fields;
+        }
+    }
+
+    u64 end_ns = machine_profile_now_ns();
+    out->fields = fields;
+    out->cycles = machine->cpu.cycles_total - start_cycles;
+    out->seconds = (f64)(end_ns - start_ns) / 1'000'000'000.0;
+    out->compiles = 0;
+    out->patches = 0;
+#if PSX_ENABLE_JIT
+    if (machine->cache.jit != nullptr) {
+        out->compiles = jit_compile_count(machine->cache.jit);
+        out->patches = jit_patch_count(machine->cache.jit);
+    }
+#endif
+    out->profile = profile_data;
+
+    if (options.shot.len > 0) {
+        Arena* scratch = arena_create(8 << 20);
+        GpuDisplayArea area = gpu_display_area(&machine->gpu);
+        u32* row = push_array(scratch, u32, area.width > 0 ? area.width : 1);
+        char* path = str_to_cstr(scratch, options.shot);
+        if (FILE* file = std::fopen(path, "wb")) {
+            std::fprintf(file, "P6\n%u %u\n255\n", area.width, area.height);
+            for (u32 y = 0; y < area.height; y++) {
+                gpu_display_row(&machine->gpu, area, y, row);
+                for (u32 x = 0; x < area.width; x++) {
+                    u8 rgb[3] = {(u8)((row[x] >> 16) & 0xFF), (u8)((row[x] >> 8) & 0xFF),
+                                 (u8)(row[x] & 0xFF)};
+                    std::fwrite(rgb, 1, 3, file);
+                }
+            }
+            std::fclose(file);
+            std::println("shot:      {} {}x{} (pc {:08x})", options.shot, area.width, area.height,
+                         machine->cpu.pc);
+        }
+        arena_destroy(scratch);
+    }
+
+    machine_destroy(machine);
+    keep = true;
+    return true;
+}
+
 static void print_profile(MachineProfile const& profile, f64 seconds) {
-    u64 total = profile.cpu_ns + profile.gpu_ns + profile.timer_ns + profile.device_ns;
+    u64 sync_ns = profile.sync_gpu_ns + profile.sync_cd_ns + profile.sync_spu_ns +
+                  profile.sync_irq_ns;
+    u64 total = profile.cpu_ns + profile.gpu_ns + profile.timer_ns + profile.dma_ns +
+                profile.spu_ns + profile.device_ns + sync_ns;
     if (total == 0) {
         return;
     }
     std::println("profile ({} ns wall):", (u64)(seconds * 1'000'000'000.0));
     std::println("  cpu      {:5.1f}%  {} ms", 100.0 * (f64)profile.cpu_ns / (f64)total,
                  profile.cpu_ns / 1'000'000);
-    std::println("  timers   {:5.1f}%  {} ms", 100.0 * (f64)profile.timer_ns / (f64)total,
-                 profile.timer_ns / 1'000'000);
     std::println("  gpu      {:5.1f}%  {} ms", 100.0 * (f64)profile.gpu_ns / (f64)total,
                  profile.gpu_ns / 1'000'000);
-    std::println("  devices  {:5.1f}%  {} ms", 100.0 * (f64)profile.device_ns / (f64)total,
+    std::println("  slow     {:5.1f}%  {} ms", 100.0 * (f64)profile.timer_ns / (f64)total,
+                 profile.timer_ns / 1'000'000);
+    std::println("  dma      {:5.1f}%  {} ms", 100.0 * (f64)profile.dma_ns / (f64)total,
+                 profile.dma_ns / 1'000'000);
+    std::println("  spu      {:5.1f}%  {} ms", 100.0 * (f64)profile.spu_ns / (f64)total,
+                 profile.spu_ns / 1'000'000);
+    std::println("  sync     {:5.1f}%  {} ms", 100.0 * (f64)sync_ns / (f64)total,
+                 sync_ns / 1'000'000);
+    std::println("  other    {:5.1f}%  {} ms", 100.0 * (f64)profile.device_ns / (f64)total,
                  profile.device_ns / 1'000'000);
+    std::println("    gpu {} us  cd {} us  spu {} us  irq {} us",
+                 profile.sync_gpu_ns / 1000, profile.sync_cd_ns / 1000,
+                 profile.sync_spu_ns / 1000, profile.sync_irq_ns / 1000);
+    std::println("    slow: timer {} ms  sio {} ms  cd {} ms", profile.slow_timer_ns / 1'000'000,
+                 profile.slow_sio_ns / 1'000'000, profile.slow_cd_ns / 1'000'000);
+    std::println("  services {}  ({:.1f} ns/sync)", profile.services,
+                 profile.services ? (f64)sync_ns / (f64)profile.services : 0.0);
+}
+
+// Synthetic rasterizer workload. It measures the span writers directly so a
+// change can be compared without the game's CD and CPU variance.
+static bool run_raster() {
+    Arena* arena = arena_create(16 << 20);
+    CHECK(arena);
+    DEFER({ arena_destroy(arena); });
+
+    u16* vram = push_array(arena, u16, GPU_VRAM_PIXELS);
+    mem_zero(vram, GPU_VRAM_PIXELS * (iz)sizeof(u16));
+
+    // Four-bit page at (0,0), CLUT at (0,256). Index zero stays transparent.
+    for (u32 y = 0; y < 256; y++) {
+        for (u32 x = 0; x < 256; x += 4) {
+            u16 word = (u16)(((x + 0) & 0xF) | (((x + 1) & 0xF) << 4) |
+                             (((x + 2) & 0xF) << 8) | (((x + 3) & 0xF) << 12));
+            vram[(iz)y * GPU_VRAM_WIDTH + (x >> 2)] = word;
+        }
+    }
+    for (u32 i = 0; i < 16; i++) {
+        vram[(iz)256 * GPU_VRAM_WIDTH + i] =
+            (u16)(i == 0 ? 0 : (0x8000u | (i * 2u) | ((i * 4u) << 5) | ((i * 8u) << 10)));
+    }
+
+    // Eight-bit page at (256,0) and 16-bit page at (512,0).
+    for (u32 y = 0; y < 256; y++) {
+        for (u32 x = 0; x < 256; x += 2) {
+            u16 word = (u16)(((x & 0xFF) << 0) | (((x + 1) & 0xFF) << 8));
+            vram[(iz)y * GPU_VRAM_WIDTH + 256 + (x >> 1)] = word;
+            vram[(iz)y * GPU_VRAM_WIDTH + 512 + x] =
+                (u16)(0x8000u | ((x * 3u) & 0x7FFFu));
+            vram[(iz)y * GPU_VRAM_WIDTH + 512 + x + 1] =
+                (u16)(0x8000u | ((y * 5u) & 0x7FFFu));
+        }
+    }
+
+    RasterState state{};
+    state.area_right = 319;
+    state.area_bottom = 239;
+
+    auto make_triangle = [](u16 flags, u16 tpage, u16 clut, u8 shade) {
+        RasterPrim prim{};
+        prim.kind = PrimKind::Triangle;
+        prim.flags = flags;
+        prim.count = 3;
+        prim.tpage = tpage;
+        prim.clut = clut;
+        prim.verts[0] = {0, 0, shade, shade, shade, 0, 0};
+        prim.verts[1] = {255, 0, shade, shade, shade, 255, 0};
+        prim.verts[2] = {0, 255, shade, shade, shade, 0, 255};
+        return prim;
+    };
+
+    u32 const ITERATIONS = 2000;
+    u32 const TRI_PIXELS = 255u * 255u / 2u;
+
+    struct Case {
+        char const* name;
+        RasterPrim prim;
+    };
+    Case cases[] = {
+        {"textured 4bpp", make_triangle((u16)(PRIM_TEXTURED | PRIM_GOURAUD), 0, (u16)(256 << 6),
+                                        128)},
+        {"textured 8bpp",
+         make_triangle((u16)(PRIM_TEXTURED | PRIM_GOURAUD), (u16)(1u << 7), (u16)(256 << 6), 128)},
+        {"textured 16bpp",
+         make_triangle((u16)(PRIM_TEXTURED | PRIM_GOURAUD), (u16)(2u << 7), (u16)(256 << 6), 128)},
+        {"gouraud", make_triangle((u16)PRIM_GOURAUD, 0, 0, 128)},
+    };
+
+    for (Case& item : cases) {
+        u64 start = machine_profile_now_ns();
+        for (u32 i = 0; i < ITERATIONS; i++) {
+            raster_draw(vram, &state, &item.prim);
+        }
+        f64 seconds = (f64)(machine_profile_now_ns() - start) / 1'000'000'000.0;
+        f64 pixels = (f64)ITERATIONS * (f64)TRI_PIXELS;
+        std::println("raster {:>14}: {:.3f} s  {:.1f} Mtris/s  {:.1f} Mpx/s", item.name, seconds,
+                     (f64)ITERATIONS / seconds / 1'000'000.0, pixels / seconds / 1'000'000.0);
+    }
+
+    RasterPrim fill{};
+    fill.kind = PrimKind::Rect;
+    fill.count = 1;
+    fill.size_x = 320;
+    fill.size_y = 240;
+    fill.verts[0] = {0, 0, 200, 40, 90, 0, 0};
+    u64 start = machine_profile_now_ns();
+    for (u32 i = 0; i < ITERATIONS; i++) {
+        raster_draw(vram, &state, &fill);
+    }
+    f64 seconds = (f64)(machine_profile_now_ns() - start) / 1'000'000'000.0;
+    f64 pixels = (f64)ITERATIONS * 320.0 * 240.0;
+    std::println("raster {:>14}: {:.3f} s  {:.1f} Mrect/s  {:.1f} Mpx/s", "solid rect", seconds,
+                 (f64)ITERATIONS / seconds / 1'000'000.0, pixels / seconds / 1'000'000.0);
+    return true;
 }
 
 static f64 rate(RunResult const& result) {
@@ -279,6 +750,31 @@ int main(int argc, char** argv) {
     Options options;
     if (!parse_options(argc, argv, &options)) {
         return 1;
+    }
+
+    if (options.path == BenchPath::Raster) {
+        return run_raster() ? 0 : 1;
+    }
+
+    if (options.path == BenchPath::Game) {
+        if (options.frames == 0) {
+            options.frames = 300;
+        }
+        RunResult game{};
+        if (!run_game(options, &game)) {
+            return 1;
+        }
+        f64 fps = game.seconds > 0.0 ? (f64)game.fields / game.seconds : 0.0;
+        f64 ms = game.fields > 0 ? game.seconds * 1000.0 / (f64)game.fields : 0.0;
+        f64 cycles_per_s = rate(game);
+        std::println("game:      {:.3f} s  {} fields  {:.2f} ms/field  {:.1f} fields/s",
+                     game.seconds, game.fields, ms, fps);
+        std::println("cycles:    {}  {:.0f} cycles/s  ({} compiles, {} patches)", game.cycles,
+                     cycles_per_s, game.compiles, game.patches);
+        if (options.profile) {
+            print_profile(game.profile, game.seconds);
+        }
+        return 0;
     }
 
     bool run_precise_path =
