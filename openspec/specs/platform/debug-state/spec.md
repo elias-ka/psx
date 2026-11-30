@@ -221,7 +221,7 @@ behavior.
 
 #### Scenario: A normal run is unchanged
 
-- **WHEN** psx2 runs without a debug client
+- **WHEN** psx runs without a debug client
 - **THEN** CPU and device behavior matches a run without the debug state layer
 
 #### Scenario: State reads do not advance time

@@ -16,12 +16,12 @@ defaulting to `127.0.0.1`, and SHALL serve at most one client at a time.
 
 #### Scenario: A normal run opens no debug socket
 
-- **WHEN** psx2 runs without a debug-server option
+- **WHEN** psx runs without a debug-server option
 - **THEN** no debug TCP port is opened
 
 #### Scenario: An enabled server accepts a client
 
-- **WHEN** psx2 runs with the debug server enabled on a port
+- **WHEN** psx runs with the debug server enabled on a port
 - **THEN** an LLDB or GDB client can connect to that port
 
 #### Scenario: A second client does not disturb the first
@@ -215,7 +215,7 @@ PS-EXE or disc boot entry after sideload.
 
 #### Scenario: Wait mode starts at power-on
 
-- **WHEN** psx2 starts with the wait option and no client has connected
+- **WHEN** psx starts with the wait option and no client has connected
 - **THEN** no guest instruction has executed
 
 #### Scenario: Entry mode stops at the loaded program
@@ -282,3 +282,33 @@ unless the session was started in wait mode.
 
 - **WHEN** a client explicitly detaches from a machine that was running
 - **THEN** the machine continues running
+
+### Requirement: An idle debug listener does not slow emulation
+
+A run that opens a debug listener with no client attached SHALL execute the same
+frames at the same speed as a run without a listener. The per-instruction
+precise path and the per-step debug hooks SHALL engage only while a client is
+attached.
+
+Attaching SHALL halt the machine before its next step, and detaching SHALL
+return the run to its unattached speed without resetting the machine.
+
+#### Scenario: Booting with a listener open matches a plain run
+
+- **WHEN** a disc boots with `--debug-json` open and no client connects
+- **THEN** the fields per second match the same boot without the option, and the frame buffer and pixel-tag dumps are byte-identical
+
+#### Scenario: Attaching halts before the next step
+
+- **WHEN** a client connects to a running machine
+- **THEN** the machine halts and the client can read registers, step, and resume
+
+#### Scenario: Detaching restores speed
+
+- **WHEN** the last client detaches or its connection drops
+- **THEN** the scheduled block path resumes and the field rate returns to the unattached value
+
+#### Scenario: `--precise` is unaffected
+
+- **WHEN** a run is started with `--precise`
+- **THEN** it still single-steps from the first instruction, with or without a listener
