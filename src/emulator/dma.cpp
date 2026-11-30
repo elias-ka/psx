@@ -212,6 +212,24 @@ static bool dma_address_in_ram(Machine* machine, u32 address) {
     return (address & 0x00FFFFFFu) < machine->bus.ram_mirror_size;
 }
 
+// DMA endpoints are either main RAM or a device. Once `dma_address_in_ram`
+// accepts an address, the word lives in the RAM backing; mirrors wrap through
+// the same mask the bus page table uses. Keeping the device side on `bus_*`
+// preserves command decoding, side effects, and fault order.
+static u8* dma_ram_byte(Machine* machine, u32 address) {
+    return machine->bus.ram + (address & (BUS_RAM_SIZE - 1));
+}
+
+static u32 dma_ram_read_word(Machine* machine, u32 address) {
+    u32 value = 0;
+    mem_copy(&value, dma_ram_byte(machine, address), (iz)sizeof(value));
+    return value;
+}
+
+static void dma_ram_write_word(Machine* machine, u32 address, u32 value) {
+    mem_copy(dma_ram_byte(machine, address), &value, (iz)sizeof(value));
+}
+
 static bool dma_gpu_write_word(Machine* machine, u32 word) {
     bus_write32(&machine->bus, DMA_GP0_ADDRESS, word);
     return !machine->bus.fault;
@@ -236,11 +254,7 @@ static void dma_run_gpu_list(Machine* machine, bool to_device) {
             break;
         }
 
-        u32 header = bus_read32(&machine->bus, addr);
-        if (machine->bus.fault) {
-            bus_error = true;
-            break;
-        }
+        u32 header = dma_ram_read_word(machine, addr);
 
         u32 next = header & 0x00FFFFFFu;
         u32 count = header >> 24;
@@ -256,8 +270,8 @@ static void dma_run_gpu_list(Machine* machine, bool to_device) {
                     bus_error = true;
                     break;
                 }
-                u32 word = bus_read32(&machine->bus, addr);
-                if (machine->bus.fault || !dma_gpu_write_word(machine, word)) {
+                u32 word = dma_ram_read_word(machine, addr);
+                if (!dma_gpu_write_word(machine, word)) {
                     bus_error = true;
                     break;
                 }
@@ -301,18 +315,14 @@ static void dma_run_gpu_block(Machine* machine, bool to_device, bool update_madr
         }
 
         if (to_device) {
-            u32 word = bus_read32(&machine->bus, addr);
-            if (machine->bus.fault || !dma_gpu_write_word(machine, word)) {
+            u32 word = dma_ram_read_word(machine, addr);
+            if (!dma_gpu_write_word(machine, word)) {
                 bus_error = true;
                 break;
             }
         } else {
             u32 word = bus_read32(&machine->bus, DMA_GP0_ADDRESS);
-            bus_write32(&machine->bus, addr, word);
-            if (machine->bus.fault) {
-                bus_error = true;
-                break;
-            }
+            dma_ram_write_word(machine, addr, word);
         }
         addr = (addr + step) & 0x00FFFFFFu;
     }
@@ -381,11 +391,7 @@ static void dma_run_otc(Machine* machine) {
             break;
         }
         u32 next = i + 1 == count ? 0x00FFFFFFu : (addr - 4u) & 0x00FFFFFFu;
-        bus_write32(&machine->bus, addr, next);
-        if (machine->bus.fault) {
-            bus_error = true;
-            break;
-        }
+        dma_ram_write_word(machine, addr, next);
         addr = (addr - 4u) & 0x00FFFFFFu;
     }
 
@@ -442,11 +448,7 @@ static void dma_run_cdrom(Machine* machine) {
         }
 
         u32 word = cdrom_read_word(&machine->cdrom);
-        bus_write32(&machine->bus, addr, word);
-        if (machine->bus.fault) {
-            bus_error = true;
-            break;
-        }
+        dma_ram_write_word(machine, addr, word);
 
         addr = (addr + 4u) & 0x00FFFFFFu;
         words++;
@@ -506,21 +508,13 @@ static void dma_run_spu(Machine* machine) {
         }
 
         if (to_device) {
-            u32 word = bus_read32(&machine->bus, addr);
-            if (machine->bus.fault) {
-                bus_error = true;
-                break;
-            }
+            u32 word = dma_ram_read_word(machine, addr);
             if (mode_ok) {
                 spu_transfer_write_word(&machine->spu, word);
             }
         } else {
             u32 word = mode_ok ? spu_transfer_read_word(&machine->spu) : 0u;
-            bus_write32(&machine->bus, addr, word);
-            if (machine->bus.fault) {
-                bus_error = true;
-                break;
-            }
+            dma_ram_write_word(machine, addr, word);
         }
 
         addr = (addr + 4u) & 0x00FFFFFFu;
@@ -579,19 +573,11 @@ static void dma_run_mdec(Machine* machine, bool to_device) {
             break;
         }
         if (to_device) {
-            u32 word = bus_read32(&machine->bus, addr);
-            if (machine->bus.fault) {
-                bus_error = true;
-                break;
-            }
+            u32 word = dma_ram_read_word(machine, addr);
             mdec_write(&machine->mdec, 0, word);
         } else {
             u32 word = mdec_read(&machine->mdec, 0);
-            bus_write32(&machine->bus, addr, word);
-            if (machine->bus.fault) {
-                bus_error = true;
-                break;
-            }
+            dma_ram_write_word(machine, addr, word);
         }
         addr = (addr + 4u) & 0x00FFFFFFu;
         words++;
