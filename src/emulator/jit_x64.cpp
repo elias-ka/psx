@@ -35,11 +35,16 @@ asmjit::JitRuntime& jit_runtime() {
 }
 
 #if defined(_WIN32)
-inline constexpr u32 JIT_FRAME_SIZE = 56; // 32 shadow, 8 store arg, 8 start cycles, 8 alignment
+inline constexpr u32 JIT_FRAME_SIZE = 48; // 32 shadow, 8 store arg, 8 start cycles
 inline constexpr u32 JIT_START_CYCLES_OFFSET = 40;
+inline x86::Gp const JIT_CYCLES_REG = x86::rdi;
 #else
+// SysV keeps the code-cache pointer in the root frame so r15 can carry the
+// cycle total across chained blocks.
 inline constexpr u32 JIT_FRAME_SIZE = 24;
 inline constexpr u32 JIT_START_CYCLES_OFFSET = 0;
+inline constexpr u32 JIT_CACHE_STACK_OFFSET = 8;
+inline x86::Gp const JIT_CYCLES_REG = x86::r15;
 #endif
 
 // Per-machine executable spans. `cpu_run_until` retires the whole list when
@@ -182,8 +187,7 @@ void store_imm_gpr(x86::Assembler& a, u32 reg, u32 value) {
 void emit_common(x86::Assembler& a, CachedOp const* op, u32 pc) {
     (void)pc;
     if (op->fetch_cycles != 0) {
-        a.add(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)),
-              asmjit::imm((u64)op->fetch_cycles));
+        a.add(JIT_CYCLES_REG, asmjit::imm((u64)op->fetch_cycles));
     }
 }
 
@@ -225,7 +229,7 @@ static u32 emit_direct_store(x86::Assembler& a, CachedOp const* op, u32 width) {
 static void emit_bios_data_cost(x86::Assembler& a) {
     a.movzx(x86::ecx, x86::byte_ptr(x86::rbp, offsetof(Bus, bios_cycles)));
     a.dec(x86::ecx);
-    a.add(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), x86::rcx);
+    a.add(JIT_CYCLES_REG, x86::rcx);
 }
 
 static void emit_load_commit(x86::Assembler& a, CachedOp const* op) {
@@ -260,15 +264,16 @@ static void emit_stop_state(x86::Assembler& a, CachedOp const* op, u32 pc,
 }
 
 // The checked access used by the JIT's slow path and by a patched callsite.
-// `continuation` is the op's commit/done label inside the block. cycles_total
-// is memory-resident in this backend; the helper leaves the checked data cost
-// in Cpu::cycles and this code folds it into the total exactly once.
+// `continuation` is the op's commit/done label inside the block. The cycle
+// total lives in a callee-saved host register; the helper leaves a checked
+// load's data cost in Cpu::cycles and this code folds it in exactly once.
 static void emit_checked_access(x86::Assembler& a, CachedOp const* op, u32 pc, u32 size_sign,
                                 bool is_store, asmjit::Label epilogue, asmjit::Label stop,
                                 asmjit::Label continuation) {
     // The C helper raises exceptions against `current_pc`, which the hot path
     // no longer maintains per op.
     a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, current_pc)), asmjit::imm(pc));
+    a.mov(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), JIT_CYCLES_REG);
     if (is_store) {
         a.mov(x86::r10d, x86::dword_ptr(x86::rbx, op->rt * 4));
 #if defined(_WIN32)
@@ -306,7 +311,7 @@ static void emit_checked_access(x86::Assembler& a, CachedOp const* op, u32 pc, u
         a.mov(x86::rax, asmjit::imm((uint64_t)(uintptr_t)&cpu_jit_load));
         a.call(x86::rax);
         a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, cycles)));
-        a.add(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), x86::rdx);
+        a.add(JIT_CYCLES_REG, x86::rdx);
         a.cmp(x86::byte_ptr(x86::rbx, offsetof(Cpu, exception_taken)), asmjit::imm(0));
         a.jne(epilogue);
     }
@@ -404,7 +409,7 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
             } else {
                 emit_direct_load(a, width, sign);
                 if ((addr & 0x1FFFFFFFu) < bus->ram_mirror_size) {
-                    a.add(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), asmjit::imm(6));
+                    a.add(JIT_CYCLES_REG, asmjit::imm(6));
                 } else {
                     emit_bios_data_cost(a);
                 }
@@ -472,7 +477,7 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
             access_offset = (u32)a.offset();
             emit_direct_load(a, width, sign);
             // RAM data cost is 7 cycles; the fetch is already counted.
-            a.add(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), asmjit::imm(6));
+            a.add(JIT_CYCLES_REG, asmjit::imm(6));
             a.jmp(commit);
         }
 
@@ -547,7 +552,7 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
         } else {
             emit_direct_load(a, width, sign);
             // RAM data cost is 7 cycles; the fetch is already counted.
-            a.add(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), asmjit::imm(6));
+            a.add(JIT_CYCLES_REG, asmjit::imm(6));
             a.jmp(commit);
         }
 
@@ -611,7 +616,7 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
                 a.mov(x86::eax, x86::dword_ptr(x86::r12, x86::rdx));
             }
             // RAM data cost is 7 cycles; the fetch is already counted.
-            a.add(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), asmjit::imm(6));
+            a.add(JIT_CYCLES_REG, asmjit::imm(6));
             a.jmp(commit);
         }
     }
@@ -876,6 +881,7 @@ void emit_inline(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
 }
 
 void emit_helper_call(x86::Assembler& a, u32 index) {
+    a.mov(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), JIT_CYCLES_REG);
 #if defined(_WIN32)
     a.mov(x86::rcx, x86::rbx);
     a.mov(x86::rdx, x86::rbp);
@@ -889,6 +895,7 @@ void emit_helper_call(x86::Assembler& a, u32 index) {
 #endif
     a.mov(x86::rax, asmjit::imm((uint64_t)(uintptr_t)&cpu_jit_step_op));
     a.call(x86::rax);
+    a.mov(JIT_CYCLES_REG, x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)));
 }
 
 // Resolves the next compiled block for the tail jump. The generated code has
@@ -934,21 +941,24 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
     a.push(x86::r13);
     a.push(x86::r14);
     a.push(x86::r15);
+#if defined(_WIN32)
+    a.push(x86::rdi);
+#endif
     a.sub(x86::rsp, JIT_FRAME_SIZE);
 
 #if defined(_WIN32)
     a.mov(x86::rbx, x86::rcx);
     a.mov(x86::rbp, x86::rdx);
     a.mov(x86::r15, x86::r8);
-    a.mov(x86::rax, x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)));
-    a.mov(x86::qword_ptr(x86::rsp, JIT_START_CYCLES_OFFSET), x86::rax);
+    a.mov(JIT_CYCLES_REG, x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)));
+    a.mov(x86::qword_ptr(x86::rsp, JIT_START_CYCLES_OFFSET), JIT_CYCLES_REG);
     a.mov(x86::r13, x86::r9);
 #else
     a.mov(x86::rbx, x86::rdi);
     a.mov(x86::rbp, x86::rsi);
-    a.mov(x86::r15, x86::rdx);
-    a.mov(x86::rax, x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)));
-    a.mov(x86::qword_ptr(x86::rsp, JIT_START_CYCLES_OFFSET), x86::rax);
+    a.mov(x86::qword_ptr(x86::rsp, JIT_CACHE_STACK_OFFSET), x86::rdx);
+    a.mov(JIT_CYCLES_REG, x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)));
+    a.mov(x86::qword_ptr(x86::rsp, JIT_START_CYCLES_OFFSET), JIT_CYCLES_REG);
     a.mov(x86::r13, x86::rcx);
 #endif
 
@@ -1041,7 +1051,7 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
     a.jne(return_block);
     a.cmp(x86::byte_ptr(x86::rbp, offsetof(Bus, immediate)), asmjit::imm(0));
     a.jne(return_block);
-    a.cmp(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), x86::r13);
+    a.cmp(JIT_CYCLES_REG, x86::r13);
     a.jae(return_block);
 
     a.mov(x86::eax, x86::dword_ptr(x86::rbx, offsetof(Cpu, cop0) + COP0_SR * 4));
@@ -1069,9 +1079,14 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
 
     asmjit::Label slow_chain = a.new_label();
     asmjit::Label enter_next = a.new_label();
-    a.test(x86::r15, x86::r15);
+#if defined(_WIN32)
+    a.mov(x86::r10, x86::r15);
+#else
+    a.mov(x86::r10, x86::qword_ptr(x86::rsp, JIT_CACHE_STACK_OFFSET));
+#endif
+    a.test(x86::r10, x86::r10);
     a.jz(return_block);
-    a.cmp(x86::byte_ptr(x86::r15, offsetof(CodeCache, no_chain)), asmjit::imm(0));
+    a.cmp(x86::byte_ptr(x86::r10, offsetof(CodeCache, no_chain)), asmjit::imm(0));
     a.jne(return_block);
 
     // Resolve the successor from the code cache without a host call. The
@@ -1083,11 +1098,11 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
     a.shr(x86::edx, 2);
     a.and_(x86::edx, asmjit::imm(BLOCK_CACHE_BLOCKS - 1));
     a.imul(x86::rdx, x86::rdx, asmjit::imm((s32)sizeof(CachedBlock)));
-    a.mov(x86::rcx, x86::qword_ptr(x86::r15, offsetof(CodeCache, blocks)));
+    a.mov(x86::rcx, x86::qword_ptr(x86::r10, offsetof(CodeCache, blocks)));
     a.add(x86::rcx, x86::rdx);
     a.cmp(x86::dword_ptr(x86::rcx, offsetof(CachedBlock, pc)), x86::eax);
     a.jne(slow_chain);
-    a.cmp(x86::byte_ptr(x86::r15, offsetof(CodeCache, paranoid)), asmjit::imm(0));
+    a.cmp(x86::byte_ptr(x86::r10, offsetof(CodeCache, paranoid)), asmjit::imm(0));
     a.jne(slow_chain);
     a.mov(x86::edx, x86::dword_ptr(x86::rbp, offsetof(Bus, code_generation)));
     a.cmp(x86::dword_ptr(x86::rcx, offsetof(CachedBlock, generation)), x86::edx);
@@ -1104,11 +1119,11 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
 #if defined(_WIN32)
     a.mov(x86::rcx, x86::rbx);
     a.mov(x86::rdx, x86::rbp);
-    a.mov(x86::r8, x86::r15);
+    a.mov(x86::r8, x86::r10);
 #else
     a.mov(x86::rdi, x86::rbx);
     a.mov(x86::rsi, x86::rbp);
-    a.mov(x86::rdx, x86::r15);
+    a.mov(x86::rdx, x86::r10);
 #endif
     a.mov(x86::rax, asmjit::imm((uint64_t)(uintptr_t)&cpu_jit_chain));
     a.call(x86::rax);
@@ -1122,9 +1137,13 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
 
     a.bind(return_block);
     a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, in_delay_slot)), asmjit::imm(0));
-    a.mov(x86::rax, x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)));
+    a.mov(x86::rax, JIT_CYCLES_REG);
+    a.mov(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), JIT_CYCLES_REG);
     a.sub(x86::rax, x86::qword_ptr(x86::rsp, JIT_START_CYCLES_OFFSET));
     a.add(x86::rsp, JIT_FRAME_SIZE);
+#if defined(_WIN32)
+    a.pop(x86::rdi);
+#endif
     a.pop(x86::r15);
     a.pop(x86::r14);
     a.pop(x86::r13);

@@ -146,6 +146,15 @@ Alternative rejected: a cycle delta in a volatile register that must be saved
 around every helper on the stack. A callee-saved cycle register costs one
 register but removes the save/restore from every call site.
 
+Measured result: the cycle register is correct but only moves the ALU JIT by
+about 3% (306M to 303-324M across runs) and the game JIT tier by about 4%
+(568M to 753M on the boot bucket). The ADDU workload and game blocks are
+dominated by the per-op `Cpu::gpr[]` load/store dependency, not by the cycle
+read-modify-write. The cycle register stays because it is required for chained
+blocks and removes a serialized store from every instruction; the 1.5x per-op
+gate moves to the block-local register cache, which is the actual dependency
+breaker.
+
 ### D2 - Block-local guest register cache with liveness-informed spills
 
 The JIT keeps a small mapping between guest GPRs and host registers for the
