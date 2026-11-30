@@ -1,5 +1,7 @@
 #include "gte.h"
 
+#include <bit>
+
 // Geometry Transformation Engine (COP2). Register packing, command encodings,
 // saturation flags, and the UNR division table follow
 // ps1_docs/cpu/gte/geometrytransformationenginegte.md.
@@ -47,12 +49,7 @@ static inline s16 matrix_element(s16 const (*matrix)[2], u32 index) {
 }
 
 static inline u32 count_leading_zeroes_32(u32 value) {
-    u32 count = 0;
-    while (value && (value & 0x80000000u) == 0) {
-        count++;
-        value <<= 1;
-    }
-    return count;
+    return value == 0 ? 32u : (u32)std::countl_zero(value);
 }
 
 // Left shift that normalizes a nonzero 16-bit divisor so bit 15 is set.
@@ -60,12 +57,7 @@ static inline u32 normalization_shift_16(u32 value) {
     if (value == 0) {
         return 0;
     }
-    u32 count = 0;
-    while ((value & 0x8000u) == 0) {
-        count++;
-        value <<= 1;
-    }
-    return count;
+    return 16u - (u32)std::bit_width((u16)value);
 }
 
 // Checks the 44-bit MAC range and records the overflow flag. Returns the value
