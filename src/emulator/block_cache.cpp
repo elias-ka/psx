@@ -544,6 +544,7 @@ static CachedBlock* code_cache_build(CodeCache* cache, Bus* bus, u32 pc, u32 con
     block->slot_index = BLOCK_NO_SLOT;
     block->count = 0;
     block->jit_entry = nullptr;
+    block->jit_chain_entry = nullptr;
     block->hot = 0;
     block->jit_state = JitState::None;
 
@@ -643,6 +644,7 @@ void code_cache_init(CodeCache* cache, Arena* arena) {
     cache->block_count = BLOCK_CACHE_BLOCKS;
     cache->paranoid = false;
     cache->enabled = true;
+    cache->no_chain = false;
     cache->jit = nullptr;
     cache->jit_generation = 0;
     cache->jit_map_generation = 0;

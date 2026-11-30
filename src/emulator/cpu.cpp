@@ -1385,6 +1385,7 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
             for (u32 i = 0; i < cache->block_count; i++) {
                 CachedBlock* block = &cache->blocks[i];
                 block->jit_entry = nullptr;
+                block->jit_chain_entry = nullptr;
                 block->jit_state = JitState::None;
                 block->hot = 0;
             }

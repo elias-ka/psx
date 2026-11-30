@@ -136,10 +136,12 @@ struct CachedBlock {
     CachedOp ops[BLOCK_MAX_OPS];
     u32 words[BLOCK_MAX_OPS]; // paranoid verification and flush revalidation
 
-    // Optional JIT code. `jit_entry` is null until the block is compiled;
-    // `hot` counts executions before compilation. Appended so the interpreter
-    // layout stays unchanged for existing callers.
+    // Optional JIT code. `jit_entry` is null until the block is compiled and
+    // is the full entry used by the runner and the differential tests.
+    // `jit_chain_entry` skips the root register frame and is used only from
+    // generated block ends. `hot` counts executions before compilation.
     void* jit_entry;
+    void* jit_chain_entry;
     u16 hot;
     JitState jit_state;
     u8 jit_pad[5];
@@ -163,6 +165,9 @@ struct CodeCache {
     u32 block_count;
     bool paranoid;
     bool enabled; // false runs the single-step path inside the scheduler
+    // Debug/benchmark switch: keep compiled blocks but return to the runner at
+    // every block boundary instead of chaining.
+    bool no_chain;
     JitBackend* jit;
 
     // JIT bookkeeping shared with chained blocks. `jit_generation` retires all

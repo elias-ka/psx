@@ -1659,6 +1659,48 @@ static void test_jit_block_differential() {
 
     arena_destroy(arena);
 }
+
+static void test_jit_chain_differential() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+    cache->jit = jit_create(machine->persistent);
+    check(cache->jit != nullptr, "chain differential JIT created");
+
+    // Two-block loop: the first block runs the loop body, the second holds the
+    // exit jump and the self-loop the run stops at.
+    u32 pc = 0x00110000;
+    u32 exit_pc = pc + 0x24;
+    bus_write32(bus, pc + 0x00, 0x24080000); // addiu t0, zero, 0
+    bus_write32(bus, pc + 0x04, 0x24090064); // addiu t1, zero, 100
+    bus_write32(bus, pc + 0x08, 0x25080001); // addiu t0, t0, 1
+    bus_write32(bus, pc + 0x0C, 0xAC080180); // sw t0, 0x180(zero)
+    bus_write32(bus, pc + 0x10, 0x0109502A); // slt t2, t0, t1
+    bus_write32(bus, pc + 0x14, 0x1540FFFC); // bne t2, zero, loop
+    bus_write32(bus, pc + 0x18, 0);          // delay slot
+    bus_write32(bus, pc + 0x1C, 0x08000000u | ((exit_pc >> 2) & 0x03FFFFFFu)); // j exit
+    bus_write32(bus, pc + 0x20, 0);                                            // delay slot
+    bus_write32(bus, exit_pc + 0, 0x08000000u | ((exit_pc >> 2) & 0x03FFFFFFu));
+    bus_write32(bus, exit_pc + 4, 0);
+
+    u32 watch_pc = exit_pc;
+    CpuWatch watch{&watch_pc, 1, nullptr};
+    reset_cpu_for_program(machine, pc);
+    CpuRunStop stop = cpu_run_until(&machine->cpu, bus, cache, 1'000'000, watch);
+    check(stop == CpuRunStop::WatchPc, "chain differential stops at the watch pc");
+    Cpu jit_cpu = machine->cpu;
+    u32 stored = bus_read32(bus, 0x00000180);
+
+    reset_cpu_for_program(machine, pc);
+    while (machine->cpu.pc != exit_pc) {
+        cpu_step(&machine->cpu, bus);
+    }
+    check_cpu_same(&jit_cpu, &machine->cpu, "chained blocks match single-step");
+    check(stored == 100u, "chained loop runs every iteration");
+
+    arena_destroy(arena);
+}
 #endif
 
 static void test_cpu_state_differential() {
@@ -5296,6 +5338,7 @@ int main() {
     test_jit_memory_differential();
     test_jit_exception_differential();
     test_jit_block_differential();
+    test_jit_chain_differential();
 #endif
     test_cpu_state_differential();
     test_load_delay_modes();
