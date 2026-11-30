@@ -16,17 +16,19 @@
 #include "timers.h"
 #include "trace_dev.h"
 
-// Devices advance on a batch boundary instead of on every instruction. Thirty
-// two CPU cycles is ~0.95 us: far below a scanline (2152.5 cycles) or an SPU
-// sample (768), and small enough that interrupt latency stays negligible. The
-// trade-off is deliberate: device time is exact in total, only coarser in
-// granularity. `openspec/changes/fast-core/design.md` records the reasoning.
+// Devices advance on a batch boundary instead of on every instruction. Two
+// hundred fifty-six CPU cycles is ~7.6 us: far below a scanline (2152.5 cycles)
+// or an SPU sample (768), and small enough that timer interrupt latency stays
+// under one scanline. The trade-off is deliberate: device time is exact in
+// total, only coarser in granularity. `openspec/changes/fast-core/design.md`
+// records the original 32-cycle reasoning; `maximize-frame-throughput` widens
+// the batch to cut the scheduler stop count.
 //
 // Two exceptions stay on instruction time: the GPU, so `frame_ready` and
 // hblank edges remain exact (its step is a multiply-add in the common case),
 // and DMA starts, because software measures a transfer from the instruction
 // that requests it and the idle case is a single masked branch.
-inline constexpr u32 MACHINE_DEVICE_BATCH_CYCLES = 32;
+inline constexpr u32 MACHINE_DEVICE_BATCH_CYCLES = 256;
 
 // Addresses the scheduled run must stop before executing so the caller can
 // observe them: the PS-EXE sideload hook and the BIOS TTY call sites. The TTY
@@ -64,7 +66,17 @@ struct MachineProfile {
     u64 cpu_ns;
     u64 gpu_ns;
     u64 timer_ns;
+    u64 dma_ns;
+    u64 spu_ns;
     u64 device_ns;
+    u64 slow_timer_ns;
+    u64 slow_sio_ns;
+    u64 slow_cd_ns;
+    u64 sync_gpu_ns;
+    u64 sync_cd_ns;
+    u64 sync_spu_ns;
+    u64 sync_irq_ns;
+    u64 services;
 };
 
 u64 machine_profile_now_ns();

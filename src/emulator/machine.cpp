@@ -4,6 +4,10 @@
 
 #include <print>
 
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+
 // DRAM controller. ps1_docs/system/memorycontrol.md: bits 8 and 9 are the high
 // bit of each /RAS bank size, bit 10 enables the second bank, and bit 11 is the
 // low bit common to both. The BIOS resets to 00000B88h, which describes an 8 MiB
@@ -655,7 +659,40 @@ static void sync_spu_irq(Machine* machine) {
     }
 }
 
-u64 machine_profile_now_ns() { return os_time_ns(); }
+u64 machine_profile_now_ns() {
+    // QPC is a VM exit on some hosts, which makes it useless for whole-frame
+    // profiling: the timer would dominate the profile. The invariant TSC is a
+    // single instruction; calibrate it once against os_time_ns and convert
+    // with a fixed-point multiply.
+#if defined(_MSC_VER)
+    auto rdtsc = [] { return __rdtsc(); };
+#elif defined(__x86_64__) || defined(__i386__)
+    auto rdtsc = [] { return __builtin_ia32_rdtsc(); };
+#else
+    return os_time_ns();
+#endif
+    static u64 tsc_hz = 0;
+    if (tsc_hz == 0) {
+        u64 host_start = os_time_ns();
+        u64 tsc_start = rdtsc();
+        u64 host_end = host_start;
+        while (host_end - host_start < 5'000'000ull) {
+            host_end = os_time_ns();
+        }
+        u64 tsc_end = rdtsc();
+        u64 host_delta = host_end - host_start;
+        u64 tsc_delta = tsc_end - tsc_start;
+        if (host_delta == 0 || tsc_delta == 0) {
+            return os_time_ns();
+        }
+        tsc_hz = tsc_delta * 1'000'000'000ull / host_delta;
+        if (tsc_hz == 0) {
+            return os_time_ns();
+        }
+    }
+    u64 ticks = rdtsc();
+    return ticks / tsc_hz * 1'000'000'000ull + (ticks % tsc_hz) * 1'000'000'000ull / tsc_hz;
+}
 
 u32 machine_step(Machine* machine) {
     CHECK(machine);
@@ -779,16 +816,27 @@ static void machine_service_slow(Machine* machine) {
     u32 delta = (u32)(now - machine->slow_last_cycle);
     u32 hblank_ticks = machine->gpu.hblank_count - machine->hblank_cursor;
     u32 vblank_ticks = machine->gpu.vblank_count - machine->vblank_cursor;
+    MachineProfile* profile = machine->profile;
 
+    u64 t0 = profile ? machine_profile_now_ns() : 0;
     raise_timer_interrupts(machine, delta, hblank_ticks, vblank_ticks);
+    u64 t1 = profile ? machine_profile_now_ns() : 0;
     if (sio0_step(&machine->sio0, delta)) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CONTROLLER);
     }
     if (sio1_step(&machine->sio1, delta)) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_SIO);
     }
+    u64 t2 = profile ? machine_profile_now_ns() : 0;
     cdrom_step(&machine->cdrom, delta);
+    u64 t3 = profile ? machine_profile_now_ns() : 0;
     sync_cdrom_irq(machine);
+    if (profile) {
+        u64 t4 = machine_profile_now_ns();
+        profile->slow_timer_ns += t1 - t0;
+        profile->slow_sio_ns += t2 - t1;
+        profile->slow_cd_ns += t4 - t2;
+    }
 
     machine->slow_last_cycle = now;
     machine->hblank_cursor = machine->gpu.hblank_count;
@@ -824,22 +872,52 @@ static void machine_service_immediate(Machine* machine) {
 
 static void machine_service_due(Machine* machine, MachineDeadlines deadlines) {
     u64 now = machine->cpu.cycles_total;
+    MachineProfile* profile = machine->profile;
+    if (profile) {
+        profile->services++;
+    }
     if (deadlines.gpu <= now) {
+        u64 t0 = profile ? machine_profile_now_ns() : 0;
         machine_service_gpu(machine);
+        if (profile) {
+            profile->gpu_ns += machine_profile_now_ns() - t0;
+        }
     }
     if (deadlines.slow <= now) {
+        u64 t0 = profile ? machine_profile_now_ns() : 0;
         machine_service_slow(machine);
+        if (profile) {
+            profile->timer_ns += machine_profile_now_ns() - t0;
+        }
     }
     if (deadlines.dma <= now) {
+        u64 t0 = profile ? machine_profile_now_ns() : 0;
         machine_service_dma(machine);
+        if (profile) {
+            profile->dma_ns += machine_profile_now_ns() - t0;
+        }
     }
     if (deadlines.spu <= now) {
+        u64 t0 = profile ? machine_profile_now_ns() : 0;
         machine_service_spu(machine);
+        if (profile) {
+            profile->spu_ns += machine_profile_now_ns() - t0;
+        }
     }
+    u64 t_sync = profile ? machine_profile_now_ns() : 0;
     sync_gpu_irq(machine);
+    u64 t_cd = profile ? machine_profile_now_ns() : 0;
     sync_cdrom_irq(machine);
+    u64 t_spu = profile ? machine_profile_now_ns() : 0;
     sync_spu_irq(machine);
+    u64 t_irq = profile ? machine_profile_now_ns() : 0;
     interrupts_update_cpu(&machine->interrupts, &machine->cpu);
+    if (profile) {
+        profile->sync_gpu_ns += t_cd - t_sync;
+        profile->sync_cd_ns += t_spu - t_cd;
+        profile->sync_spu_ns += t_irq - t_spu;
+        profile->sync_irq_ns += machine_profile_now_ns() - t_irq;
+    }
 }
 
 u64 machine_run(Machine* machine, u64 cycle_limit, bool stop_on_frame) {
@@ -849,7 +927,7 @@ u64 machine_run(Machine* machine, u64 cycle_limit, bool stop_on_frame) {
     // Start a fresh scheduled session at the current cycle.
     if (!machine->scheduler_started) {
         // Flush the precise path's residual timer batch before resyncing, or
-        // those sub-32 owed cycles would be skipped.
+        // those sub-batch owed cycles would be skipped.
         if (machine->device_cycles > 0) {
             raise_timer_interrupts(machine, machine->device_cycles, machine->device_hblank_ticks,
                                    machine->device_vblank_ticks);
@@ -905,17 +983,25 @@ u64 machine_run(Machine* machine, u64 cycle_limit, bool stop_on_frame) {
             target = end;
         }
 
+        u64 cpu_start_ns = machine->profile ? machine_profile_now_ns() : 0;
         CpuRunStop stop =
             cpu_run_until(&machine->cpu, &machine->bus, &machine->cache, target, watch);
+        u64 cpu_end_ns = machine->profile ? machine_profile_now_ns() : 0;
         if (stop == CpuRunStop::WatchPc) {
             // A watch stop is an observation boundary, not a device boundary.
             // Service any deadline the CPU has already passed so frequent
             // observation PCs (the BIOS TTY sites) cannot starve the GPU.
             machine_service_due(machine, machine_deadlines(machine));
+            if (machine->profile) {
+                machine->profile->cpu_ns += cpu_end_ns - cpu_start_ns;
+            }
             break;
         }
         if (stop == CpuRunStop::Immediate) {
             machine_service_immediate(machine);
+            if (machine->profile) {
+                machine->profile->cpu_ns += cpu_end_ns - cpu_start_ns;
+            }
             if (stop_on_frame && machine->gpu.frame_ready) {
                 break;
             }
@@ -923,6 +1009,9 @@ u64 machine_run(Machine* machine, u64 cycle_limit, bool stop_on_frame) {
         }
 
         machine_service_due(machine, deadlines);
+        if (machine->profile) {
+            machine->profile->cpu_ns += cpu_end_ns - cpu_start_ns;
+        }
         if (stop_on_frame && machine->gpu.frame_ready) {
             break;
         }
