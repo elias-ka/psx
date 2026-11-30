@@ -217,9 +217,10 @@ u32 timers_step(Timers* timers, u32 cycles, u32 hblank_ticks, u32 vblank_ticks) 
         // A channel only needs per-tick work when a compare or overflow event
         // can land inside this window. Otherwise the counter advances by the
         // whole tick count in one step, which leaves the counter, flags, and
-        // interrupt line in exactly the state the walk would produce. Timers
-        // free-run at one tick per cycle, so the walk is the hottest loop in
-        // the machine; the fast path is what makes it affordable.
+        // interrupt line in exactly the state the walk would produce. When an
+        // event is in the window, jump straight to the tick before it and let
+        // the normal tick handler produce the event, so a repeating timer does
+        // not walk every free-running cycle.
         // ps1_docs/system/timers.md
         u32 distance_to_target = (u32)((channel->target - channel->counter) & 0xFFFF);
         bool compare_in_window = distance_to_target != 0 && distance_to_target <= ticks;
@@ -227,8 +228,21 @@ u32 timers_step(Timers* timers, u32 cycles, u32 hblank_ticks, u32 vblank_ticks) 
         if (ticks < 0x10000 && !compare_in_window && !overflow_in_window) {
             channel->counter = (u16)(channel->counter + ticks);
         } else {
-            for (u32 tick = 0; tick < ticks; tick++) {
+            u32 remaining = ticks;
+            while (remaining > 0) {
+                u32 distance = (u32)((channel->target - channel->counter) & 0xFFFF);
+                u32 to_compare = distance != 0 ? distance : 0x10000u;
+                u32 to_overflow = 0xFFFFu - (u32)channel->counter;
+                u32 to_event = to_compare < to_overflow ? to_compare : to_overflow;
+                if (to_event > remaining) {
+                    channel->counter = (u16)(channel->counter + remaining);
+                    break;
+                }
+                u32 advance = to_event > 0 ? to_event - 1 : 0;
+                channel->counter = (u16)(channel->counter + advance);
+                remaining -= advance;
                 timer_tick(channel);
+                remaining--;
             }
         }
         if (gated && (i == 0 || i == 1) && gatm == 1 && sync_events != 0) {
