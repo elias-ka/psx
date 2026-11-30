@@ -64,6 +64,10 @@ struct TextureInfo {
     s32 mask_y;
     s32 offset_x;
     s32 offset_y;
+    u32 mask_u;
+    u32 mask_v;
+    u32 or_u;
+    u32 or_v;
     u32 depth;
 };
 
@@ -129,18 +133,38 @@ static TextureInfo make_texture(u16 const* vram, u32 tpage, u16 clut, u32 tex_wi
     tex.mask_y = (s32)((tex_window >> 5) & 0x1F);
     tex.offset_x = (s32)((tex_window >> 10) & 0x1F);
     tex.offset_y = (s32)((tex_window >> 15) & 0x1F);
+    // The window runs in 8-pixel units. Fold the mask/offset pair once per
+    // primitive instead of recomputing it for every texel.
+    tex.mask_u = ~((u32)tex.mask_x * 8u);
+    tex.mask_v = ~((u32)tex.mask_y * 8u);
+    tex.or_u = (u32)(tex.offset_x & tex.mask_x) * 8u;
+    tex.or_v = (u32)(tex.offset_y & tex.mask_y) * 8u;
     return tex;
 }
 
 // ps1_docs/gpu/rendering-attributes.md: texture window mask/offset in 8-pixel
 // units, followed by per-axis VRAM wrapping.
-static u16 sample_texel(TextureInfo const& tex, s32 u, s32 v) {
+static inline u16 sample_texel_4bpp_cached(TextureInfo const& tex, u16 const* clut, s32 u, s32 v) {
     u &= 0xFF;
     v &= 0xFF;
-    u = (u & ~(tex.mask_x * 8)) | ((tex.offset_x & tex.mask_x) * 8);
-    v = (v & ~(tex.mask_y * 8)) | ((tex.offset_y & tex.mask_y) * 8);
+    u = (s32)(((u32)u & tex.mask_u) | tex.or_u);
+    v = (s32)(((u32)v & tex.mask_v) | tex.or_v);
 
-    if (tex.depth == 0) {
+    s32 tx = (tex.page_x + (u >> 2)) & (RASTER_WIDTH - 1);
+    s32 ty = (tex.page_y + v) & (RASTER_HEIGHT - 1);
+    u16 word = tex.vram[(iz)ty * RASTER_WIDTH + tx];
+    u32 index = (word >> ((u & 3) * 4)) & 0xF;
+    return clut[index];
+}
+
+template <u32 Depth>
+static inline u16 sample_texel_depth(TextureInfo const& tex, s32 u, s32 v) {
+    u &= 0xFF;
+    v &= 0xFF;
+    u = (s32)(((u32)u & tex.mask_u) | tex.or_u);
+    v = (s32)(((u32)v & tex.mask_v) | tex.or_v);
+
+    if constexpr (Depth == 0) {
         s32 tx = (tex.page_x + (u >> 2)) & (RASTER_WIDTH - 1);
         s32 ty = (tex.page_y + v) & (RASTER_HEIGHT - 1);
         u16 word = tex.vram[(iz)ty * RASTER_WIDTH + tx];
@@ -148,8 +172,7 @@ static u16 sample_texel(TextureInfo const& tex, s32 u, s32 v) {
         s32 cx = (tex.clut_x + (s32)index) & (RASTER_WIDTH - 1);
         s32 cy = tex.clut_y & (RASTER_HEIGHT - 1);
         return tex.vram[(iz)cy * RASTER_WIDTH + cx];
-    }
-    if (tex.depth == 1) {
+    } else if constexpr (Depth == 1) {
         s32 tx = (tex.page_x + (u >> 1)) & (RASTER_WIDTH - 1);
         s32 ty = (tex.page_y + v) & (RASTER_HEIGHT - 1);
         u16 word = tex.vram[(iz)ty * RASTER_WIDTH + tx];
@@ -157,11 +180,22 @@ static u16 sample_texel(TextureInfo const& tex, s32 u, s32 v) {
         s32 cx = (tex.clut_x + (s32)index) & (RASTER_WIDTH - 1);
         s32 cy = tex.clut_y & (RASTER_HEIGHT - 1);
         return tex.vram[(iz)cy * RASTER_WIDTH + cx];
+    } else {
+        s32 tx = (tex.page_x + u) & (RASTER_WIDTH - 1);
+        s32 ty = (tex.page_y + v) & (RASTER_HEIGHT - 1);
+        return tex.vram[(iz)ty * RASTER_WIDTH + tx];
     }
+}
 
-    s32 tx = (tex.page_x + u) & (RASTER_WIDTH - 1);
-    s32 ty = (tex.page_y + v) & (RASTER_HEIGHT - 1);
-    return tex.vram[(iz)ty * RASTER_WIDTH + tx];
+static inline u16 sample_texel(TextureInfo const& tex, s32 u, s32 v) {
+    switch (tex.depth) {
+    case 0:
+        return sample_texel_depth<0>(tex, u, v);
+    case 1:
+        return sample_texel_depth<1>(tex, u, v);
+    default:
+        return sample_texel_depth<2>(tex, u, v);
+    }
 }
 
 // Optional four-texel average. `u`/`v` are 16.16, so the integer part selects the
@@ -401,6 +435,36 @@ static u16 blend_semi(u16 back, u16 front, u32 mode) {
 }
 
 static void write_span_untextured(SpanParams const& p) {
+    // The common case carries no dither, blend, mask, or tag. Split it out so
+    // the inner loop is a plain store walk instead of four per-pixel branches.
+    if (!p.dither && !p.semi && !p.mask_check && !p.mask_set && !p.tag_dst) {
+        if (p.flat) {
+            u16 color = (u16)(((u32)p.r >> 3) | (((u32)p.g >> 3) << 5) |
+                              (((u32)p.b >> 3) << 10));
+            u32 pair = (u32)color | ((u32)color << 16);
+            s32 i = 0;
+            for (; i + 1 < p.count; i += 2) {
+                mem_copy(p.dst + i, &pair, (iz)sizeof(pair));
+            }
+            if (i < p.count) {
+                p.dst[i] = color;
+            }
+            return;
+        }
+        s32 r = p.r;
+        s32 g = p.g;
+        s32 b = p.b;
+        for (s32 i = 0; i < p.count; i++) {
+            u16 color = (u16)((clamp_u8(r >> 8) >> 3) | ((clamp_u8(g >> 8) >> 3) << 5) |
+                              ((clamp_u8(b >> 8) >> 3) << 10));
+            p.dst[i] = color;
+            r += p.dr;
+            g += p.dg;
+            b += p.db;
+        }
+        return;
+    }
+
     s32 r = p.r;
     s32 g = p.g;
     s32 b = p.b;
@@ -436,15 +500,32 @@ static void write_span_untextured(SpanParams const& p) {
     }
 }
 
-static void write_span_textured(SpanParams const& p) {
+template <bool Bilinear, u32 Depth>
+static void write_span_textured_t(SpanParams const& p) {
+    // A four-bit CLUT is 16 entries. Loading it once per span keeps the
+    // dependent pixel lookup in L1 instead of walking VRAM for every texel.
+    u16 clut[16] = {};
+    if constexpr (!Bilinear && Depth == 0) {
+        iz base = (iz)(p.tex.clut_y & (RASTER_HEIGHT - 1)) * RASTER_WIDTH;
+        for (u32 i = 0; i < 16; i++) {
+            clut[i] = p.tex.vram[base + ((((u32)p.tex.clut_x + i) & (RASTER_WIDTH - 1)))];
+        }
+    }
+
     s32 r = p.r;
     s32 g = p.g;
     s32 b = p.b;
     s64 u = p.u;
     s64 v = p.v;
     for (s32 i = 0; i < p.count; i++) {
-        u16 texel = p.bilinear ? sample_texel_bilinear(p.tex, u, v)
-                               : sample_texel(p.tex, (s32)(u >> 16), (s32)(v >> 16));
+        u16 texel;
+        if constexpr (Bilinear) {
+            texel = sample_texel_bilinear(p.tex, u, v);
+        } else if constexpr (Depth == 0) {
+            texel = sample_texel_4bpp_cached(p.tex, clut, (s32)(u >> 16), (s32)(v >> 16));
+        } else {
+            texel = sample_texel_depth<Depth>(p.tex, (s32)(u >> 16), (s32)(v >> 16));
+        }
         if (texel != 0) {
             u32 tr8 = expand5(texel & 0x1F);
             u32 tg8 = expand5((texel >> 5) & 0x1F);
@@ -500,6 +581,34 @@ static void write_span_textured(SpanParams const& p) {
         r += p.dr;
         g += p.dg;
         b += p.db;
+    }
+}
+
+static void write_span_textured(SpanParams const& p) {
+    if (p.bilinear) {
+        switch (p.tex.depth) {
+        case 0:
+            write_span_textured_t<true, 0>(p);
+            break;
+        case 1:
+            write_span_textured_t<true, 1>(p);
+            break;
+        default:
+            write_span_textured_t<true, 2>(p);
+            break;
+        }
+        return;
+    }
+    switch (p.tex.depth) {
+    case 0:
+        write_span_textured_t<false, 0>(p);
+        break;
+    case 1:
+        write_span_textured_t<false, 1>(p);
+        break;
+    default:
+        write_span_textured_t<false, 2>(p);
+        break;
     }
 }
 
