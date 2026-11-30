@@ -49,7 +49,7 @@
 - [x] 9.1 Build `psx`, `psx_sdl`, `psx_bench`, and all test binaries with the Release preset; verify the build has no warnings from the changed files
 - [x] 9.2 Run `ctest -R psx`, the PeterLemon CPU manifest, the GPU manifest, the SPU manifests, and the JIT differential cases; verify all pass
 - [x] 9.3 Run the documented Crash workload for 9,000 fields and verify at least 180 fields/s average on the reference machine; record the final numbers in `design.md`
-- [ ] 9.4 Verify the final N. Sanity Beach snapshot and the field pixel-tag dump match the pre-change references, then commit each subsystem separately
+- [x] 9.4 Verify the final N. Sanity Beach snapshot and the field pixel-tag dump match the pre-change references, then commit each subsystem separately
 
 ## Workflow follow-up
 

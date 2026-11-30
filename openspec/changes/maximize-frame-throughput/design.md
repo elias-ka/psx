@@ -78,9 +78,9 @@ Final numbers after the timer, raster, DMA, GTE, and JIT work:
 | Workload | Before | After |
 | --- | --- | --- |
 | Crash, first 3,000 fields | 5.46 ms/field | 2.51-2.58 ms/field |
-| Crash, 9,000 fields | 5.68-6.66 ms/field | 4.50-4.57 ms/field |
-| Crash field rate | 150-176 fields/s | 218.9-222.4 fields/s |
-| ALU JIT | 135M cycles/s | 305-352M cycles/s |
+| Crash, 9,000 fields | 5.68-6.66 ms/field | 4.48-4.57 ms/field |
+| Crash field rate | 150-176 fields/s | 218.9-223.2 fields/s |
+| ALU JIT | 135M cycles/s | 294-352M cycles/s |
 | Raster 4bpp textured | 77.2 Mpx/s | 93.6-98.6 Mpx/s |
 | Raster 8bpp textured | 104.5 Mpx/s | 187.6-217.8 Mpx/s |
 | Raster 16bpp textured | 95.7 Mpx/s | 116.1 Mpx/s |
