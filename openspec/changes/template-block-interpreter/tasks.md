@@ -41,7 +41,7 @@
 - [x] 6.1 Evaluate templated local-state load/store helpers for aligned `LB`, `LBU`, `LH`, `LHU`, `LW`, `SB`, `SH`, and `SW`; verify both an out-of-line memory handler and a fully inlined one regress to about 41M cycles/s, record the `BlockState` spill boundary, and keep memory on the synchronized width/sign-template path
 - [x] 6.2 Add the bounded side-exit/no-side-exit runner variant and skip pending-load and exception work for non-memory local ops; verify the block differential sweep, trace blocks, and the opcode matrix pass
 - [x] 6.3 Measure the paired ALU and game workloads again; verify the median ALU ratio reaches 1.130x, update the build-config paired floor to 1.12x, and record the result in `design.md` and `BENCHMARK.md`
-- [ ] 6.4 Build the full Release target set, run `ctest -R psx` and the CPU/GPU/SPU manifests with the JIT on and off, and commit the additional specialization stage separately
+- [x] 6.4 Build the full Release target set, run `ctest -R psx` and the CPU/GPU/SPU manifests with the JIT on and off, and commit the additional specialization stage separately
 
 ## Workflow follow-up
 
