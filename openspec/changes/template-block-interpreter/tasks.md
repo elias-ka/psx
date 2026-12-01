@@ -9,9 +9,9 @@
 
 ## 2. Width and sign templates
 
-- [ ] 2.1 Replace the interpreter's runtime load/store width-sign switch with the six load and three store instantiations, keeping the alignment, fault, cycle, and sign-extension behavior of `ps1_docs/cpu/cpuspecifications.md`; verify the block-versus-single-step differential tests and `psx_test_cpu` pass
-- [ ] 2.2 Keep the `cpu_jit_load`/`cpu_jit_store` helper signatures and cold-caller behavior by dispatching once to the fixed instantiations; verify the JIT differential cases pass with fastmem on and off
-- [ ] 2.3 Add differential cases for `LB`, `LBU`, `LH`, `LHU`, `LW`, `SB`, `SH`, and `SW` at aligned, misaligned, RAM, BIOS, scratchpad, and device addresses; verify `psx_test` passes and each case compares value, fault state, and cycles
+- [x] 2.1 Replace the interpreter's runtime load/store width-sign switch with the six load and three store instantiations, keeping the alignment, fault, cycle, and sign-extension behavior of `ps1_docs/cpu/cpuspecifications.md`; verify the block-versus-single-step differential tests and `psx_test_cpu` pass
+- [x] 2.2 Keep the `cpu_jit_load`/`cpu_jit_store` helper signatures and cold-caller behavior by dispatching once to the fixed instantiations; verify the JIT differential cases pass with fastmem on and off
+- [x] 2.3 Add differential cases for `LB`, `LBU`, `LH`, `LHU`, `LW`, `SB`, `SH`, and `SW` at aligned, misaligned, RAM, BIOS, scratchpad, and device addresses; verify `psx_test` passes and each case compares value, fault state, and cycles
 - [ ] 2.4 Build `psx`, `psx_bench`, and the test binaries in Release and commit the template stage separately; verify no warnings from the changed files and the commit contains no local-state changes
 
 ## 3. Local-state block runner

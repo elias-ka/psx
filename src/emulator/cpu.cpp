@@ -93,30 +93,27 @@ static void branch_set(Cpu* cpu, u32 target, bool take) {
 
 static u32 branch_target(Cpu* cpu, InstFields f) { return cpu->current_pc + 4 + (imm_se(f) << 2); }
 
-static bool load_mem(Cpu* cpu, Bus* bus, u32 addr, u32 width, bool sign, u32* out) {
-    if (width == 2 && (addr & 1u)) {
-        take_exception(cpu, EXC_ADEL, addr);
-        return false;
-    }
-    if (width == 4 && (addr & 3u)) {
-        take_exception(cpu, EXC_ADEL, addr);
-        return false;
+// Width and sign are compile-time classes on the interpreter hot path. The
+// cold dispatchers below keep the runtime callers (the JIT helper entries) on
+// the same fixed instantiation set. ps1_docs/cpu/cpuspecifications.md
+template <u32 Width, bool Sign>
+static bool load_bus(Cpu* cpu, Bus* bus, u32 addr, u32* out) {
+    static_assert(Width == 1 || Width == 2 || Width == 4);
+    if constexpr (Width > 1) {
+        if ((addr & (Width - 1u)) != 0) {
+            take_exception(cpu, EXC_ADEL, addr);
+            return false;
+        }
     }
 
     bus->fault = false;
     u32 value = 0;
-    switch (width) {
-    case 1:
+    if constexpr (Width == 1) {
         value = bus_read8(bus, addr);
-        break;
-    case 2:
+    } else if constexpr (Width == 2) {
         value = bus_read16(bus, addr);
-        break;
-    case 4:
+    } else {
         value = bus_read32(bus, addr);
-        break;
-    default:
-        break;
     }
 
     // The documented load cost includes the one-cycle issue; the fetch cost is
@@ -128,26 +125,24 @@ static bool load_mem(Cpu* cpu, Bus* bus, u32 addr, u32 width, bool sign, u32* ou
         return false;
     }
 
-    if (sign) {
-        if (width == 1) {
-            value = (u32)(s32)(s8)value;
-        } else if (width == 2) {
-            value = (u32)(s32)(s16)value;
-        }
+    if constexpr (Sign && Width == 1) {
+        value = (u32)(s32)(s8)value;
+    } else if constexpr (Sign && Width == 2) {
+        value = (u32)(s32)(s16)value;
     }
 
     *out = value;
     return true;
 }
 
-static bool store_mem(Cpu* cpu, Bus* bus, u32 addr, u32 width, u32 value) {
-    if (width == 2 && (addr & 1u)) {
-        take_exception(cpu, EXC_ADES, addr);
-        return false;
-    }
-    if (width == 4 && (addr & 3u)) {
-        take_exception(cpu, EXC_ADES, addr);
-        return false;
+template <u32 Width>
+static bool store_bus(Cpu* cpu, Bus* bus, u32 addr, u32 value) {
+    static_assert(Width == 1 || Width == 2 || Width == 4);
+    if constexpr (Width > 1) {
+        if ((addr & (Width - 1u)) != 0) {
+            take_exception(cpu, EXC_ADES, addr);
+            return false;
+        }
     }
 
     if ((cpu->cop0[COP0_SR] & SR_ISC) != 0) {
@@ -155,18 +150,12 @@ static bool store_mem(Cpu* cpu, Bus* bus, u32 addr, u32 width, u32 value) {
     }
 
     bus->fault = false;
-    switch (width) {
-    case 1:
+    if constexpr (Width == 1) {
         bus_write8(bus, addr, value);
-        break;
-    case 2:
+    } else if constexpr (Width == 2) {
         bus_write16(bus, addr, value);
-        break;
-    case 4:
+    } else {
         bus_write32(bus, addr, value);
-        break;
-    default:
-        break;
     }
 
     if (bus->fault) {
@@ -174,6 +163,34 @@ static bool store_mem(Cpu* cpu, Bus* bus, u32 addr, u32 width, u32 value) {
         return false;
     }
     return true;
+}
+
+static bool load_mem(Cpu* cpu, Bus* bus, u32 addr, u32 width, bool sign, u32* out) {
+    switch (width) {
+    case 1:
+        return sign ? load_bus<1, true>(cpu, bus, addr, out) : load_bus<1, false>(cpu, bus, addr, out);
+    case 2:
+        return sign ? load_bus<2, true>(cpu, bus, addr, out) : load_bus<2, false>(cpu, bus, addr, out);
+    case 4:
+        return sign ? load_bus<4, true>(cpu, bus, addr, out) : load_bus<4, false>(cpu, bus, addr, out);
+    default:
+        NOTREACHED();
+        return false;
+    }
+}
+
+static bool store_mem(Cpu* cpu, Bus* bus, u32 addr, u32 width, u32 value) {
+    switch (width) {
+    case 1:
+        return store_bus<1>(cpu, bus, addr, value);
+    case 2:
+        return store_bus<2>(cpu, bus, addr, value);
+    case 4:
+        return store_bus<4>(cpu, bus, addr, value);
+    default:
+        NOTREACHED();
+        return false;
+    }
 }
 
 static void queue_load(Cpu* cpu, u32 reg, u32 value) {
@@ -576,7 +593,7 @@ static void op_lui(Cpu* cpu, Bus*, InstFields f) { set_gpr(cpu, f.rt, f.imm << 1
 static void op_lb(Cpu* cpu, Bus* bus, InstFields f) {
     u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
     u32 value = 0;
-    if (load_mem(cpu, bus, addr, 1, true, &value)) {
+    if (load_bus<1, true>(cpu, bus, addr, &value)) {
         queue_load(cpu, f.rt, value);
     }
 }
@@ -584,7 +601,7 @@ static void op_lb(Cpu* cpu, Bus* bus, InstFields f) {
 static void op_lh(Cpu* cpu, Bus* bus, InstFields f) {
     u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
     u32 value = 0;
-    if (load_mem(cpu, bus, addr, 2, true, &value)) {
+    if (load_bus<2, true>(cpu, bus, addr, &value)) {
         queue_load(cpu, f.rt, value);
     }
 }
@@ -592,7 +609,7 @@ static void op_lh(Cpu* cpu, Bus* bus, InstFields f) {
 static void op_lw(Cpu* cpu, Bus* bus, InstFields f) {
     u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
     u32 value = 0;
-    if (load_mem(cpu, bus, addr, 4, false, &value)) {
+    if (load_bus<4, false>(cpu, bus, addr, &value)) {
         queue_load(cpu, f.rt, value);
     }
 }
@@ -600,7 +617,7 @@ static void op_lw(Cpu* cpu, Bus* bus, InstFields f) {
 static void op_lbu(Cpu* cpu, Bus* bus, InstFields f) {
     u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
     u32 value = 0;
-    if (load_mem(cpu, bus, addr, 1, false, &value)) {
+    if (load_bus<1, false>(cpu, bus, addr, &value)) {
         queue_load(cpu, f.rt, value);
     }
 }
@@ -608,7 +625,7 @@ static void op_lbu(Cpu* cpu, Bus* bus, InstFields f) {
 static void op_lhu(Cpu* cpu, Bus* bus, InstFields f) {
     u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
     u32 value = 0;
-    if (load_mem(cpu, bus, addr, 2, false, &value)) {
+    if (load_bus<2, false>(cpu, bus, addr, &value)) {
         queue_load(cpu, f.rt, value);
     }
 }
@@ -637,17 +654,17 @@ static void op_lwr(Cpu* cpu, Bus* bus, InstFields f) {
 
 static void op_sb(Cpu* cpu, Bus* bus, InstFields f) {
     u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
-    store_mem(cpu, bus, addr, 1, get_gpr(cpu, f.rt));
+    store_bus<1>(cpu, bus, addr, get_gpr(cpu, f.rt));
 }
 
 static void op_sh(Cpu* cpu, Bus* bus, InstFields f) {
     u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
-    store_mem(cpu, bus, addr, 2, get_gpr(cpu, f.rt));
+    store_bus<2>(cpu, bus, addr, get_gpr(cpu, f.rt));
 }
 
 static void op_sw(Cpu* cpu, Bus* bus, InstFields f) {
     u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
-    store_mem(cpu, bus, addr, 4, get_gpr(cpu, f.rt));
+    store_bus<4>(cpu, bus, addr, get_gpr(cpu, f.rt));
 }
 
 static void op_swl(Cpu* cpu, Bus* bus, InstFields f) {
@@ -657,7 +674,7 @@ static void op_swl(Cpu* cpu, Bus* bus, InstFields f) {
         return;
     }
     u32 new_word = merge_swl(word, get_gpr(cpu, f.rt), (addr & 3u) * 8);
-    store_mem(cpu, bus, addr & ~3u, 4, new_word);
+    store_bus<4>(cpu, bus, addr & ~3u, new_word);
 }
 
 static void op_swr(Cpu* cpu, Bus* bus, InstFields f) {
@@ -667,7 +684,7 @@ static void op_swr(Cpu* cpu, Bus* bus, InstFields f) {
         return;
     }
     u32 new_word = merge_swr(word, get_gpr(cpu, f.rt), (addr & 3u) * 8);
-    store_mem(cpu, bus, addr & ~3u, 4, new_word);
+    store_bus<4>(cpu, bus, addr & ~3u, new_word);
 }
 
 // Coprocessors
@@ -805,7 +822,7 @@ static void op_lwc2(Cpu* cpu, Bus* bus, InstFields f) {
 
     u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
     u32 value = 0;
-    if (load_mem(cpu, bus, addr, 4, false, &value)) {
+    if (load_bus<4, false>(cpu, bus, addr, &value)) {
         gte_write_data(&cpu->gte, f.rt, value);
     }
 }
@@ -817,7 +834,7 @@ static void op_swc2(Cpu* cpu, Bus* bus, InstFields f) {
     }
 
     u32 addr = get_gpr(cpu, f.rs) + imm_se(f);
-    store_mem(cpu, bus, addr, 4, gte_read_data(&cpu->gte, f.rt));
+    store_bus<4>(cpu, bus, addr, gte_read_data(&cpu->gte, f.rt));
 }
 
 static void execute(Cpu* cpu, Bus* bus, u32 inst) {

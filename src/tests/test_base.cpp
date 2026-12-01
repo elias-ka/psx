@@ -1020,6 +1020,117 @@ static void test_block_differential() {
     arena_destroy(arena);
 }
 
+struct MemoryOpCase {
+    char const* name;
+    u32 opcode;
+    u32 width;
+    bool load;
+};
+
+struct MemorySpaceCase {
+    char const* name;
+    u32 addr;
+};
+
+static u32 encode_i(u32 opcode, u32 rs, u32 rt, u32 imm) {
+    return (opcode << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFFu);
+}
+
+static void check_memory_case(bool condition, MemoryOpCase const& op, MemorySpaceCase const& space,
+                              bool misaligned, char const* what) {
+    if (!condition) {
+        std::println(stderr, "FAIL: {} {} {} ({})", op.name, space.name,
+                     misaligned ? "misaligned" : "aligned", what);
+        std::abort();
+    }
+}
+
+// Every width/sign class at aligned and misaligned addresses in RAM, BIOS,
+// scratchpad, and I/O. The block runner and cpu_step execute the same two-op
+// prefix and must agree on the value, fault state, and cycles.
+static void test_block_memory_differential() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+
+    MemoryOpCase ops[] = {
+        {"lb", 0x20u, 1u, true},  {"lbu", 0x24u, 1u, true}, {"lh", 0x21u, 2u, true},
+        {"lhu", 0x25u, 2u, true}, {"lw", 0x23u, 4u, true},  {"sb", 0x28u, 1u, false},
+        {"sh", 0x29u, 2u, false}, {"sw", 0x2Bu, 4u, false},
+    };
+    MemorySpaceCase spaces[] = {
+        {"ram", 0x00100080u},
+        {"bios", 0xBFC00000u},
+        {"scratch", 0x1F800100u},
+        {"device", 0x1F8010F0u},
+    };
+    u32 const data = 0x5AA5C33Cu;
+    u32 case_index = 0;
+
+    for (MemoryOpCase const& op : ops) {
+        for (MemorySpaceCase const& space : spaces) {
+            for (u32 pass = 0; pass < 2; pass++) {
+                bool misaligned = pass != 0;
+                u32 pad = misaligned ? (op.width == 4u ? 2u : 1u) : 0u;
+                u32 addr = space.addr + pad;
+                u32 aligned = addr & ~3u;
+                u32 pc = 0x00110000u + case_index * 0x20u;
+                case_index++;
+
+                u32 original = bus_read32(bus, aligned);
+                bus_write32(bus, aligned, 0xA1B2C3D4u);
+
+                bus_write32(bus, pc + 0, encode_i(op.opcode, 9, 8, addr & 0xFFFFu));
+                bus_write32(bus, pc + 4, 0); // nop
+                bus_write32(bus, pc + 8, 0x08000000u | ((pc >> 2) & 0x03FFFFFFu));
+                bus_write32(bus, pc + 12, 0); // delay slot
+
+                CachedBlock* block = code_cache_lookup(cache, bus, pc, nullptr, 0);
+                check(block != nullptr && block->count >= 2, "memory differential block built");
+                CachedBlock partial = *block;
+                partial.count = 2;
+
+                reset_cpu_for_program(machine, pc);
+                machine->cpu.gpr[9] = addr & 0xFFFF0000u;
+                machine->cpu.gpr[8] = data;
+                bus->fault = false;
+                u32 block_cycles = cpu_run_block(&machine->cpu, bus, &partial);
+                Cpu block_cpu = machine->cpu;
+                bool block_fault = bus->fault;
+                bool block_immediate = bus->immediate;
+                u32 block_value = bus_read32(bus, aligned);
+
+                bus_write32(bus, aligned, 0xA1B2C3D4u);
+                reset_cpu_for_program(machine, pc);
+                machine->cpu.gpr[9] = addr & 0xFFFF0000u;
+                machine->cpu.gpr[8] = data;
+                bus->fault = false;
+                u32 steps = block_cpu.current_pc == pc + 4u ? 2u : 1u;
+                for (u32 i = 0; i < steps; i++) {
+                    cpu_step(&machine->cpu, bus);
+                }
+
+                check_memory_case(cpu_state_same(&block_cpu, &machine->cpu), op, space,
+                                  misaligned, "state");
+                check_memory_case(block_cycles == machine->cpu.cycles_total, op, space, misaligned,
+                                  "cycles");
+                check_memory_case(block_cpu.cycles == machine->cpu.cycles, op, space, misaligned,
+                                  "step cycles");
+                check_memory_case(block_fault == bus->fault, op, space, misaligned, "fault");
+                check_memory_case(block_immediate == bus->immediate, op, space, misaligned,
+                                  "immediate");
+                check_memory_case(block_value == bus_read32(bus, aligned), op, space, misaligned,
+                                  "memory value");
+
+                bus_write32(bus, aligned, original);
+            }
+        }
+    }
+
+    arena_destroy(arena);
+}
+
 #if PSX_ENABLE_JIT
 static void check_jit_block(Machine* machine, CachedBlock* block, u32 pc, char const* label) {
     CodeCache* cache = &machine->cache;
@@ -5463,6 +5574,7 @@ int main() {
     test_machine_run_immediate();
     test_block_build();
     test_block_differential();
+    test_block_memory_differential();
 #if PSX_ENABLE_JIT
     test_jit_branch_differential();
     test_jit_r0_differential();
