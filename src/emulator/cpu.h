@@ -150,3 +150,6 @@ bool cpu_jit_store(Cpu* cpu, Bus* bus, u32 addr, u32 size_sign, u32 value);
 bool cpu_jit_read_aligned_word(Cpu* cpu, Bus* bus, u32 addr, u32* word);
 void cpu_jit_raise_exception(Cpu* cpu, u32 code, u32 badvaddr, u32 ce);
 void cpu_jit_check_interrupt(Cpu* cpu, Bus* bus);
+// Multiply/divide for the JIT. `kind` is 0=mult, 1=multu, 2=div, 3=divu.
+// The caller has already added the op's fetch cycles to cycles_total.
+void cpu_jit_muldiv(Cpu* cpu, u32 rs, u32 rt, u32 kind);

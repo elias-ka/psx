@@ -1019,6 +1019,7 @@ u32 cpu_step(Cpu* cpu, Bus* bus) {
 
 static void branch_precomputed(Cpu* cpu, u32 target, bool take) {
     cpu->delay_next = true;
+    cpu->branch_taken = take;
     if (take) {
         cpu->next_pc = target;
     }
@@ -1292,6 +1293,57 @@ void cpu_jit_check_interrupt(Cpu* cpu, Bus* bus) {
     check_interrupt(cpu, bus);
 }
 
+void cpu_jit_muldiv(Cpu* cpu, u32 rs, u32 rt, u32 kind) {
+    DCHECK(cpu);
+    switch (kind) {
+    case 0: {
+        s64 value = (s64)(s32)rs * (s64)(s32)rt;
+        u64 bits = (u64)value;
+        cpu->lo = (u32)bits;
+        cpu->hi = (u32)(bits >> 32);
+        cpu->muldiv_ready = cpu->cycles_total + mul_latency(rs, true);
+        break;
+    }
+    case 1: {
+        u64 value = (u64)rs * (u64)rt;
+        cpu->lo = (u32)value;
+        cpu->hi = (u32)(value >> 32);
+        cpu->muldiv_ready = cpu->cycles_total + mul_latency(rs, false);
+        break;
+    }
+    case 2: {
+        s32 numerator = (s32)rs;
+        s32 denominator = (s32)rt;
+        if (denominator == 0) {
+            cpu->lo = numerator < 0 ? 1u : 0xFFFFFFFFu;
+            cpu->hi = (u32)numerator;
+        } else if (numerator == (s32)0x80000000 && denominator == -1) {
+            cpu->lo = 0x80000000u;
+            cpu->hi = 0;
+        } else {
+            cpu->lo = (u32)(numerator / denominator);
+            cpu->hi = (u32)(numerator % denominator);
+        }
+        cpu->muldiv_ready = cpu->cycles_total + 36;
+        break;
+    }
+    case 3: {
+        if (rt == 0) {
+            cpu->lo = 0xFFFFFFFFu;
+            cpu->hi = rs;
+        } else {
+            cpu->lo = rs / rt;
+            cpu->hi = rs % rt;
+        }
+        cpu->muldiv_ready = cpu->cycles_total + 36;
+        break;
+    }
+    default:
+        NOTREACHED();
+        break;
+    }
+}
+
 // One op's architectural bookkeeping, shared by the block interpreter and the
 // phase-1 JIT backend. Returns true when the block must stop after the op.
 static bool step_cached_op(Cpu* cpu, Bus* bus, CachedBlock const* block, u32 index) {
@@ -1365,7 +1417,14 @@ static void stats_record(ExecutionStats* stats, u64* tier_ns, u64* tier_cycles, 
     } else if (bus_fetch_is_bios(bus, pc)) {
         stats->bios_cycles += cycles;
     } else {
-        stats->other_cycles += cycles;
+        u32 paddr = pc & 0x1FFFFFFFu;
+        if (paddr < 0x10000u) {
+            stats->low_ram_cycles += cycles;
+        } else if (paddr >= BUS_SCRATCH_BASE && paddr < BUS_SCRATCH_BASE + BUS_SCRATCH_SIZE) {
+            stats->scratch_cycles += cycles;
+        } else {
+            stats->other_cycles += cycles;
+        }
     }
 }
 
@@ -1430,6 +1489,8 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
                 CachedBlock* block = &cache->blocks[i];
                 block->jit_entry = nullptr;
                 block->jit_chain_entry = nullptr;
+                block->jit_next_pc = 0;
+                block->jit_next_block = nullptr;
                 block->jit_state = JitState::None;
                 block->hot = 0;
             }
@@ -1479,7 +1540,8 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
             continue;
         }
 
-        if (cpu->in_delay_slot || cpu->next_pc != cpu->pc + 4 || !bus_fetch_is_ram(bus, cpu->pc)) {
+        if (cpu->in_delay_slot || cpu->next_pc != cpu->pc + 4 ||
+            !bus_fetch_is_cacheable(bus, cpu->pc)) {
             cpu_step_timed(cpu, bus, stats);
             if (bus->immediate) {
                 return CpuRunStop::Immediate;
@@ -1508,7 +1570,7 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
         // Compile a block only after it proves hot. The interpreter remains the
         // fallback for a cold block, a failed translation, or paranoid mode.
         if (cache->jit != nullptr && !cache->paranoid &&
-            block->jit_state == JitState::None) {
+            block->jit_state == JitState::None && bus_fetch_is_cacheable(bus, block->pc)) {
             if (block->hot < BLOCK_JIT_HOT_THRESHOLD) {
                 block->hot++;
             }

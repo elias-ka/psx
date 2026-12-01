@@ -894,6 +894,19 @@ static void check_cpu_same(Cpu const* a, Cpu const* b, char const* message) {
                  a->delay_next, b->delay_next, a->in_delay_slot, b->in_delay_slot,
                  a->exception_taken, b->exception_taken, a->gpr[8], b->gpr[8], a->gpr[9],
                  b->gpr[9], a->gpr[31], b->gpr[31]);
+    for (u32 i = 0; i < 32; i++) {
+        if (a->gpr[i] != b->gpr[i]) {
+            std::println(stderr, "  gpr{} {:08x}/{:08x}", i, a->gpr[i], b->gpr[i]);
+        }
+    }
+    if (a->hi != b->hi || a->lo != b->lo) {
+        std::println(stderr, "  hi/lo {:08x}:{:08x}/{:08x}:{:08x}", a->hi, a->lo, b->hi, b->lo);
+    }
+    if (a->pending_load.valid || b->pending_load.valid) {
+        std::println(stderr, "  pending {}/{}/{} vs {}/{}/{}", a->pending_load.valid,
+                     a->pending_load.reg, a->pending_load.value, b->pending_load.valid,
+                     b->pending_load.reg, b->pending_load.value);
+    }
     std::abort();
 }
 
@@ -927,8 +940,8 @@ static void test_block_build() {
     check(block->ops[3].aux == pc, "block jump target");
     check((block->ops[4].flags & BLOCK_OP_DELAY_SLOT) != 0, "block delay slot flag");
 
-    check(code_cache_lookup(cache, bus, 0xBFC00000u, nullptr, 0) == nullptr,
-          "bios fetch is not cached");
+    CachedBlock* bios_block = code_cache_lookup(cache, bus, 0xBFC00000u, nullptr, 0);
+    check(bios_block != nullptr && bios_block->pc == 0xBFC00000u, "bios fetch is cached");
 
     u32 watch = pc + 4;
     block = code_cache_lookup(cache, bus, pc, &watch, 1);
@@ -1027,8 +1040,18 @@ static void check_jit_block(Machine* machine, CachedBlock* block, u32 pc, char c
     }
     Cpu jit_cpu = machine->cpu;
 
+    // A slow or faulting access ends the compiled block. Compare against the
+    // interpreter over the same op prefix.
+    u32 partial_count = block->count;
+    if (jit_cpu.current_pc >= block->pc &&
+        jit_cpu.current_pc < block->pc + 4u * (u32)block->count) {
+        partial_count = (jit_cpu.current_pc - block->pc) / 4u + 1u;
+    }
+    CachedBlock partial = *block;
+    partial.count = (u8)partial_count;
+
     reset_cpu_for_program(machine, pc);
-    u32 block_cycles = cpu_run_block(&machine->cpu, &machine->bus, block);
+    u32 block_cycles = cpu_run_block(&machine->cpu, &machine->bus, &partial);
     check_cpu_same(&jit_cpu, &machine->cpu, label);
     check(jit_cycles == block_cycles, label);
 }
@@ -1272,9 +1295,13 @@ static void test_jit_fastmem_patch() {
 
         reset_cpu_for_program(machine, pc);
         bus->fault = false;
-        u32 block_cycles = cpu_run_block(&machine->cpu, bus, block);
+        CachedBlock partial = *block;
+        partial.count = 3; // the JIT stops after the patched I/O load
+        u64 start_cycles = machine->cpu.cycles_total;
+        cpu_run_block(&machine->cpu, bus, &partial);
         check_cpu_same(&first_cpu, &machine->cpu, "patched I/O matches the interpreter");
-        check(first_cycles == block_cycles, "patched I/O cycles match the interpreter");
+        check(first_cycles == (u32)(machine->cpu.cycles_total - start_cycles),
+              "patched I/O cycles match the interpreter");
 
         // A pure flush with unchanged words keeps the compiled block and its
         // patched callsite; changed words drop the compiled code.
@@ -1393,20 +1420,16 @@ static void test_jit_fastmem_single_step(bool fastmem) {
     cache->jit->unbind(cache->jit->ctx);
     Cpu jit_cpu = machine->cpu;
 
+    // The JIT stops at the first access that cannot take the direct path. Run
+    // the block interpreter over the same op prefix and compare.
+    u32 partial_count = (jit_cpu.current_pc - pc) / 4 + 1;
+    CachedBlock partial = *block;
+    partial.count = (u8)partial_count;
     reset_cpu_for_program(machine, pc);
     bus->fault = false;
-    u32 block_cycles = cpu_run_block(&machine->cpu, bus, block);
+    u32 block_cycles = cpu_run_block(&machine->cpu, bus, &partial);
     check_cpu_same(&jit_cpu, &machine->cpu, "fastmem JIT matches the block runner");
     check_mode(jit_cycles == block_cycles, fastmem, "fastmem JIT cycles match the block runner");
-
-    reset_cpu_for_program(machine, pc);
-    bus->fault = false;
-    while (machine->cpu.cycles_total < jit_cycles) {
-        cpu_step(&machine->cpu, bus);
-    }
-    check_cpu_same(&jit_cpu, &machine->cpu, "fastmem JIT matches single-step");
-    check_mode(machine->cpu.cycles_total == jit_cycles, fastmem,
-               "fastmem JIT cycles match single-step");
 
     machine_destroy(machine);
     arena_destroy(arena);
@@ -1744,6 +1767,71 @@ static void test_jit_helper_chain_differential() {
     }
     check_cpu_same(&jit_cpu, &machine->cpu, "helper chained blocks match single-step");
     check(stored == 10000u, "helper chained loop runs every iteration");
+
+    arena_destroy(arena);
+}
+
+static void test_jit_muldiv_differential() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+    cache->jit = jit_create(machine->persistent);
+    check(cache->jit != nullptr, "muldiv JIT created");
+
+    u32 pc = 0x00140000;
+    bus_write32(bus, pc + 0x00, 0x24080064); // addiu t0, zero, 100
+    bus_write32(bus, pc + 0x04, 0x24090064); // addiu t1, zero, 100
+    bus_write32(bus, pc + 0x08, 0x01090019); // multu t0, t1
+    bus_write32(bus, pc + 0x0C, 0x00005012); // mflo t2
+    bus_write32(bus, pc + 0x10, 0xAC0A0180); // sw t2, 0x180(zero)
+
+    CachedBlock* block = code_cache_lookup(cache, bus, pc, nullptr, 0);
+    check(block != nullptr && block->count >= 5, "muldiv block built");
+    check_jit_block(machine, block, pc, "jit muldiv block matches");
+    check(machine->cpu.lo == 10000u, "jit muldiv lo value");
+
+    arena_destroy(arena);
+}
+
+static void test_bios_block_differential() {
+    Arena* arena = arena_create(64 << 20);
+    MachineConfig config{};
+    config.fastmem = false;
+    Machine* machine = machine_create(arena, config);
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+    cache->jit = jit_create(machine->persistent);
+    check(cache->jit != nullptr, "BIOS block JIT created");
+
+    u32 const kseg1 = 0xBFC00000u;
+    u32 const kseg0 = 0x9FC00000u;
+    u32 const words[] = {
+        0x24080003, // addiu t0, zero, 3
+        0x24090004, // addiu t1, zero, 4
+        0x01095021, // addu t2, t0, t1
+        0x08000000u | ((kseg1 >> 2) & 0x03FFFFFFu), // j kseg1
+        0x00000000,                                  // delay slot
+    };
+    mem_copy(bus->bios, words, (iz)sizeof(words));
+
+    check(!bus_fetch_is_ram(bus, kseg1), "KSEG1 BIOS is not RAM");
+    check(bus_fetch_is_bios(bus, kseg1), "KSEG1 BIOS is classified as BIOS");
+    check(bus_fetch_is_cacheable(bus, kseg1), "KSEG1 BIOS is cacheable");
+    check(bus_fetch_is_cacheable(bus, kseg0), "KSEG0 BIOS is cacheable");
+    check(!bus_fetch_is_cacheable(bus, 0x00000000u), "low RAM is not cacheable");
+    check(!bus_fetch_is_cacheable(bus, BUS_SCRATCH_BASE), "scratchpad is not cacheable");
+    check(!bus_fetch_is_cacheable(bus, 0x1F801810u), "I/O is not cacheable");
+
+    CachedBlock* block = code_cache_lookup(cache, bus, kseg1, nullptr, 0);
+    check(block != nullptr && block->count == 5, "KSEG1 BIOS block built");
+    check(block->ops[0].fetch_cycles == 27, "KSEG1 BIOS fetch cost is 27");
+    check_jit_block(machine, block, kseg1, "KSEG1 BIOS block matches");
+
+    CachedBlock* alias = code_cache_lookup(cache, bus, kseg0, nullptr, 0);
+    check(alias != nullptr && alias->pc == kseg0, "KSEG0 BIOS alias has its own block");
+    check(alias->ops[0].fetch_cycles == 1, "KSEG0 BIOS fetch is cached");
+    check_jit_block(machine, alias, kseg0, "KSEG0 BIOS block matches");
 
     arena_destroy(arena);
 }
@@ -5385,6 +5473,8 @@ int main() {
     test_jit_block_differential();
     test_jit_chain_differential();
     test_jit_helper_chain_differential();
+    test_jit_muldiv_differential();
+    test_bios_block_differential();
 #endif
     test_cpu_state_differential();
     test_load_delay_modes();

@@ -736,7 +736,14 @@ u32 machine_step(Machine* machine) {
         } else if (bus_fetch_is_bios(&machine->bus, stats_pc)) {
             stats->bios_cycles += cycles;
         } else {
-            stats->other_cycles += cycles;
+            u32 paddr = stats_pc & 0x1FFFFFFFu;
+            if (paddr < 0x10000u) {
+                stats->low_ram_cycles += cycles;
+            } else if (paddr >= BUS_SCRATCH_BASE && paddr < BUS_SCRATCH_BASE + BUS_SCRATCH_SIZE) {
+                stats->scratch_cycles += cycles;
+            } else {
+                stats->other_cycles += cycles;
+            }
         }
     }
 

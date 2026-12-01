@@ -131,8 +131,13 @@ bool bus_fetch_is_ram(Bus const* bus, u32 addr);
 bool bus_fetch_is_bios(Bus const* bus, u32 addr);
 
 // True when the fetch address may back a cached block: main RAM above the low
-// 64 KiB or read-only BIOS ROM.
+// 64 KiB or read-only BIOS ROM. This is also the JIT eligibility predicate.
 bool bus_fetch_is_cacheable(Bus const* bus, u32 addr);
+
+// True when the fetch address may back a block-interpreter block, including the
+// kernel-patched low 64 KiB. Low-RAM blocks are revalidated by word comparison
+// and are never compiled.
+bool bus_fetch_is_block(Bus const* bus, u32 addr);
 
 // Guest-window accessors. `bus_can_fastmem` is true only when the window maps
 // the exact bytes and the checked path would not need a fault or device side

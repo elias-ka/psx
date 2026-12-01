@@ -49,10 +49,10 @@ inline x86::Gp const JIT_CYCLES_REG = x86::r15;
 
 // Per-machine executable spans. `cpu_run_until` retires the whole list when
 // the bus code generation changes; other machines' code is untouched.
-inline constexpr u32 JIT_MAX_SPANS = 16384;
-inline constexpr u32 JIT_MAX_SITES = 65536;
-inline constexpr u32 JIT_MAX_SLOW_PCS = 1024;
-inline constexpr u32 JIT_PATCH_SLOT_SIZE = 8;
+inline constexpr u32 JIT_MAX_SPANS = 32768;
+inline constexpr u32 JIT_MAX_SITES = 131072;
+inline constexpr u32 JIT_MAX_SLOW_PCS = 4096;
+inline constexpr u32 JIT_PATCH_SLOT_SIZE = 5;
 
 // One dynamic memory access. The fault handler matches the host PC against
 // `access` and patches `slot` to jump to `stub`; the stub redoes the access on
@@ -154,6 +154,14 @@ bool can_inline(BlockOp op) {
     case BlockOp::Jr:
     case BlockOp::Jalr:
     case BlockOp::Bc2:
+    case BlockOp::Mult:
+    case BlockOp::Multu:
+    case BlockOp::Div:
+    case BlockOp::Divu:
+    case BlockOp::Mfhi:
+    case BlockOp::Mthi:
+    case BlockOp::Mflo:
+    case BlockOp::Mtlo:
     case BlockOp::Lb:
     case BlockOp::Lh:
     case BlockOp::Lw:
@@ -210,8 +218,21 @@ static void emit_direct_load(x86::Assembler& a, u32 width, bool sign) {
     }
 }
 
-static u32 emit_direct_store(x86::Assembler& a, CachedOp const* op, u32 width) {
-    a.mov(x86::ecx, x86::dword_ptr(x86::rbx, op->rt * 4));
+// Cache isolation suppresses stores. The block builder ends a block after a
+// COP0 SR write, so the bit is stable for the whole block, but a direct store
+// still has to honor it. ps1_docs/cpu/cpuspecifications.md
+static void emit_isc_skip(x86::Assembler& a, asmjit::Label skip, x86::Gp scratch) {
+    a.mov(scratch, x86::dword_ptr(x86::rbx, offsetof(Cpu, cop0) + COP0_SR * 4));
+    a.test(scratch, asmjit::imm(SR_ISC));
+    a.jnz(skip);
+}
+
+struct JitRegCache;
+static void cache_read(x86::Assembler& a, JitRegCache* cache, u32 guest, x86::Gp scratch);
+
+static u32 emit_direct_store(x86::Assembler& a, JitRegCache* cache, CachedOp const* op,
+                             u32 width) {
+    cache_read(a, cache, op->rt, x86::ecx);
     u32 offset = (u32)a.offset();
     x86::Mem mem = x86::ptr(x86::r12, x86::rax);
     mem.set_size(width);
@@ -232,9 +253,15 @@ static void emit_bios_data_cost(x86::Assembler& a) {
     a.add(JIT_CYCLES_REG, x86::rcx);
 }
 
-static void emit_load_commit(x86::Assembler& a, CachedOp const* op) {
+struct JitRegCache;
+static void cache_write(x86::Assembler& a, JitRegCache* cache, u32 guest, x86::Gp value,
+                        bool keep);
+
+static void emit_load_commit(x86::Assembler& a, CachedOp const* op, JitRegCache* cache,
+                             u32 future_reads) {
     if (op->load_mode == BLOCK_LOAD_IMMEDIATE) {
-        store_gpr(a, op->rt);
+        bool keep = (future_reads & (1u << op->rt)) != 0;
+        cache_write(a, cache, op->rt, x86::eax, keep);
     } else if (op->load_mode == BLOCK_LOAD_DELAYED) {
         a.mov(x86::dword_ptr(x86::rbx,
                              offsetof(Cpu, pending_load) + offsetof(PendingLoad, reg)),
@@ -248,92 +275,132 @@ static void emit_load_commit(x86::Assembler& a, CachedOp const* op) {
     }
 }
 
-static void emit_stop_state(x86::Assembler& a, CachedOp const* op, u32 pc,
-                            asmjit::Label epilogue) {
-    if ((op->flags & BLOCK_OP_DELAY_SLOT) != 0) {
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)));
-        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, pc)), x86::eax);
-        a.add(x86::eax, 4);
-        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), x86::eax);
-    } else {
-        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, pc)), asmjit::imm(pc + 4));
-        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), asmjit::imm(pc + 8));
-    }
-    a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(0));
-    a.jmp(epilogue);
-}
-
-// The checked access used by the JIT's slow path and by a patched callsite.
-// `continuation` is the op's commit/done label inside the block. The cycle
-// total lives in a callee-saved host register; the helper leaves a checked
-// load's data cost in Cpu::cycles and this code folds it in exactly once.
-static void emit_checked_access(x86::Assembler& a, CachedOp const* op, u32 pc, u32 size_sign,
-                                bool is_store, asmjit::Label epilogue, asmjit::Label stop,
-                                asmjit::Label continuation) {
-    // The C helper raises exceptions against `current_pc`, which the hot path
-    // no longer maintains per op.
-    a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, current_pc)), asmjit::imm(pc));
-    a.mov(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), JIT_CYCLES_REG);
-    if (is_store) {
-        a.mov(x86::r10d, x86::dword_ptr(x86::rbx, op->rt * 4));
-#if defined(_WIN32)
-        a.mov(x86::rcx, x86::rbx);
-        a.mov(x86::rdx, x86::rbp);
-        a.mov(x86::r8d, x86::eax);
-        a.mov(x86::r9d, asmjit::imm(size_sign));
-        a.mov(x86::dword_ptr(x86::rsp, 32), x86::r10d);
-#else
-        a.mov(x86::rdi, x86::rbx);
-        a.mov(x86::rsi, x86::rbp);
-        a.mov(x86::edx, x86::eax);
-        a.mov(x86::ecx, asmjit::imm(size_sign));
-        a.mov(x86::r8d, x86::r10d);
-#endif
-        a.mov(x86::rax, asmjit::imm((uint64_t)(uintptr_t)&cpu_jit_store));
-        a.call(x86::rax);
-        a.test(x86::al, x86::al);
-        a.jz(epilogue);
-        a.cmp(x86::byte_ptr(x86::rbp, offsetof(Bus, immediate)), asmjit::imm(0));
-        a.jne(stop);
-    } else {
-        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, cycles)), asmjit::imm(0));
-#if defined(_WIN32)
-        a.mov(x86::rcx, x86::rbx);
-        a.mov(x86::rdx, x86::rbp);
-        a.mov(x86::r8d, x86::eax);
-        a.mov(x86::r9d, asmjit::imm(size_sign));
-#else
-        a.mov(x86::rdi, x86::rbx);
-        a.mov(x86::rsi, x86::rbp);
-        a.mov(x86::edx, x86::eax);
-        a.mov(x86::ecx, asmjit::imm(size_sign));
-#endif
-        a.mov(x86::rax, asmjit::imm((uint64_t)(uintptr_t)&cpu_jit_load));
-        a.call(x86::rax);
-        a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, cycles)));
-        a.add(JIT_CYCLES_REG, x86::rdx);
-        a.cmp(x86::byte_ptr(x86::rbx, offsetof(Cpu, exception_taken)), asmjit::imm(0));
-        a.jne(epilogue);
-    }
-    a.jmp(continuation);
-}
+inline constexpr u32 JIT_GPR_CACHE_SLOTS = 4;
 
 struct JitStub {
     asmjit::Label label;
-    asmjit::Label continuation;
-    asmjit::Label stop;
     CachedOp const* op;
     u32 guest_pc;
+    u32 index;
     u32 slot_offset;
     u32 access_offset;
     u32 stub_offset;
     u32 size_sign;
+    u8 cache_guest[JIT_GPR_CACHE_SLOTS];
+    u8 cache_dirty[JIT_GPR_CACHE_SLOTS];
     bool is_store;
 };
+
+// Block-local guest register cache. Four volatile registers hold the values
+// that are read again before the next memory access, branch, helper, or block
+// boundary. Values that cross one of those boundaries stay in Cpu::gpr[].
+inline x86::Gp const JIT_GPR_CACHE_HOSTS[JIT_GPR_CACHE_SLOTS] = {x86::r8d, x86::r9d, x86::r10d,
+                                                                 x86::r11d};
+
+struct JitRegCache {
+    u8 guest[JIT_GPR_CACHE_SLOTS];
+    bool dirty[JIT_GPR_CACHE_SLOTS];
+    u8 last_use[JIT_GPR_CACHE_SLOTS];
+    u8 tick;
+};
+
+static void cache_clear(JitRegCache* cache) {
+    for (u32 i = 0; i < JIT_GPR_CACHE_SLOTS; i++) {
+        cache->guest[i] = 0xFF;
+        cache->dirty[i] = false;
+        cache->last_use[i] = 0;
+    }
+    cache->tick = 0;
+}
+
+static int cache_find(JitRegCache const* cache, u32 guest) {
+    for (u32 i = 0; i < JIT_GPR_CACHE_SLOTS; i++) {
+        if (cache->guest[i] == guest) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static void cache_spill_slot(x86::Assembler& a, JitRegCache* cache, u32 slot) {
+    if (cache->guest[slot] != 0xFF && cache->dirty[slot]) {
+        a.mov(x86::dword_ptr(x86::rbx, (u32)cache->guest[slot] * 4), JIT_GPR_CACHE_HOSTS[slot]);
+        cache->dirty[slot] = false;
+    }
+}
+
+static void cache_spill_dirty(x86::Assembler& a, JitRegCache* cache) {
+    for (u32 i = 0; i < JIT_GPR_CACHE_SLOTS; i++) {
+        cache_spill_slot(a, cache, i);
+    }
+}
+
+static void cache_flush(x86::Assembler& a, JitRegCache* cache) {
+    cache_spill_dirty(a, cache);
+    cache_clear(cache);
+}
+
+static u32 cache_alloc(x86::Assembler& a, JitRegCache* cache) {
+    for (u32 i = 0; i < JIT_GPR_CACHE_SLOTS; i++) {
+        if (cache->guest[i] == 0xFF) {
+            return i;
+        }
+    }
+    u32 victim = 0;
+    for (u32 i = 1; i < JIT_GPR_CACHE_SLOTS; i++) {
+        if (cache->last_use[i] < cache->last_use[victim]) {
+            victim = i;
+        }
+    }
+    cache_spill_slot(a, cache, victim);
+    cache->guest[victim] = 0xFF;
+    return victim;
+}
+
+// Reads a guest register into an explicit scratch register. A cached value is
+// copied so an in-place ALU result cannot corrupt another live register.
+static void cache_read(x86::Assembler& a, JitRegCache* cache, u32 guest, x86::Gp scratch) {
+    if (guest == 0) {
+        a.xor_(scratch, scratch);
+        return;
+    }
+    int slot = cache_find(cache, guest);
+    if (slot >= 0) {
+        a.mov(scratch, JIT_GPR_CACHE_HOSTS[(u32)slot]);
+        cache->last_use[slot] = ++cache->tick;
+        return;
+    }
+    a.mov(scratch, x86::dword_ptr(x86::rbx, guest * 4));
+}
+
+static void cache_write(x86::Assembler& a, JitRegCache* cache, u32 guest, x86::Gp value,
+                        bool keep) {
+    if (guest == 0) {
+        return;
+    }
+    int slot = cache_find(cache, guest);
+    if (!keep) {
+        if (slot >= 0) {
+            cache->guest[slot] = 0xFF;
+            cache->dirty[slot] = false;
+        }
+        a.mov(x86::dword_ptr(x86::rbx, guest * 4), value);
+        return;
+    }
+    if (slot < 0) {
+        slot = (int)cache_alloc(a, cache);
+    }
+    a.mov(JIT_GPR_CACHE_HOSTS[(u32)slot], value);
+    cache->guest[slot] = (u8)guest;
+    cache->dirty[slot] = true;
+    cache->last_use[slot] = ++cache->tick;
+}
 
 struct JitEmitState {
     JitStub stubs[BLOCK_MAX_OPS];
     bool inlined[BLOCK_MAX_OPS];
+    u32 future_reads[BLOCK_MAX_OPS];
+    JitRegCache cache;
     u32 count;
     u32 chain_offset;
 };
@@ -356,8 +423,29 @@ static bool op_is_control(BlockOp id) {
     }
 }
 
+void emit_helper_call(x86::Assembler& a, u32 index, JitRegCache* cache);
+
+// A memory access that cannot take the direct path is executed by the shared
+// cached-op helper and ends the block. The JIT already charged the fetch cost
+// through emit_common, so take it back before the helper charges the op again.
+static void emit_slow_memory(x86::Assembler& a, CachedOp const* op, u32 pc, u32 index,
+                             asmjit::Label return_block, JitEmitState* emit) {
+    if (op->fetch_cycles != 0) {
+        a.sub(JIT_CYCLES_REG, asmjit::imm((u64)op->fetch_cycles));
+    }
+    cache_flush(a, &emit->cache);
+    a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, pc)), asmjit::imm(pc));
+    if ((op->flags & BLOCK_OP_DELAY_SLOT) == 0) {
+        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), asmjit::imm(pc + 4));
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(0));
+    }
+    emit_helper_call(a, index, &emit->cache);
+    a.jmp(return_block);
+}
+
 void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
-                 asmjit::Label epilogue, JitEmitState* emit, bool patch, bool slow_pc) {
+                 asmjit::Label epilogue, JitEmitState* emit, bool patch, bool slow_pc,
+                 u32 index) {
     BlockOp id = (BlockOp)op->id;
     bool is_store = id == BlockOp::Sb || id == BlockOp::Sh || id == BlockOp::Sw;
     u32 width = 4;
@@ -405,7 +493,10 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
         if (bus_can_fastmem(bus, addr, width, is_store)) {
             a.mov(x86::eax, asmjit::imm(addr));
             if (is_store) {
-                emit_direct_store(a, op, width);
+                asmjit::Label skip = a.new_label();
+                emit_isc_skip(a, skip, x86::edx);
+                emit_direct_store(a, &emit->cache, op, width);
+                a.bind(skip);
             } else {
                 emit_direct_load(a, width, sign);
                 if ((addr & 0x1FFFFFFFu) < bus->ram_mirror_size) {
@@ -413,7 +504,7 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
                 } else {
                     emit_bios_data_cost(a);
                 }
-                emit_load_commit(a, op);
+                emit_load_commit(a, op, &emit->cache, emit->future_reads[index]);
             }
             return;
         }
@@ -422,14 +513,11 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
     asmjit::Label slow = a.new_label();
     asmjit::Label done = a.new_label();
     asmjit::Label commit;
-    // A device store is an immediate boundary: the block stops after it, and
-    // the architectural pc must still describe the instruction that ran.
-    asmjit::Label stop = is_store ? a.new_label() : epilogue;
     if (!is_store) {
         commit = a.new_label();
     }
 
-    a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+    cache_read(a, &emit->cache, op->rs, x86::eax);
     a.add(x86::eax, asmjit::imm(op->aux));
 
     if (fastmem && patch && !slow_pc) {
@@ -463,15 +551,15 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
 
         // The fault handler patches this slot to a jump to the stub, with rax
         // still holding the guest address. The slot is an inert nop run on the
-        // common path; eight bytes hold the five-byte patched jump with room
-        // for the next access's alignment.
+        // common path; five bytes hold the patched jump.
         u32 slot_offset = (u32)a.offset();
         for (u32 i = 0; i < JIT_PATCH_SLOT_SIZE; i++) {
             a.nop();
         }
         u32 access_offset;
         if (is_store) {
-            access_offset = emit_direct_store(a, op, width);
+            emit_isc_skip(a, done, x86::edx);
+            access_offset = emit_direct_store(a, &emit->cache, op, width);
             a.jmp(done);
         } else {
             access_offset = (u32)a.offset();
@@ -485,29 +573,27 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
         JitStub& stub = emit->stubs[emit->count++];
         stub = {};
         stub.label = a.new_label();
-        stub.continuation = is_store ? done : commit;
-        stub.stop = stop;
         stub.op = op;
         stub.guest_pc = pc;
+        stub.index = index;
         stub.slot_offset = slot_offset;
         stub.access_offset = access_offset;
         stub.size_sign = size_sign;
         stub.is_store = is_store;
+        for (u32 slot = 0; slot < JIT_GPR_CACHE_SLOTS; slot++) {
+            stub.cache_guest[slot] = emit->cache.guest[slot];
+            stub.cache_dirty[slot] = emit->cache.dirty[slot] ? 1 : 0;
+        }
 
+        JitRegCache saved = emit->cache;
         a.bind(slow);
-        emit_checked_access(a, op, pc, size_sign, is_store, epilogue, stop, stub.continuation);
+        emit_slow_memory(a, op, pc, index, epilogue, emit);
+        emit->cache = saved;
         if (!is_store) {
             a.bind(commit);
-            emit_load_commit(a, op);
+            emit_load_commit(a, op, &emit->cache, emit->future_reads[index]);
         }
         a.bind(done);
-        if (is_store) {
-            asmjit::Label resume = a.new_label();
-            a.jmp(resume);
-            a.bind(stop);
-            emit_stop_state(a, op, pc, epilogue);
-            a.bind(resume);
-        }
         return;
     }
 
@@ -547,7 +633,8 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
 
         a.bind(ram_fast);
         if (is_store) {
-            emit_direct_store(a, op, width);
+            emit_isc_skip(a, done, x86::edx);
+            emit_direct_store(a, &emit->cache, op, width);
             a.jmp(done);
         } else {
             emit_direct_load(a, width, sign);
@@ -590,7 +677,8 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
 
         a.and_(x86::edx, asmjit::imm(BUS_RAM_SIZE - 1));
         if (is_store) {
-            a.mov(x86::ecx, x86::dword_ptr(x86::rbx, op->rt * 4));
+            emit_isc_skip(a, done, x86::eax);
+            cache_read(a, &emit->cache, op->rt, x86::ecx);
             if (width == 1) {
                 a.mov(x86::byte_ptr(x86::r12, x86::rdx), x86::cl);
             } else if (width == 2) {
@@ -621,26 +709,246 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
         }
     }
 
+    JitRegCache saved = emit->cache;
     a.bind(slow);
-    emit_checked_access(a, op, pc, size_sign, is_store, epilogue, stop,
-                        is_store ? done : commit);
+    emit_slow_memory(a, op, pc, index, epilogue, emit);
+    emit->cache = saved;
     if (!is_store) {
         a.bind(commit);
-        emit_load_commit(a, op);
+        emit_load_commit(a, op, &emit->cache, emit->future_reads[index]);
     }
     a.bind(done);
-    if (is_store) {
-        asmjit::Label resume = a.new_label();
-        a.jmp(resume);
-        a.bind(stop);
-        emit_stop_state(a, op, pc, epilogue);
-        a.bind(resume);
+}
+
+enum class CachedAlu : u8 {
+    Add,
+    Sub,
+    And,
+    Or,
+    Xor,
+    Nor,
+    Slt,
+    Sltu,
+};
+
+static void emit_cached_binary(x86::Assembler& a, JitRegCache* cache, CachedOp const* op,
+                               u32 future, CachedAlu kind) {
+    cache_read(a, cache, op->rs, x86::eax);
+    cache_read(a, cache, op->rt, x86::ecx);
+    switch (kind) {
+    case CachedAlu::Add:
+        a.add(x86::eax, x86::ecx);
+        break;
+    case CachedAlu::Sub:
+        a.sub(x86::eax, x86::ecx);
+        break;
+    case CachedAlu::And:
+        a.and_(x86::eax, x86::ecx);
+        break;
+    case CachedAlu::Or:
+        a.or_(x86::eax, x86::ecx);
+        break;
+    case CachedAlu::Xor:
+        a.xor_(x86::eax, x86::ecx);
+        break;
+    case CachedAlu::Nor:
+        a.or_(x86::eax, x86::ecx);
+        a.not_(x86::eax);
+        break;
+    case CachedAlu::Slt:
+        a.cmp(x86::eax, x86::ecx);
+        a.setl(x86::al);
+        a.movzx(x86::eax, x86::al);
+        break;
+    case CachedAlu::Sltu:
+        a.cmp(x86::eax, x86::ecx);
+        a.setb(x86::al);
+        a.movzx(x86::eax, x86::al);
+        break;
+    }
+    bool keep = (future & (1u << op->rd)) != 0;
+    cache_write(a, cache, op->rd, x86::eax, keep);
+}
+
+static void emit_cached_immediate(x86::Assembler& a, JitRegCache* cache, CachedOp const* op,
+                                  u32 future, CachedAlu kind) {
+    cache_read(a, cache, op->rs, x86::eax);
+    switch (kind) {
+    case CachedAlu::Add:
+        a.add(x86::eax, asmjit::imm(op->aux));
+        break;
+    case CachedAlu::And:
+        a.and_(x86::eax, asmjit::imm(op->aux));
+        break;
+    case CachedAlu::Or:
+        a.or_(x86::eax, asmjit::imm(op->aux));
+        break;
+    case CachedAlu::Xor:
+        a.xor_(x86::eax, asmjit::imm(op->aux));
+        break;
+    case CachedAlu::Slt:
+        a.cmp(x86::eax, asmjit::imm(op->aux));
+        a.setl(x86::al);
+        a.movzx(x86::eax, x86::al);
+        break;
+    case CachedAlu::Sltu:
+        a.cmp(x86::eax, asmjit::imm(op->aux));
+        a.setb(x86::al);
+        a.movzx(x86::eax, x86::al);
+        break;
+    default:
+        NOTREACHED();
+        break;
+    }
+    bool keep = (future & (1u << op->rt)) != 0;
+    cache_write(a, cache, op->rt, x86::eax, keep);
+}
+
+static void emit_cached_shift(x86::Assembler& a, JitRegCache* cache, CachedOp const* op,
+                              u32 future, bool variable) {
+    cache_read(a, cache, op->rt, x86::eax);
+    if (variable) {
+        cache_read(a, cache, op->rs, x86::ecx);
+    }
+    switch ((BlockOp)op->id) {
+    case BlockOp::Sll:
+    case BlockOp::Sllv:
+        if (variable) {
+            a.shl(x86::eax, x86::cl);
+        } else {
+            a.shl(x86::eax, asmjit::imm(op->sa));
+        }
+        break;
+    case BlockOp::Srl:
+    case BlockOp::Srlv:
+        if (variable) {
+            a.shr(x86::eax, x86::cl);
+        } else {
+            a.shr(x86::eax, asmjit::imm(op->sa));
+        }
+        break;
+    case BlockOp::Sra:
+    case BlockOp::Srav:
+        if (variable) {
+            a.sar(x86::eax, x86::cl);
+        } else {
+            a.sar(x86::eax, asmjit::imm(op->sa));
+        }
+        break;
+    default:
+        NOTREACHED();
+        break;
+    }
+    bool keep = (future & (1u << op->rd)) != 0;
+    cache_write(a, cache, op->rd, x86::eax, keep);
+}
+
+static bool block_op_is_branch(BlockOp id) {
+    switch (id) {
+    case BlockOp::Jr:
+    case BlockOp::Jalr:
+    case BlockOp::Regimm:
+    case BlockOp::J:
+    case BlockOp::Jal:
+    case BlockOp::Beq:
+    case BlockOp::Bne:
+    case BlockOp::Blez:
+    case BlockOp::Bgtz:
+    case BlockOp::Bc2:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool block_op_is_memory(BlockOp id) {
+    switch (id) {
+    case BlockOp::Lb:
+    case BlockOp::Lh:
+    case BlockOp::Lw:
+    case BlockOp::Lbu:
+    case BlockOp::Lhu:
+    case BlockOp::Sb:
+    case BlockOp::Sh:
+    case BlockOp::Sw:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static void emit_muldiv_call(x86::Assembler& a, u32 kind) {
+    a.mov(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), JIT_CYCLES_REG);
+    a.push(x86::r8);
+    a.push(x86::r9);
+    a.push(x86::r10);
+    a.push(x86::r11);
+#if defined(_WIN32)
+    a.mov(x86::r8d, x86::ecx);
+    a.mov(x86::edx, x86::eax);
+    a.mov(x86::rcx, x86::rbx);
+    a.mov(x86::r9d, asmjit::imm(kind));
+#else
+    a.mov(x86::rdi, x86::rbx);
+    a.mov(x86::esi, x86::eax);
+    a.mov(x86::edx, x86::ecx);
+    a.mov(x86::ecx, asmjit::imm(kind));
+#endif
+    a.mov(x86::rax, asmjit::imm((uint64_t)(uintptr_t)&cpu_jit_muldiv));
+    a.call(x86::rax);
+    a.pop(x86::r11);
+    a.pop(x86::r10);
+    a.pop(x86::r9);
+    a.pop(x86::r8);
+}
+
+static bool block_op_uses_gpr_cache(BlockOp id) {
+    switch (id) {
+    case BlockOp::Nop:
+    case BlockOp::Sll:
+    case BlockOp::Srl:
+    case BlockOp::Sra:
+    case BlockOp::Sllv:
+    case BlockOp::Srlv:
+    case BlockOp::Srav:
+    case BlockOp::Addu:
+    case BlockOp::Subu:
+    case BlockOp::And:
+    case BlockOp::Or:
+    case BlockOp::Xor:
+    case BlockOp::Nor:
+    case BlockOp::Slt:
+    case BlockOp::Sltu:
+    case BlockOp::Mult:
+    case BlockOp::Multu:
+    case BlockOp::Div:
+    case BlockOp::Divu:
+    case BlockOp::Mfhi:
+    case BlockOp::Mthi:
+    case BlockOp::Mflo:
+    case BlockOp::Mtlo:
+    case BlockOp::Addiu:
+    case BlockOp::Slti:
+    case BlockOp::Sltiu:
+    case BlockOp::Andi:
+    case BlockOp::Ori:
+    case BlockOp::Xori:
+    case BlockOp::Lui:
+        return true;
+    default:
+        return false;
     }
 }
 
 void emit_inline(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
-                 asmjit::Label epilogue, JitEmitState* emit, bool patch, bool slow_pc) {
+                 asmjit::Label epilogue, JitEmitState* emit, bool patch, bool slow_pc,
+                 u32 index) {
     emit_common(a, op, pc);
+
+    if (!block_op_uses_gpr_cache((BlockOp)op->id) && !block_op_is_memory((BlockOp)op->id) &&
+        !block_op_is_branch((BlockOp)op->id)) {
+        cache_flush(a, &emit->cache);
+    }
 
     // A conditional branch keeps its fall-through in `next_pc` when not taken.
     // The per-op advance is gone, so restore that value before the branch. A
@@ -653,134 +961,123 @@ void emit_inline(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
     case BlockOp::Nop:
         break;
     case BlockOp::Sll:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
-        a.shl(x86::eax, asmjit::imm(op->sa));
-        store_gpr(a, op->rd);
-        break;
     case BlockOp::Srl:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
-        a.shr(x86::eax, asmjit::imm(op->sa));
-        store_gpr(a, op->rd);
-        break;
     case BlockOp::Sra:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
-        a.sar(x86::eax, asmjit::imm(op->sa));
-        store_gpr(a, op->rd);
+        emit_cached_shift(a, &emit->cache, op, emit->future_reads[index], false);
         break;
     case BlockOp::Sllv:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
-        a.mov(x86::ecx, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.shl(x86::eax, x86::cl);
-        store_gpr(a, op->rd);
-        break;
     case BlockOp::Srlv:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
-        a.mov(x86::ecx, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.shr(x86::eax, x86::cl);
-        store_gpr(a, op->rd);
-        break;
     case BlockOp::Srav:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
-        a.mov(x86::ecx, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.sar(x86::eax, x86::cl);
-        store_gpr(a, op->rd);
+        emit_cached_shift(a, &emit->cache, op, emit->future_reads[index], true);
         break;
     case BlockOp::Addu:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.add(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
-        store_gpr(a, op->rd);
+        emit_cached_binary(a, &emit->cache, op, emit->future_reads[index], CachedAlu::Add);
         break;
     case BlockOp::Subu:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.sub(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
-        store_gpr(a, op->rd);
+        emit_cached_binary(a, &emit->cache, op, emit->future_reads[index], CachedAlu::Sub);
         break;
     case BlockOp::Addiu:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.add(x86::eax, asmjit::imm(op->aux));
-        store_gpr(a, op->rt);
+        emit_cached_immediate(a, &emit->cache, op, emit->future_reads[index], CachedAlu::Add);
         break;
     case BlockOp::And:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.and_(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
-        store_gpr(a, op->rd);
+        emit_cached_binary(a, &emit->cache, op, emit->future_reads[index], CachedAlu::And);
         break;
     case BlockOp::Or:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.or_(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
-        store_gpr(a, op->rd);
+        emit_cached_binary(a, &emit->cache, op, emit->future_reads[index], CachedAlu::Or);
         break;
     case BlockOp::Xor:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.xor_(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
-        store_gpr(a, op->rd);
+        emit_cached_binary(a, &emit->cache, op, emit->future_reads[index], CachedAlu::Xor);
         break;
     case BlockOp::Nor:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.or_(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
-        a.not_(x86::eax);
-        store_gpr(a, op->rd);
+        emit_cached_binary(a, &emit->cache, op, emit->future_reads[index], CachedAlu::Nor);
         break;
     case BlockOp::Slt:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.cmp(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
-        a.setl(x86::al);
-        a.movzx(x86::eax, x86::al);
-        store_gpr(a, op->rd);
+        emit_cached_binary(a, &emit->cache, op, emit->future_reads[index], CachedAlu::Slt);
         break;
     case BlockOp::Sltu:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.cmp(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
-        a.setb(x86::al);
-        a.movzx(x86::eax, x86::al);
-        store_gpr(a, op->rd);
+        emit_cached_binary(a, &emit->cache, op, emit->future_reads[index], CachedAlu::Sltu);
         break;
     case BlockOp::Slti:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.cmp(x86::eax, asmjit::imm(op->aux));
-        a.setl(x86::al);
-        a.movzx(x86::eax, x86::al);
-        store_gpr(a, op->rt);
+        emit_cached_immediate(a, &emit->cache, op, emit->future_reads[index], CachedAlu::Slt);
         break;
     case BlockOp::Sltiu:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.cmp(x86::eax, asmjit::imm(op->aux));
-        a.setb(x86::al);
-        a.movzx(x86::eax, x86::al);
-        store_gpr(a, op->rt);
+        emit_cached_immediate(a, &emit->cache, op, emit->future_reads[index], CachedAlu::Sltu);
         break;
     case BlockOp::Andi:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.and_(x86::eax, asmjit::imm(op->aux));
-        store_gpr(a, op->rt);
+        emit_cached_immediate(a, &emit->cache, op, emit->future_reads[index], CachedAlu::And);
         break;
     case BlockOp::Ori:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.or_(x86::eax, asmjit::imm(op->aux));
-        store_gpr(a, op->rt);
+        emit_cached_immediate(a, &emit->cache, op, emit->future_reads[index], CachedAlu::Or);
         break;
     case BlockOp::Xori:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.xor_(x86::eax, asmjit::imm(op->aux));
-        store_gpr(a, op->rt);
+        emit_cached_immediate(a, &emit->cache, op, emit->future_reads[index], CachedAlu::Xor);
         break;
-    case BlockOp::Lui:
-        store_imm_gpr(a, op->rt, op->aux << 16);
+    case BlockOp::Lui: {
+        bool keep = (emit->future_reads[index] & (1u << op->rt)) != 0;
+        a.mov(x86::eax, asmjit::imm(op->aux << 16));
+        cache_write(a, &emit->cache, op->rt, x86::eax, keep);
         break;
+    }
+    case BlockOp::Mult:
+    case BlockOp::Multu:
+    case BlockOp::Div:
+    case BlockOp::Divu: {
+        cache_read(a, &emit->cache, op->rs, x86::eax);
+        cache_read(a, &emit->cache, op->rt, x86::ecx);
+        u32 kind = (BlockOp)op->id == BlockOp::Mult     ? 0u
+                   : (BlockOp)op->id == BlockOp::Multu ? 1u
+                   : (BlockOp)op->id == BlockOp::Div   ? 2u
+                                                       : 3u;
+        emit_muldiv_call(a, kind);
+        break;
+    }
+    case BlockOp::Mfhi:
+    case BlockOp::Mflo: {
+        u32 offset = (BlockOp)op->id == BlockOp::Mfhi ? offsetof(Cpu, hi) : offsetof(Cpu, lo);
+        asmjit::Label ready = a.new_label();
+        a.mov(x86::eax, x86::dword_ptr(x86::rbx, offset));
+        a.mov(x86::rdx, x86::qword_ptr(x86::rbx, offsetof(Cpu, muldiv_ready)));
+        // The interpreter checks readiness before it adds the mfhi/mflo fetch
+        // cost. emit_common already added it, so take it back across the wait.
+        if (op->fetch_cycles != 0) {
+            a.sub(JIT_CYCLES_REG, asmjit::imm((u64)op->fetch_cycles));
+        }
+        a.cmp(x86::rdx, JIT_CYCLES_REG);
+        a.jbe(ready);
+        a.sub(x86::rdx, JIT_CYCLES_REG);
+        a.add(JIT_CYCLES_REG, x86::rdx);
+        a.bind(ready);
+        if (op->fetch_cycles != 0) {
+            a.add(JIT_CYCLES_REG, asmjit::imm((u64)op->fetch_cycles));
+        }
+        bool keep = (emit->future_reads[index] & (1u << op->rd)) != 0;
+        cache_write(a, &emit->cache, op->rd, x86::eax, keep);
+        break;
+    }
+    case BlockOp::Mthi:
+    case BlockOp::Mtlo: {
+        u32 offset = (BlockOp)op->id == BlockOp::Mthi ? offsetof(Cpu, hi) : offsetof(Cpu, lo);
+        cache_read(a, &emit->cache, op->rs, x86::eax);
+        a.mov(x86::dword_ptr(x86::rbx, offset), x86::eax);
+        a.mov(x86::qword_ptr(x86::rbx, offsetof(Cpu, muldiv_ready)), asmjit::imm(0));
+        break;
+    }
     case BlockOp::J:
         a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), asmjit::imm(op->aux));
         a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)), asmjit::imm(1));
         a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
         break;
     case BlockOp::Jal:
-        store_imm_gpr(a, 31, pc + 8);
+        a.mov(x86::ecx, asmjit::imm(pc + 8));
+        cache_write(a, &emit->cache, 31, x86::ecx, false);
         a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), asmjit::imm(op->aux));
         a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)), asmjit::imm(1));
         a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
         break;
     case BlockOp::Beq:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.cmp(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        cache_read(a, &emit->cache, op->rs, x86::eax);
+        cache_read(a, &emit->cache, op->rt, x86::ecx);
+        a.cmp(x86::eax, x86::ecx);
         a.mov(x86::ecx, asmjit::imm(op->aux));
         a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)));
         a.cmovne(x86::ecx, x86::edx);
@@ -790,8 +1087,9 @@ void emit_inline(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
         a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
         break;
     case BlockOp::Bne:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
-        a.cmp(x86::eax, x86::dword_ptr(x86::rbx, op->rt * 4));
+        cache_read(a, &emit->cache, op->rs, x86::eax);
+        cache_read(a, &emit->cache, op->rt, x86::ecx);
+        a.cmp(x86::eax, x86::ecx);
         a.mov(x86::ecx, asmjit::imm(op->aux));
         a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)));
         a.cmovz(x86::ecx, x86::edx);
@@ -801,7 +1099,7 @@ void emit_inline(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
         a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
         break;
     case BlockOp::Blez:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        cache_read(a, &emit->cache, op->rs, x86::eax);
         a.cmp(x86::eax, asmjit::imm(0));
         a.mov(x86::ecx, asmjit::imm(op->aux));
         a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)));
@@ -812,7 +1110,7 @@ void emit_inline(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
         a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
         break;
     case BlockOp::Bgtz:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        cache_read(a, &emit->cache, op->rs, x86::eax);
         a.cmp(x86::eax, asmjit::imm(0));
         a.mov(x86::ecx, asmjit::imm(op->aux));
         a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)));
@@ -823,7 +1121,7 @@ void emit_inline(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
         a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
         break;
     case BlockOp::Regimm:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        cache_read(a, &emit->cache, op->rs, x86::eax);
         a.test(x86::eax, x86::eax);
         a.sets(x86::al);
         if ((op->rt & 1u) != 0) {
@@ -835,21 +1133,23 @@ void emit_inline(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
         a.test(x86::eax, x86::eax);
         a.cmovz(x86::ecx, x86::edx);
         if (op->writes_reg == 31) {
-            store_imm_gpr(a, 31, pc + 8);
+            a.mov(x86::edx, asmjit::imm(pc + 8));
+            cache_write(a, &emit->cache, 31, x86::edx, false);
         }
         a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), x86::ecx);
         a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)), x86::al);
         a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
         break;
     case BlockOp::Jr:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
+        cache_read(a, &emit->cache, op->rs, x86::eax);
         a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), x86::eax);
         a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)), asmjit::imm(1));
         a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
         break;
     case BlockOp::Jalr:
-        a.mov(x86::eax, x86::dword_ptr(x86::rbx, op->rs * 4));
-        store_imm_gpr(a, op->rd, pc + 8);
+        cache_read(a, &emit->cache, op->rs, x86::eax);
+        a.mov(x86::ecx, asmjit::imm(pc + 8));
+        cache_write(a, &emit->cache, op->rd, x86::ecx, false);
         a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), x86::eax);
         a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)), asmjit::imm(1));
         a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
@@ -872,7 +1172,7 @@ void emit_inline(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
     case BlockOp::Sb:
     case BlockOp::Sh:
     case BlockOp::Sw:
-        emit_memory(a, bus, op, pc, epilogue, emit, patch, slow_pc);
+        emit_memory(a, bus, op, pc, epilogue, emit, patch, slow_pc, index);
         break;
     default:
         NOTREACHED();
@@ -880,7 +1180,8 @@ void emit_inline(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
     }
 }
 
-void emit_helper_call(x86::Assembler& a, u32 index) {
+void emit_helper_call(x86::Assembler& a, u32 index, JitRegCache* cache) {
+    cache_flush(a, cache);
     a.mov(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), JIT_CYCLES_REG);
 #if defined(_WIN32)
     a.mov(x86::rcx, x86::rbx);
@@ -902,27 +1203,39 @@ void emit_helper_call(x86::Assembler& a, u32 index) {
 // already checked the device boundary, deadline, and pending interrupt; this
 // path handles the watch list, fetch eligibility, cache lookup, and the hot
 // threshold fallback.
-static void* cpu_jit_chain(Cpu* cpu, Bus* bus, CodeCache* cache) {
+static void* chain_fail(CachedBlock* current) {
+    if (current != nullptr) {
+        current->jit_next_pc = 0;
+        current->jit_next_block = nullptr;
+    }
+    return nullptr;
+}
+
+static void* cpu_jit_chain(Cpu* cpu, Bus* bus, CodeCache* cache, CachedBlock* current) {
     DCHECK(cpu);
     DCHECK(bus);
     DCHECK(cache);
     if (cache->jit == nullptr || cache->paranoid) {
-        return nullptr;
+        return chain_fail(current);
     }
     if (cpu->exception_taken || bus->immediate) {
-        return nullptr;
+        return chain_fail(current);
     }
     if (cpu->in_delay_slot || cpu->next_pc != cpu->pc + 4) {
-        return nullptr;
+        return chain_fail(current);
     }
-    if (!bus_fetch_is_ram(bus, cpu->pc)) {
-        return nullptr;
+    if (!bus_fetch_is_cacheable(bus, cpu->pc)) {
+        return chain_fail(current);
     }
 
     CachedBlock* block =
         code_cache_lookup(cache, bus, cpu->pc, cache->jit_watch_pc, cache->jit_watch_count);
     if (block == nullptr || block->jit_chain_entry == nullptr) {
-        return nullptr;
+        return chain_fail(current);
+    }
+    if (current != nullptr) {
+        current->jit_next_pc = cpu->pc;
+        current->jit_next_block = block;
     }
     return block->jit_chain_entry;
 }
@@ -931,8 +1244,13 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
                 JitEmitState* emit, bool patch, JitContext const* jit) {
     emit->count = 0;
     emit->chain_offset = 0;
+    u32 future = 0;
+    for (u32 i = block->count; i-- > 0;) {
+        emit->future_reads[i] = future;
+        future |= block->ops[i].reads;
+    }
+    cache_clear(&emit->cache);
     asmjit::Label return_block = a.new_label();
-    asmjit::Label no_irq = a.new_label();
     asmjit::Label chain_entry = a.new_label();
 
     a.push(x86::rbx);
@@ -997,15 +1315,19 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
                                 offsetof(Cpu, pending_load) + offsetof(PendingLoad, valid)),
                   asmjit::imm(0));
             a.jne(fallback);
-            emit_inline(a, bus, op, pc, return_block, emit, patch, slow_pc);
+            emit_inline(a, bus, op, pc, return_block, emit, patch, slow_pc, i);
+            // The fallback helper starts from memory, so the merge point must
+            // see an empty cache too. Spill the inline result first.
+            cache_flush(a, &emit->cache);
             a.jmp(done);
             a.bind(fallback);
-            emit_helper_call(a, i);
+            cache_clear(&emit->cache);
+            emit_helper_call(a, i, &emit->cache);
             a.test(x86::al, x86::al);
             a.jnz(return_block);
             a.bind(done);
         } else if (inlinable) {
-            emit_inline(a, bus, op, pc, return_block, emit, patch, slow_pc);
+            emit_inline(a, bus, op, pc, return_block, emit, patch, slow_pc, i);
         } else {
             // The helper derives its fetch address from `next_pc`. Ops before it
             // no longer advance that field, so restore it unless a preceding
@@ -1013,11 +1335,15 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
             if (i > 0 && !op_is_control((BlockOp)block->ops[i - 1].id)) {
                 a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), asmjit::imm(pc + 4));
             }
-            emit_helper_call(a, i);
+            emit_helper_call(a, i, &emit->cache);
             a.test(x86::al, x86::al);
             a.jnz(return_block);
         }
     }
+
+    // Every normal block end spills the cached guest values before the
+    // architectural pc/count state is published.
+    cache_flush(a, &emit->cache);
 
     // Restore the architectural pc state once per block. The interpreter's
     // `pc` is the address after the last executed op; a branch and its delay
@@ -1045,37 +1371,12 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
         a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(0));
     }
 
-    // Normal block end: stop at a device boundary, deadline, or pending
-    // interrupt, otherwise tail-jump into the next compiled block.
-    a.cmp(x86::byte_ptr(x86::rbx, offsetof(Cpu, exception_taken)), asmjit::imm(0));
-    a.jne(return_block);
-    a.cmp(x86::byte_ptr(x86::rbp, offsetof(Bus, immediate)), asmjit::imm(0));
-    a.jne(return_block);
+    // Normal block end. Exception, device-store, delay-slot, and non-linear
+    // exits already jump to the return path at their op; the block-end
+    // normalization above establishes the architectural pc state. Only the
+    // run deadline and the chain controls remain.
     a.cmp(JIT_CYCLES_REG, x86::r13);
     a.jae(return_block);
-
-    a.mov(x86::eax, x86::dword_ptr(x86::rbx, offsetof(Cpu, cop0) + COP0_SR * 4));
-    a.test(x86::eax, asmjit::imm(SR_IEC));
-    a.jz(no_irq);
-    a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, cop0) + COP0_CAUSE * 4));
-    a.mov(x86::ecx, x86::eax);
-    a.and_(x86::ecx, asmjit::imm((u32)(CAUSE_IP0 | CAUSE_IP1 | CAUSE_IP2)));
-    a.test(x86::ecx, x86::edx);
-    a.jne(return_block);
-    a.bind(no_irq);
-
-    // A delay-slot entry or a non-linear successor is reserved for the
-    // single-step path. The runner performs these checks between blocks; the
-    // chain repeats them so the generated successor is always eligible.
-    a.cmp(x86::byte_ptr(x86::rbx, offsetof(Cpu, in_delay_slot)), asmjit::imm(0));
-    a.jne(return_block);
-    a.cmp(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(0));
-    a.jne(return_block);
-    a.mov(x86::eax, x86::dword_ptr(x86::rbx, offsetof(Cpu, pc)));
-    a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)));
-    a.lea(x86::ecx, x86::dword_ptr(x86::rax, 4));
-    a.cmp(x86::edx, x86::ecx);
-    a.jne(return_block);
 
     asmjit::Label slow_chain = a.new_label();
     asmjit::Label enter_next = a.new_label();
@@ -1089,26 +1390,16 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
     a.cmp(x86::byte_ptr(x86::r10, offsetof(CodeCache, no_chain)), asmjit::imm(0));
     a.jne(return_block);
 
-    // Resolve the successor from the code cache without a host call. The
-    // checks mirror `code_cache_lookup`: the tag and mapping must match, the
-    // block generation must be current, paranoid mode always goes to the
-    // resolver, and only a compiled block has a chain entry.
-    a.mov(x86::edx, x86::eax);
-    a.mov(x86::edx, x86::eax);
-    a.shr(x86::edx, 2);
-    a.and_(x86::edx, asmjit::imm(BLOCK_CACHE_BLOCKS - 1));
-    a.imul(x86::rdx, x86::rdx, asmjit::imm((s32)sizeof(CachedBlock)));
-    a.mov(x86::rcx, x86::qword_ptr(x86::r10, offsetof(CodeCache, blocks)));
-    a.add(x86::rcx, x86::rdx);
+    // Fast path: the block remembers its last compiled successor. The tag
+    // comparison rejects a reused block slot; a miss falls through to the
+    // resolver, which refreshes the prediction.
+    a.mov(x86::eax, x86::dword_ptr(x86::rbx, offsetof(Cpu, pc)));
+    a.cmp(x86::dword_ptr(x86::r14, offsetof(CachedBlock, jit_next_pc)), x86::eax);
+    a.jne(slow_chain);
+    a.mov(x86::rcx, x86::qword_ptr(x86::r14, offsetof(CachedBlock, jit_next_block)));
+    a.test(x86::rcx, x86::rcx);
+    a.jz(slow_chain);
     a.cmp(x86::dword_ptr(x86::rcx, offsetof(CachedBlock, pc)), x86::eax);
-    a.jne(slow_chain);
-    a.cmp(x86::byte_ptr(x86::r10, offsetof(CodeCache, paranoid)), asmjit::imm(0));
-    a.jne(slow_chain);
-    a.mov(x86::edx, x86::dword_ptr(x86::rbp, offsetof(Bus, code_generation)));
-    a.cmp(x86::dword_ptr(x86::rcx, offsetof(CachedBlock, generation)), x86::edx);
-    a.jne(slow_chain);
-    a.mov(x86::edx, x86::dword_ptr(x86::rbp, offsetof(Bus, map_generation)));
-    a.cmp(x86::dword_ptr(x86::rcx, offsetof(CachedBlock, map_generation)), x86::edx);
     a.jne(slow_chain);
     a.mov(x86::rax, x86::qword_ptr(x86::rcx, offsetof(CachedBlock, jit_chain_entry)));
     a.test(x86::rax, x86::rax);
@@ -1120,10 +1411,12 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
     a.mov(x86::rcx, x86::rbx);
     a.mov(x86::rdx, x86::rbp);
     a.mov(x86::r8, x86::r10);
+    a.mov(x86::r9, x86::r14);
 #else
     a.mov(x86::rdi, x86::rbx);
     a.mov(x86::rsi, x86::rbp);
     a.mov(x86::rdx, x86::r10);
+    a.mov(x86::rcx, x86::r14);
 #endif
     a.mov(x86::rax, asmjit::imm((uint64_t)(uintptr_t)&cpu_jit_chain));
     a.call(x86::rax);
@@ -1152,14 +1445,21 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
     a.pop(x86::rbx);
     a.ret();
 
-    // Out-of-line checked stubs. A fault handler patches the matching slot to
-    // jump here; the stub redoes the access and resumes the block.
+    // Out-of-line slow stubs. A fault handler patches the matching slot to
+    // jump here; the stub completes the access through the shared helper and
+    // returns to the scheduler.
     for (u32 i = 0; i < emit->count; i++) {
         JitStub& stub = emit->stubs[i];
         a.bind(stub.label);
         stub.stub_offset = (u32)a.offset();
-        emit_checked_access(a, stub.op, stub.guest_pc, stub.size_sign, stub.is_store, return_block,
-                            stub.stop, stub.continuation);
+        JitRegCache saved = emit->cache;
+        cache_clear(&emit->cache);
+        for (u32 slot = 0; slot < JIT_GPR_CACHE_SLOTS; slot++) {
+            emit->cache.guest[slot] = stub.cache_guest[slot];
+            emit->cache.dirty[slot] = stub.cache_dirty[slot] != 0;
+        }
+        emit_slow_memory(a, stub.op, stub.guest_pc, stub.index, return_block, emit);
+        emit->cache = saved;
     }
 }
 

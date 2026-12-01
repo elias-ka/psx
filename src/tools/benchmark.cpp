@@ -577,7 +577,11 @@ static bool run_game(Options const& options, RunResult* out) {
         if (sideload_pending) {
             u64 used = machine->cpu.cycles_total - before;
             if (used >= boot_remain) {
-                std::println(stderr, "BIOS did not reach the sideload hook");
+                std::println(stderr,
+                             "BIOS did not reach the sideload hook (pc {:08x}, current {:08x}, "
+                             "cycles {})",
+                             machine->cpu.pc, machine->cpu.current_pc,
+                             machine->cpu.cycles_total);
                 return false;
             }
             boot_remain -= used;
@@ -706,11 +710,15 @@ static void print_stats(ExecutionStats const& stats) {
     std::println("  raster   {:6.1f}%  {:8.1f} ms", pct(stats.raster_ticks),
                  ms(stats.raster_ticks));
 
-    u64 region = stats.ram_cycles + stats.bios_cycles + stats.other_cycles;
+    u64 region = stats.ram_cycles + stats.bios_cycles + stats.low_ram_cycles +
+                 stats.scratch_cycles + stats.other_cycles;
     if (region != 0) {
-        std::println("  regions: ram {} ({:.1f}%)  bios {} ({:.1f}%)  other {} ({:.1f}%)",
+        std::println("  regions: ram {} ({:.1f}%)  bios {} ({:.1f}%)  low-ram {} ({:.1f}%)  "
+                     "scratch {} ({:.1f}%)  other {} ({:.1f}%)",
                      stats.ram_cycles, 100.0 * (f64)stats.ram_cycles / (f64)region,
                      stats.bios_cycles, 100.0 * (f64)stats.bios_cycles / (f64)region,
+                     stats.low_ram_cycles, 100.0 * (f64)stats.low_ram_cycles / (f64)region,
+                     stats.scratch_cycles, 100.0 * (f64)stats.scratch_cycles / (f64)region,
                      stats.other_cycles, 100.0 * (f64)stats.other_cycles / (f64)region);
     }
 

@@ -545,13 +545,15 @@ static CachedBlock* code_cache_build(CodeCache* cache, Bus* bus, u32 pc, u32 con
     block->count = 0;
     block->jit_entry = nullptr;
     block->jit_chain_entry = nullptr;
+    block->jit_next_pc = 0;
+    block->jit_next_block = nullptr;
     block->hot = 0;
     block->jit_state = JitState::None;
 
     u32 addr = pc;
     iz n = 0;
     while (n < BLOCK_MAX_OPS) {
-        if (watch_contains(watch_pc, watch_count, addr) || !bus_fetch_is_ram(bus, addr)) {
+        if (watch_contains(watch_pc, watch_count, addr) || !bus_fetch_is_cacheable(bus, addr)) {
             break;
         }
 
@@ -585,7 +587,8 @@ static CachedBlock* code_cache_build(CodeCache* cache, Bus* bus, u32 pc, u32 con
             break;
         }
         u32 slot_addr = addr + 4;
-        if (watch_contains(watch_pc, watch_count, slot_addr) || !bus_fetch_is_ram(bus, slot_addr)) {
+        if (watch_contains(watch_pc, watch_count, slot_addr) ||
+            !bus_fetch_is_cacheable(bus, slot_addr)) {
             n--;
             break;
         }
@@ -610,6 +613,18 @@ static CachedBlock* code_cache_build(CodeCache* cache, Bus* bus, u32 pc, u32 con
         block->slot_index = (u8)n;
         n++;
         break;
+    }
+
+    // Record the guest registers each op reads. The JIT uses this to decide
+    // whether a result is worth keeping in a host register.
+    for (iz i = 0; i < n; i++) {
+        u32 mask = 0;
+        for (u32 reg = 1; reg < 32; reg++) {
+            if (op_reads_reg(&block->ops[i], reg)) {
+                mask |= 1u << reg;
+            }
+        }
+        block->ops[i].reads = mask;
     }
 
     // A load whose successor neither reads nor overwrites its destination can

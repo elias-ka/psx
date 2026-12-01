@@ -9,7 +9,7 @@ struct Bus;
 // keeps the per-instruction architectural semantics of `cpu_step`; only the
 // fetch and decode are cached. ps1_docs/cpu/cpuspecifications.md
 enum : u32 {
-    BLOCK_CACHE_BLOCKS = 4096,
+    BLOCK_CACHE_BLOCKS = 16384,
     BLOCK_MAX_OPS = 16,
     BLOCK_NO_SLOT = 0xFF,
     // Compile a block once it has run this many times. Cold exception and
@@ -105,8 +105,9 @@ enum : u8 {
 };
 
 struct CachedOp {
-    u32 aux; // sign-extended imm, absolute target, or GTE command
-    u8 id;   // BlockOp
+    u32 aux;   // sign-extended imm, absolute target, or GTE command
+    u32 reads; // bit mask of guest registers read by this op
+    u8 id;     // BlockOp
     u8 rs;
     u8 rt;
     u8 rd;
@@ -143,9 +144,13 @@ struct CachedBlock {
     // generated block ends. `hot` counts executions before compilation.
     void* jit_entry;
     void* jit_chain_entry;
+    // Last resolved successor for the block-end fast path. The tag is checked
+    // by generated code so a reused block slot cannot be entered.
+    u32 jit_next_pc;
+    CachedBlock* jit_next_block;
     u16 hot;
     JitState jit_state;
-    u8 jit_pad[5];
+    u8 jit_pad[1];
 };
 
 // Host-code backend over CachedBlock. The core owns only this table pointer;

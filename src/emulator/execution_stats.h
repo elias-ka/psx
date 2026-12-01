@@ -13,6 +13,8 @@ struct ExecutionStats {
     u64 precise_cycles;
     u64 ram_cycles;
     u64 bios_cycles;
+    u64 low_ram_cycles;
+    u64 scratch_cycles;
     u64 other_cycles;
     u64 jit_ticks;
     u64 block_ticks;

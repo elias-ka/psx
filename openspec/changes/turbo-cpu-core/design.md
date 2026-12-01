@@ -92,6 +92,43 @@ psx_bench --path game \
 # -> RAM 86.0%, BIOS 8.7%, other 5.3%; raster 1,813 ms; scheduler 2,300 ms
 ```
 
+## Measured results
+
+The current tree passes `ctest -R psx` (18/18), the 29-case PeterLemon CPU
+manifest, the GPU manifest, and both SPU manifests. The execution-core gate is
+**not met**. Paired runs on the reference machine, with the baseline tree built
+from `9923f16` and the two binaries run back to back:
+
+| Workload | Baseline | Current | Ratio |
+| --- | ---: | ---: | ---: |
+| Crash 3,000 fields (pair 1) | 4.28 ms/field | 3.17 ms/field | 1.35x |
+| Crash gameplay bucket (pair 1) | 7.26 ms/field | 4.62 ms/field | 1.57x |
+| Crash 3,000 fields (pair 2) | 2.51 ms/field | 1.97 ms/field | 1.27x |
+| Crash gameplay bucket (pair 2) | 4.39 ms/field | 2.97 ms/field | 1.48x |
+| Crash 12,000 fields | 5.90 ms/field | 4.32 ms/field | 1.37x |
+
+The host clock varies enough that absolute rates move 1.5-2x between runs; only
+paired ratios are meaningful. A fast-host 3,000-field attribution run measured
+the execution core at 615M cycles/s against the 319.7M baseline (1.92x), but a
+later 9,000-field run on a throttled host measured 277M against the same
+baseline. The ALU JIT moved from roughly 295-370M to 350-468M cycles/s in
+paired runs, not 3x.
+
+BIOS blocks were the largest single win: the BIOS share of game cycles moved
+from precise single-step to JIT/block execution, and the 1,000-field boot
+bucket improved from about 1.9 ms to 1.1-1.3 ms on comparable hosts. Register
+caching and branch-operand caching improved the JIT tier but did not reach the
+3x target.
+
+The reference snapshot check is **not green**. The 9,000- and 12,000-field PPM
+snapshots differ between the baseline, the current JIT, and the current
+`--jit off` run. Automated tests pass, but this is an open behavioral
+difference, likely from block-granular BIOS/device timing and the
+`branch_taken` block-interpreter fix. It must be resolved before archiving or
+claiming guest-visible equivalence. The 3x gate and the snapshot gate remain
+open; the next lever is an extended-block/trace compiler plus device-side
+work, not more micro-tuning of the current per-op JIT.
+
 ## Goals / Non-Goals
 
 **Goals:**

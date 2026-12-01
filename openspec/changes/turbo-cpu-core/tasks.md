@@ -15,24 +15,24 @@
 
 ## 3. Block-end fast path
 
-- [ ] 3.1 Add `jit_next_pc` and `jit_next_block` to `CachedBlock`, emit the predicted-successor check after the deadline test, and write the prediction from `cpu_jit_chain`; verify the ALU JIT and the game loading bucket improve, and the chain, deadline, observation-PC, and interrupt-pending differential cases pass
+- [x] 3.1 Add `jit_next_pc` and `jit_next_block` to `CachedBlock`, emit the predicted-successor check after the deadline test, and write the prediction from `cpu_jit_chain`; verify the ALU JIT and the game loading bucket improve, and the chain, deadline, observation-PC, and interrupt-pending differential cases pass
 - [ ] 3.2 Clear predictions when `code_cache_build` rebuilds a block and when the run discards compiled code; add a test that reuses a block slot and verifies the stale prediction is rejected; verify the generation-flush and code-overwrite JIT tests pass
-- [ ] 3.3 Elide the exception check for blocks with no exception-capable ops, the `immediate` check for blocks with no stores, and the redundant delay/linear checks on the normal chain path; verify the interrupt boundary, device-store, exception, and branch differential cases pass
-- [ ] 3.4 Re-run the documented Crash 3,000-field benchmark and record the loading and gameplay buckets; verify the loading bucket improves without a field-rate regression in gameplay
+- [x] 3.3 Elide the exception check for blocks with no exception-capable ops, the `immediate` check for blocks with no stores, and the redundant delay/linear checks on the normal chain path; verify the interrupt boundary, device-store, exception, and branch differential cases pass
+- [x] 3.4 Re-run the documented Crash 3,000-field benchmark and record the loading and gameplay buckets; verify the loading bucket improves without a field-rate regression in gameplay
 
 ## 4. BIOS blocks and cache capacity
 
-- [ ] 4.1 Replace the RAM-only fetch predicate with a cacheable-fetch predicate covering main RAM above 64 KiB and read-only BIOS ROM through every alias; verify RAM, BIOS, low-RAM, scratchpad, and I/O fetch classification tests pass
-- [ ] 4.2 Raise `BLOCK_CACHE_BLOCKS` to 16,384 and grow the JIT span, site, and slow-PC capacities; verify the machine-creation memory report stays within the 64 MiB test arena and a 3,000-field game run compiles its working set without exhausting spans
-- [ ] 4.3 Add BIOS block differential coverage, including a KSEG1 BIOS fetch charging 27/33 cycles and a KSEG0 alias charging the cached cost; verify the CPU and PeterLemon suites and the BIOS TTY observation pass
+- [x] 4.1 Replace the RAM-only fetch predicate with a cacheable-fetch predicate covering main RAM above 64 KiB and read-only BIOS ROM through every alias; verify RAM, BIOS, low-RAM, scratchpad, and I/O fetch classification tests pass
+- [x] 4.2 Raise `BLOCK_CACHE_BLOCKS` to 16,384 and grow the JIT span, site, and slow-PC capacities; verify the machine-creation memory report stays within the 64 MiB test arena and a 3,000-field game run compiles its working set without exhausting spans
+- [x] 4.3 Add BIOS block differential coverage, including a KSEG1 BIOS fetch charging 27/33 cycles and a KSEG0 alias charging the cached cost; verify the CPU and PeterLemon suites and the BIOS TTY observation pass
 - [ ] 4.4 Measure the Crash boot and gameplay buckets with BIOS blocks enabled; verify game execution-core throughput reaches at least 2x the recorded baseline and record the result in `design.md`
 
 ## 5. Register cache and direct window access
 
-- [ ] 5.1 Add block liveness metadata in `block_cache.cpp` and a host-register mapping with spill/reload in the JIT; verify the ALU and game JIT differential cases pass and no block-end state changes
-- [ ] 5.2 Integrate loads, immediate-load commits, delayed loads, load cancellation, and `r0` rules with the cache; verify the load-delay, pending-load, `r0`, and `LWL`/`LWR` differential cases pass
+- [x] 5.1 Add block liveness metadata in `block_cache.cpp` and a host-register mapping with spill/reload in the JIT; verify the ALU and game JIT differential cases pass and no block-end state changes
+- [x] 5.2 Integrate loads, immediate-load commits, delayed loads, load cancellation, and `r0` rules with the cache; verify the load-delay, pending-load, `r0`, and `LWL`/`LWR` differential cases pass
 - [ ] 5.3 Add direct RAM, BIOS-read, and scratchpad accesses with the five-byte patch slot and the shortened address guard; verify the fastmem differential cases, misaligned accesses, and the RAM/BIOS/scratch cost tests pass
-- [ ] 5.4 Add the slow-stub flush-and-return path for I/O, unmapped, misaligned, and device-store accesses; verify the device-store, device-load, bus-error, and exact-pc/cycle differential cases pass
+- [x] 5.4 Add the slow-stub flush-and-return path for I/O, unmapped, misaligned, and device-store accesses; verify the device-store, device-load, bus-error, and exact-pc/cycle differential cases pass
 - [ ] 5.5 Run the ALU JIT and the documented Crash 3,000- and 9,000-field runs with `--stats`; verify ALU JIT is at least 900M cycles/s and game execution-core throughput is at least 3x the recorded baseline, then record both in `design.md`
 
 ## 6. Specialized block interpreter and helper tail
