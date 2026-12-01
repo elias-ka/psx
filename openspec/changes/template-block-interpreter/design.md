@@ -125,6 +125,21 @@ force-inlining the same code reached about 88M, so inlining is a hard
 implementation constraint, not a tuning preference. The force-inline macro is
 local to `cpu.cpp` and does not affect any other translation unit.
 
+The local non-memory ops cannot fault or queue a load, so their finish path
+skips the pending-load and exception tests and only performs the deferred
+commit of the previous load. The runner is also instantiated twice, for blocks
+with and without side exits; the common no-side-exit block drops the per-op
+`BLOCK_OP_SIDE_EXIT` test. Both are bounded compile-time variants, not
+per-opcode templates.
+
+Localizing the aligned loads and stores was evaluated and rejected. An
+out-of-line memory handler takes `BlockState*`, so MSVC must spill the state
+around every memory call; fully inlining the memory handlers instead bloats the
+loop and spills registers. Both versions measured about 41M cycles/s, roughly
+half the 88M of the ALU-local runner. The memory path therefore keeps the
+compile-time width/sign templates but returns to the synchronized handler
+switch at each memory op.
+
 Alternative rejected: caching the whole `Cpu` in locals and copying it back at
 block end. The register file and device-visible fields are too large, and any
 helper would need a full copy. Alternative rejected: a function-pointer threaded
@@ -201,28 +216,31 @@ Paired ALU measurement, 21 counted pairs plus two warmup pairs:
 
 | Binary | Median | Min | Max |
 | --- | ---: | ---: | ---: |
-| Pre-change baseline | 79,356,449 cycles/s | 69,271,413 | 82,721,053 |
-| Specialized interpreter | 87,805,952 cycles/s | 79,060,186 | 91,121,038 |
+| Pre-change baseline | 79,278,303 cycles/s | 68,221,781 | 81,646,688 |
+| Specialized interpreter | 89,558,599 cycles/s | 78,585,101 | 94,129,991 |
 
-The median ratio is **1.106x**, above the 1.10x floor, and both the candidate
-median and its minimum stay above the 75M cycles/s absolute floor.
+The median ratio is **1.130x**, above the 1.12x floor, and both the candidate
+median and its minimum stay above the 75M cycles/s absolute floor. The
+side-exit runner variant and the non-memory finish simplification account for
+the improvement from the first 1.106x measurement to 1.130x.
 
-The game workload (`--path game --frames 3000 --press start@3600,cross@3720,
-cross@7600 --stats`) ran at 503.1 fields/s with a 629,595,465 cycles/s
-execution core, against 468.6 fields/s and 574,052,228 cycles/s for the same
-baseline binary. The block tier moved from 95.8M to 91.6M cycles/s on its small
-share, while JIT and precise-core throughput did not regress.
+The 3,000-field game workload (`--path game --press
+start@3600,cross@3720,cross@7600 --stats`) ran at 473.5 fields/s with about
+595M execution-core cycles/s, against 468.6 fields/s and about 600M cycles/s
+for the baseline binary. The block tier is only about 0.2-0.3% of the frame, so
+the interpreter gain is inside game-host noise; JIT and precise-core throughput
+did not regress.
 
-Clean `psx` target builds measured 17,395 ms, 17,640 ms, and 17,426 ms after the
-change (median 17,426 ms), against 21,692 ms, 20,257 ms, and 20,230 ms before
-(median 20,257 ms). The candidate median is 0.86x the baseline median, inside
+Clean `psx` target builds measured 18,054 ms, 18,226 ms, and 17,320 ms after the
+change (median 18,054 ms), against 21,692 ms, 20,257 ms, and 20,230 ms before
+(median 20,257 ms). The candidate median is 0.89x the baseline median, inside
 the 1.10x build budget.
 
 The instantiation set is exactly `load_bus<1,true>`, `load_bus<1,false>`,
 `load_bus<2,true>`, `load_bus<2,false>`, `load_bus<4,true>`,
-`load_bus<4,false>`, `store_bus<1>`, `store_bus<2>`, and `store_bus<4>`.
-There is no template parameter over `BlockOp`, and the only other new
-instantiation is the force-inlined local runner, which is a plain function.
+`load_bus<4,false>`, `store_bus<1>`, `store_bus<2>`, `store_bus<4>`, and the
+two runner variants `cpu_run_block_impl<false>` and
+`cpu_run_block_impl<true>`. There is no template parameter over `BlockOp`.
 
 ## Risks / Trade-offs
 
@@ -235,9 +253,11 @@ instantiation is the force-inlined local runner, which is a plain function.
 - [Template set grows into per-opcode code bloat] → Fix the set at six loads,
   three stores, and the runner variants; review the symbol/instantiation list
   and reject any `BlockOp` template parameter.
-- [Interpreter gain is smaller than 1.10x because helper calls dominate] →
+- [Interpreter gain is smaller than 1.12x because helper calls dominate] →
   Measure the tier split first; if helpers dominate, keep the templates and
-  stop the local-state work rather than expanding scope.
+  stop the local-state work rather than expanding scope. Localizing memory
+  proved this boundary: an out-of-line memory handler forced `BlockState`
+  spills and halved the interpreter rate.
 - [Build time regresses] → Measure the median of three clean builds; if the
   budget is exceeded, reduce runner variants before dropping the width/sign
   templates.

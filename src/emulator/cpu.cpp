@@ -1611,28 +1611,18 @@ bool cpu_jit_step_op(Cpu* cpu, Bus* bus, CachedBlock const* block, u32 index) {
     return step_cached_op(cpu, bus, block, index);
 }
 
-static BLOCK_FORCEINLINE bool block_finish_local(Cpu* cpu, Bus* bus, BlockState* state,
-                                                 CachedOp const* op, PendingLoad previous) {
-    if (!state->exception_taken && previous.valid &&
-        (state->written_mask & (1u << previous.reg)) == 0) {
+// The local non-memory ops cannot take an exception or queue a load, so the
+// only cross-op state they need is the previous load's deferred commit.
+static BLOCK_FORCEINLINE void block_finish_local(Cpu* cpu, BlockState* state, PendingLoad previous) {
+    if (previous.valid && (state->written_mask & (1u << previous.reg)) == 0) {
         state_set_gpr(cpu, state, previous.reg, previous.value);
     }
     state->previous_load.valid = false;
-
-    if (state->pending_load.valid) {
-        if (op->load_mode == BLOCK_LOAD_IMMEDIATE) {
-            state_set_gpr(cpu, state, state->pending_load.reg, state->pending_load.value);
-            state->pending_load.valid = false;
-        } else if (op->load_mode == BLOCK_LOAD_CANCEL) {
-            state->pending_load.valid = false;
-        }
-    }
-
     state->cycles_total += state->cycles ? state->cycles : 1;
-    return state->exception_taken || bus->immediate;
 }
 
-u32 cpu_run_block(Cpu* cpu, Bus* bus, CachedBlock const* block) {
+template <bool SideExit>
+static u32 cpu_run_block_impl(Cpu* cpu, Bus* bus, CachedBlock const* block) {
     u64 start = cpu->cycles_total;
     BlockState state;
     block_state_load(&state, cpu);
@@ -1654,9 +1644,7 @@ u32 cpu_run_block(Cpu* cpu, Bus* bus, CachedBlock const* block) {
             state.written_mask = 0;
 
             block_execute_local(cpu, op, &state);
-            if (block_finish_local(cpu, bus, &state, op, previous)) {
-                break;
-            }
+            block_finish_local(cpu, &state, previous);
         } else {
             // The existing handler switch performs its own per-op bookkeeping
             // and must see the state left by the previous local op.
@@ -1668,13 +1656,15 @@ u32 cpu_run_block(Cpu* cpu, Bus* bus, CachedBlock const* block) {
             block_state_load(&state, cpu);
         }
 
-        if ((op->flags & BLOCK_OP_SIDE_EXIT) != 0 && state.branch_taken) {
-            u32 target = block->ops[i - 1].aux;
-            state.pc = target;
-            state.next_pc = target + 4;
-            state.delay_next = false;
-            state.in_delay_slot = false;
-            break;
+        if constexpr (SideExit) {
+            if ((op->flags & BLOCK_OP_SIDE_EXIT) != 0 && state.branch_taken) {
+                u32 target = block->ops[i - 1].aux;
+                state.pc = target;
+                state.next_pc = target + 4;
+                state.delay_next = false;
+                state.in_delay_slot = false;
+                break;
+            }
         }
     }
 
@@ -1684,6 +1674,13 @@ u32 cpu_run_block(Cpu* cpu, Bus* bus, CachedBlock const* block) {
     block_state_store(cpu, &state);
     cpu->in_delay_slot = false;
     return (u32)(cpu->cycles_total - start);
+}
+
+u32 cpu_run_block(Cpu* cpu, Bus* bus, CachedBlock const* block) {
+    if (block->side_exit_count != 0) {
+        return cpu_run_block_impl<true>(cpu, bus, block);
+    }
+    return cpu_run_block_impl<false>(cpu, bus, block);
 }
 
 static void stats_record(ExecutionStats* stats, u64* tier_ns, u64* tier_cycles, u64 start_ns,

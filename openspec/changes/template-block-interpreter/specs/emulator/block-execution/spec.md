@@ -7,8 +7,9 @@
 Executing a cached block SHALL use a specialized path for common integer,
 memory, branch, and jump operations while preserving the same architectural
 state and cycles as single-step execution. The specialization SHALL be bounded
-to compile-time width/sign memory classes and a local-state runner; it SHALL NOT
-introduce a template instantiation per opcode. `ps1_docs/cpu/cpuspecifications.md`
+to compile-time width/sign memory classes, a local-state runner, and a runner
+variant for the presence or absence of side exits; it SHALL NOT introduce a
+template instantiation per opcode. `ps1_docs/cpu/cpuspecifications.md`
 
 #### Scenario: Specialized path matches single-step execution
 
@@ -29,6 +30,11 @@ introduce a template instantiation per opcode. `ps1_docs/cpu/cpuspecifications.m
 
 - **WHEN** the specialized path reaches a complex operation, a device store, or an instruction that takes an exception
 - **THEN** the architectural state visible to the helper or handler matches the one-instruction path at that instruction
+
+#### Scenario: Block shape specialization
+
+- **WHEN** a cached block has no side exits
+- **THEN** it executes through the no-side-exit variant and matches single-step state and cycles
 
 #### Scenario: Delay-slot and pending-load rules survive specialization
 

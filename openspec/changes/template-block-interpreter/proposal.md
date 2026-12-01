@@ -20,13 +20,15 @@ reopening the JIT rewrite.
   immediate, branch, and jump ops, synchronizing to `Cpu` only at helper calls,
   exceptions, device boundaries, and block end. Complex ops keep the existing
   handlers.
+- Instantiate the block runner for blocks with and without side exits, so the
+  common no-side-exit shape drops the per-op side-exit test.
 - Keep the specialization set explicitly bounded. There is no template per
   `BlockOp`, no template metaprogramming in headers, and no new dispatch table.
 - Add differential coverage that runs every cached op through the specialized
   path and compares registers, HI/LO, PC, pending loads, exceptions, and cycles
   with single-step execution.
 - Measure compile-time impact and interpreter throughput. The scheduled block
-  path must improve by at least 1.10x against an interleaved pre-change baseline
+  path must improve by at least 1.12x against an interleaved pre-change baseline
   on the documented ALU workload, with the improvement recorded before any
   durable floor is raised.
 

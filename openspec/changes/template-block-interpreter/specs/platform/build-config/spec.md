@@ -13,7 +13,7 @@ include the observed spread.
 #### Scenario: Paired interpreter gain is measured
 
 - **WHEN** the reference machine runs the documented ALU workload through the scheduled block path with alternating baseline and candidate binaries
-- **THEN** the reported median candidate rate is at least 1.10 times the median baseline rate
+- **THEN** the reported median candidate rate is at least 1.12 times the median baseline rate
 
 #### Scenario: Measurement records the absolute rate
 
