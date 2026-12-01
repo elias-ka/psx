@@ -44,13 +44,13 @@ a television showed it.
 ### Requirement: The window opens at the largest whole multiple that fits
 
 Unless the settings file or the command line request another scale, the window
-SHALL open at one times the base image. A requested scale SHALL be reduced only
+SHALL open at two times the base image. A requested scale SHALL be reduced only
 when it would not fit the usable desktop.
 
 #### Scenario: Large desktop
 
 - **WHEN** the desktop can fit four multiples of the base image and no scale is requested
-- **THEN** the window still opens at one times the base image
+- **THEN** the window opens at two times the base image
 
 #### Scenario: Small desktop
 
@@ -59,8 +59,8 @@ when it would not fit the usable desktop.
 
 #### Scenario: Explicit scale is honoured
 
-- **WHEN** an explicit scale of 2 is requested
-- **THEN** the window opens at two times the base image size
+- **WHEN** an explicit scale of 3 is requested
+- **THEN** the window opens at three times the base image size
 
 #### Scenario: A scale that does not fit is reduced
 
@@ -129,8 +129,8 @@ the first machine is booted.
 
 #### Scenario: Launcher window sizing
 
-- **WHEN** the application starts with no media at the default scale of one
-- **THEN** the window opens at 320x240
+- **WHEN** the application starts with no media at the default scale of two
+- **THEN** the window opens at 640x480
 
 #### Scenario: First boot keeps the window
 
