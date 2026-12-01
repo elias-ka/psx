@@ -147,18 +147,33 @@ that tests would not cover.
 
 ### D5 - Measurement and build budget
 
-Interpreter throughput on this host is noisy: observed scheduled ALU runs
-range from roughly 42M to 61M cycles/s in the same build, while the archived
-run recorded 62.7M. An absolute floor would mostly measure host load. The
-acceptance measurement therefore builds the pre-change and post-change binaries,
-alternates them at least five times on the documented ALU workload
-(`psx_bench --path all --cycles 20000000`), and compares medians. The design
-records absolute rates and min/max spread as well. The existing 75M absolute
-floor stays in the spec; it is not raised on the strength of one noisy run.
+Interpreter throughput on this host moves with host frequency and background
+load: earlier sessions measured scheduled ALU runs between roughly 42M and 61M
+cycles/s, while the baseline session for this change measured 71.1M-77.2M. An
+absolute floor would mostly measure host state. The acceptance measurement
+therefore builds the pre-change and post-change binaries, alternates them at
+least five times on the documented ALU workload (`psx_bench --path all
+--cycles 20000000`), and compares medians. The design records absolute rates and
+min/max spread as well. The existing 75M absolute floor stays in the spec; it is
+not raised on the strength of one noisy run.
+
+Baseline session (2026-12-01, Release, five counted runs plus a sixth sanity
+run). The median is over the first five; min/max cover all six:
+
+| Tier | Median | Min | Max |
+| --- | ---: | ---: | ---: |
+| Precise | 20,235,549 cycles/s | 19,522,680 | 20,492,452 |
+| Scheduled block | 74,057,067 cycles/s | 71,092,847 | 77,228,514 |
+| JIT | 393,626,641 cycles/s | 365,991,111 | 404,640,613 |
+
+The sixth run landed inside the six-run range for every tier. The preserved
+baseline binary is `psx_bench_baseline.exe` with SHA-256
+`c2211f81bad9b899ad7dc1a22e213551646f665009fd3731db796553d27314ab`.
 
 Compile time is measured with three clean Release builds of the core before and
-after (`cpu.cpp` plus its dependents), using the documented MSVC build script.
-The 10 percent budget is a median comparison, not a single build.
+after, using the documented build command. Baseline results were 21,692 ms,
+20,257 ms, and 20,230 ms; the median is 20,257 ms. The 10 percent budget is a
+median comparison, not a single build.
 
 ### D6 - Correctness surface
 

@@ -2,10 +2,10 @@
 
 ## 1. Baseline and paired measurement
 
-- [ ] 1.1 Build the current tree with the Release preset and run `psx_bench --path all --cycles 20000000` five times; record the scheduled, precise, and JIT medians plus min/max in `design.md`, verify a sixth run lands inside the recorded spread, and copy the baseline `psx_bench.exe` to a stable path with its hash recorded
-- [ ] 1.2 Time three clean Release builds of the `psx` target with `cmake --build --preset x64-windows-rel --target psx --clean-first`; record the median in `design.md` and verify the three times are within the documented build-host tolerance
-- [ ] 1.3 Add `tools/bench_interpreter_pairs.py` (Python standard library only) that alternates a baseline and candidate binary for a run count, prints both medians, min/max, and the ratio, and exits non-zero below the default 1.10x gate; verify it runs with the current binary as both baseline and candidate with `--min-ratio 0.9` and reports about 1.00x
-- [ ] 1.4 Document the paired command and the clean-build command in `BENCHMARK.md`; verify both documented commands run as written from Git Bash
+- [x] 1.1 Build the current tree with the Release preset and run `psx_bench --path all --cycles 20000000` five times; record the scheduled, precise, and JIT medians plus min/max in `design.md`, verify a sixth run lands inside the recorded spread, and copy the baseline `psx_bench.exe` to a stable path with its hash recorded
+- [x] 1.2 Time three clean Release builds of the `psx` target with `cmake --build --preset x64-windows-rel --target psx --clean-first`; record the median in `design.md` and verify the three times are within the documented build-host tolerance
+- [x] 1.3 Add `tools/bench_interpreter_pairs.py` (Python standard library only) that alternates a baseline and candidate binary for a run count, prints both medians, min/max, and the ratio, and exits non-zero below the default 1.10x gate; verify it runs with the current binary as both baseline and candidate with `--min-ratio 0.9` and reports about 1.00x
+- [x] 1.4 Document the paired command and the clean-build command in `BENCHMARK.md`; verify both documented commands run as written from Git Bash
 
 ## 2. Width and sign templates
 

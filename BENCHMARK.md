@@ -94,3 +94,39 @@ cmake --build --preset x64-windows-rel --target psx_bench
 
 Workload: `roms/tests/PeterLemon-PSX/CPUTest/CPU/ADDU/CPUADDU.exe`. It is a
 self-contained PS-EXE, so the benchmark needs no BIOS or disc image.
+
+## Paired interpreter comparison
+
+Host frequency and background load move the scheduled rate by more than the
+change under test, so compare an interleaved baseline and candidate binary from
+the same session. Save the pre-change binary before rebuilding:
+
+```sh
+mkdir -p out/bench-baseline
+cp out/build/x64-windows/bin/psx_bench.exe out/bench-baseline/psx_bench.exe
+```
+
+After rebuilding the candidate, run at least five alternating pairs:
+
+```sh
+python tools/bench_interpreter_pairs.py \
+  --baseline out/bench-baseline/psx_bench.exe \
+  --candidate out/build/x64-windows/bin/psx_bench.exe \
+  --pairs 5
+```
+
+The tool runs the documented ALU workload with `--path all --cycles 20000000`,
+reports the median and min/max for each binary, and fails below a 1.10x median
+ratio by default. `--min-ratio` lowers or raises the gate for experiments.
+
+## Clean build timing
+
+Compile-time measurements use a clean Release build of the `psx` target from a
+developer prompt:
+
+```sh
+cmake --build --preset x64-windows-rel --target psx --clean-first
+```
+
+Run it three times before and three times after the change and compare the
+medians; the change budget is at most 1.10x the pre-change median.
