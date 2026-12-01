@@ -10,6 +10,7 @@
 #if PSX_ENABLE_JIT
 #include "jit.h"
 #endif
+#include "log.h"
 #include "rsp.h"
 #include "runner.h"
 
@@ -17,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <print>
+#include <thread>
 
 static void check(bool condition, char const* message) {
     if (!condition) {
@@ -5738,6 +5740,109 @@ static void test_debug_state() {
     arena_destroy(arena);
 }
 
+static char const* TEST_LOG_PATH = "psx_test_log.txt";
+
+static Str read_test_log(Arena* arena) {
+    Str data;
+    if (!file_read(arena, str_from_cstr(TEST_LOG_PATH), &data)) {
+        return Str{};
+    }
+    return data;
+}
+
+static void test_log() {
+    Arena* arena = arena_create(4 << 20);
+    DEFER({ arena_destroy(arena); });
+
+    std::remove(TEST_LOG_PATH);
+
+    // Filtering, including a per-channel override.
+    psx::log::init(psx::log::Level::Info);
+    check(!psx::log::enabled(psx::log::Channel::Gpu, psx::log::Level::Debug),
+          "debug filtered at info");
+    check(psx::log::enabled(psx::log::Channel::Gpu, psx::log::Level::Info), "info passes at info");
+    psx::log::set_level(psx::log::Channel::Gpu, psx::log::Level::Off);
+    check(!psx::log::enabled(psx::log::Channel::Gpu, psx::log::Level::Critical),
+          "off silences a channel");
+    psx::log::set_level(psx::log::Channel::Gpu, psx::log::Level::Info);
+
+    check(psx::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 0), "file sink opens");
+
+    u32 line = (u32)__LINE__ + 1;
+    LOG_INFO(psx::log::Channel::Gpu, "source check {}", 7);
+    LOG_DEBUG(psx::log::Channel::Gpu, "filtered debug");
+    LOG_TRACE(psx::log::Channel::Cpu, "filtered trace");
+    psx::log::shutdown();
+
+    Str text = read_test_log(arena);
+    check(text.len > 0, "log file has content");
+    check(str_contains(text, "source check 7"), "message written");
+    check(!str_contains(text, "filtered debug"), "debug record filtered");
+    check(!str_contains(text, "filtered trace"), "trace record filtered");
+    check(str_contains(text, "test_base.cpp"), "source file recorded");
+    std::string expected = std::format("test_base.cpp:{}", line);
+    check(str_contains(text, str_from_cstr(expected.c_str())), "source line recorded");
+    check(str_contains(text, "gpu"), "channel recorded");
+
+    // One channel raised above the default.
+    psx::log::init(psx::log::Level::Warning);
+    psx::log::set_level(psx::log::Channel::Cdrom, psx::log::Level::Trace);
+    check(psx::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 0), "file sink reopens");
+    LOG_TRACE(psx::log::Channel::Cdrom, "cdrom raised");
+    LOG_TRACE(psx::log::Channel::Gpu, "gpu stays quiet");
+    psx::log::shutdown();
+    text = read_test_log(arena);
+    check(str_contains(text, "cdrom raised"), "raised channel writes");
+    check(!str_contains(text, "gpu stays quiet"), "other channels stay filtered");
+
+    // Size cap: the file keeps the newest records and never holds the first.
+    std::remove(TEST_LOG_PATH);
+    psx::log::init(psx::log::Level::Info);
+    check(psx::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 400), "capped sink opens");
+    for (u32 i = 0; i < 60; i++) {
+        LOG_INFO(psx::log::Channel::Core, "cap record id={:04}", i);
+    }
+    psx::log::shutdown();
+    text = read_test_log(arena);
+    check(text.len <= 500, "capped file stays near the cap");
+    check(!str_contains(text, "id=0000"), "oldest record was dropped");
+    check(str_contains(text, "id=0059"), "newest record survives");
+
+    // An unusable path is reported, not fatal.
+    psx::log::init(psx::log::Level::Info);
+    check(!psx::log::add_file_sink(str_from_cstr("psx_no_such_dir/none.log"), 0),
+          "bad file path reported");
+    psx::log::shutdown();
+
+    // Concurrent writers produce whole lines only.
+    std::remove(TEST_LOG_PATH);
+    psx::log::init(psx::log::Level::Info);
+    check(psx::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 0), "thread sink opens");
+    std::thread first([]() {
+        for (u32 i = 0; i < 100; i++) {
+            LOG_INFO(psx::log::Channel::Machine, "thread a {}=end", i);
+        }
+    });
+    std::thread second([]() {
+        for (u32 i = 0; i < 100; i++) {
+            LOG_INFO(psx::log::Channel::Machine, "thread b {}=end", i);
+        }
+    });
+    first.join();
+    second.join();
+    psx::log::shutdown();
+    text = read_test_log(arena);
+    u32 ends = 0;
+    for (iz i = 0; i < text.len; i++) {
+        if (text.data[i] == '=') {
+            ends++;
+        }
+    }
+    check(ends == 200, "every concurrent record is one line");
+
+    std::remove(TEST_LOG_PATH);
+}
+
 int main() {
     test_str();
     test_arena();
@@ -5840,6 +5945,7 @@ int main() {
     test_debug_state_passive();
     test_debug_state_integration();
     test_debug_state();
+    test_log();
     std::println("psx_base: ok");
     return 0;
 }

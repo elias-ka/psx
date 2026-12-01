@@ -36,6 +36,10 @@ add_library(psx_core STATIC
     "core/base.h"
     "core/base.cpp"
     "core/guest_window.h"
+    "core/log.h"
+    "core/log.cpp"
+    "core/log_file_sink.h"
+    "core/log_file_sink.cpp"
     "core/parse.h"
     "core/pch.h"
     "core/str_format.h"
@@ -91,6 +95,7 @@ add_library(psx_core STATIC
 )
 
 target_compile_features(psx_core PUBLIC cxx_std_23)
+target_link_libraries(psx_core PUBLIC spdlog::spdlog)
 if(PSX_BUILD_FASTMEM)
     target_compile_definitions(psx_core PUBLIC PSX_ENABLE_FASTMEM=1)
 else()

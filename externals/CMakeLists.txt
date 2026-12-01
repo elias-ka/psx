@@ -10,6 +10,22 @@ if(MSVC)
   add_definitions(-D_CRT_SECURE_NO_WARNINGS)
 endif()
 
+# Logging is part of the core library, so it is fetched in every configuration.
+# spdlog bundles its own {fmt} and builds a static library; the project's
+# exception-free rule is enforced with SPDLOG_NO_EXCEPTIONS.
+CPMAddPackage(
+  NAME spdlog
+  GIT_REPOSITORY https://github.com/gabime/spdlog
+  GIT_TAG v1.17.0
+  OPTIONS
+    "SPDLOG_BUILD_TESTS OFF"
+    "SPDLOG_BUILD_EXAMPLE OFF"
+    "SPDLOG_BUILD_BENCH OFF"
+    "SPDLOG_INSTALL OFF"
+    "SPDLOG_NO_EXCEPTIONS ON"
+    "SPDLOG_SYSTEM_INCLUDES ON"
+)
+
 if(PSX_BUILD_SDL)
   CPMAddPackage(
   	NAME SDL3

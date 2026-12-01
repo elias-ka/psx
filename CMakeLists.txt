@@ -23,8 +23,8 @@ option(PSX_BUILD_JIT "Build the x86-64 R3000 JIT backend" ON)
 option(PSX_BUILD_FASTMEM "Build the guest fastmem window" ON)
 
 include(cmake/CompilerWarnings.cmake)
-if(PSX_BUILD_SDL OR PSX_BUILD_JIT)
-  include(cmake/CPM.cmake)
-  add_subdirectory(externals)
-endif()
+# CPM and externals are always needed: logging is part of the core library, so
+# even a build with SDL and the JIT disabled fetches spdlog.
+include(cmake/CPM.cmake)
+add_subdirectory(externals)
 add_subdirectory(src)
