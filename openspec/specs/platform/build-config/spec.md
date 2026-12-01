@@ -135,19 +135,6 @@ Every executable SHALL be written to the documented runtime output directory.
 - **WHEN** any executable target is built
 - **THEN** the binary is written to the documented runtime output directory
 
-### Requirement: The build requires only the third-party packages the emulator uses
-
-The build SHALL fetch SDL3 and SHALL use the vendored stb headers. It SHALL
-NOT fetch, build, or link a formatting or logging package.
-
-#### Scenario: A clean configure fetches no formatter
-- **WHEN** the project is configured with an empty package cache
-- **THEN** no formatting or logging package is fetched
-
-#### Scenario: Missing SDL disables only the windowed application
-- **WHEN** the windowed application is disabled at configure time
-- **THEN** the core library and the headless command-line executable still build
-
 ### Requirement: The emulator executables are named for their role
 
 The windowed application SHALL be built as `psx` and the headless command-line
@@ -178,3 +165,19 @@ debug client) SHALL keep the `psx_` prefix.
 
 - **WHEN** the project is built through the configured presets
 - **THEN** the preset target list names `psx` and `psx_cli` and no longer names `psx_sdl`
+
+### Requirement: The build fetches the third-party packages it uses
+
+The build SHALL fetch SDL3, spdlog, and asmjit through the project's package
+manager, and SHALL use the vendored stb headers. It SHALL NOT fetch another
+formatting or logging package.
+
+#### Scenario: A clean configure fetches the declared packages
+
+- **WHEN** the project is configured with an empty package cache
+- **THEN** it fetches SDL3, spdlog, and asmjit and no other formatting or logging package
+
+#### Scenario: Missing SDL disables only the windowed application
+
+- **WHEN** the windowed application is disabled at configure time
+- **THEN** the core library, its logging, and the headless command-line executable still build
