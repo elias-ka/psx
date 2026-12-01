@@ -1,10 +1,11 @@
 # The launcher and `psx.ini`
 
-`psx` is the windowed application. Started without arguments it opens the
-launcher: BIOS, disc, and executable rows, a recent-media list, and Boot.
-Started with a BIOS, disc, or `--exe` path it boots straight away and the menu
-bar drives the running game. `psx_cli` is the headless emulator; it never reads
-or writes the settings file.
+`psx` is the windowed application. Started without arguments it always opens
+the launcher: BIOS, disc, and executable rows, a recent-media list, and Boot.
+Paths remembered in `psx.ini` pre-fill those rows but never boot on their own.
+Started with `--cd` or `--exe` it boots straight away and the menu bar drives
+the running game. `psx_cli` is the headless emulator; it never reads or writes
+the settings file.
 
 ## Settings file
 
@@ -58,7 +59,7 @@ card1 =
 | --- | --- | --- |
 | `[paths]` | `bios`, `disc`, `exe` | file paths, empty for none |
 | `[recent]` | `0` .. `7` | newest first |
-| `[video]` | `scale` | `0` = fit the desktop, `1` .. `8` = whole multiples (default `1`) |
+| `[video]` | `scale` | `0` = fit the desktop, `1` .. `8` = whole multiples (default `2`) |
 | | `fullscreen` | `0` or `1` |
 | | `bilinear` | `0` or `1` |
 | | `stats` | `0` or `1`, frame rate in the window title |

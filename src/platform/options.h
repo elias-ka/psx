@@ -15,7 +15,7 @@ struct Options {
     Str card1;
     ConsoleRegion region = ConsoleRegion::America;
     bool region_set = false;
-    u32 scale = 1; // 1 = base image; 0 = largest whole multiple that fits the desktop
+    u32 scale = 2; // 2 = base image x2; 0 = largest whole multiple that fits the desktop
     bool no_audio = false;
     bool audio_stats = false;
     // Window-title frame readout: fields/s, per-frame time, audio cushion.

@@ -26,7 +26,7 @@ static void print_help(char const* program, bool app) {
         std::println(
             "  --stats        show frame rate, ms/frame, and audio queue depth in the title");
         std::println("  --scale N      window scale: 0 = largest whole multiple that fits, "
-                     "1-8 explicit (default 1)");
+                     "1-8 explicit (default 2)");
         std::println("  --filter MODE  texture filtering: nearest (default) or bilinear");
     } else {
         std::println("Usage: {} [--precise] [--no-cache] [--paranoid] [--jit MODE] "
