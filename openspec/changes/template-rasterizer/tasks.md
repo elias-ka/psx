@@ -14,7 +14,7 @@
 ## 3. Integration
 
 - [x] 3.1 Build `psx`, `psx_sdl`, `psx_bench`, and all test binaries in Release; run `ctest -R psx`, the GPU manifest, the CPU manifests, and the SPU manifests; verify every suite passes
-- [ ] 3.2 Run `openspec validate template-rasterizer --strict` and commit the rasterizer specialization separately
+- [x] 3.2 Run `openspec validate template-rasterizer --strict` and commit the rasterizer specialization separately
 
 ## Workflow follow-up
 
