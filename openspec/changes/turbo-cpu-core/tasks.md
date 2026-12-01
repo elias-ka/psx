@@ -39,21 +39,21 @@
 
 - [ ] 6.1 Add a local-state `cpu_run_block` runner for common ALU, shift, logic, branch, jump, and immediate ops, syncing to `Cpu` only at helpers and exceptions; verify the block-vs-single-step differential cases and `psx_test_cpu --jit off` pass
 - [ ] 6.2 Add the width/sign `if constexpr` load/store specializations and the cold `consteval` op metadata; verify `psx_bench --path scheduled --cycles 20000000` reaches at least 100M cycles/s and a clean build time does not regress materially
-- [ ] 6.3 Add the dedicated GTE command helper and nop-elision handling; verify the GTE conformance suite, GPU manifests, SPU manifests, and the block-interpreter rate remain green
+- [x] 6.3 Add the dedicated GTE command helper and nop-elision handling; verify the GTE conformance suite, GPU manifests, SPU manifests, and the block-interpreter rate remain green
 - [ ] 6.4 Evaluate `lui` + `ori`/`addiu` constant folding and dead result-only ALU op removal; land it only if the benchmark shows a measurable gain and the differential state comparison stays exact
 
 ## 7. Integration and validation
 
-- [ ] 7.1 Build `psx`, `psx_sdl`, `psx_bench`, and all test binaries with the Release preset; verify no warnings from the changed files
-- [ ] 7.2 Run `ctest -R psx`, the PeterLemon CPU manifest, the GPU manifest, and the SPU manifests; verify every suite passes with the JIT on and off
+- [x] 7.1 Build `psx`, `psx_sdl`, `psx_bench`, and all test binaries with the Release preset; verify no warnings from the changed files
+- [x] 7.2 Run `ctest -R psx`, the PeterLemon CPU manifest, the GPU manifest, and the SPU manifests; verify every suite passes with the JIT on and off
 - [ ] 7.3 Run the documented Crash 9,000-field workload with `--stats`; verify the execution-core floors, report the field rate and per-bucket numbers, and record the results in `design.md`
 - [ ] 7.4 Compare the N. Sanity Beach snapshot and the textured-polygon pixel-tag dump against the pre-change references; verify both are byte-identical
-- [ ] 7.5 Verify the final tree changes only the CPU/JIT/bus/benchmark files listed in the proposal; commit each stage separately and confirm the history contains no mixed-purpose commits
+- [x] 7.5 Verify the final tree changes only the CPU/JIT/bus/benchmark files listed in the proposal; commit each stage separately and confirm the history contains no mixed-purpose commits
 
 ## 8. Contingency: extended blocks
 
 - [ ] 8.1 If stages 2-6 miss the game CPU gate, compile fall-through across conditional branches with side exits and a separate side-exit resolver; verify the gate and every differential case before enabling it by default
-- [ ] 8.2 If the gate is still short after 8.1, measure which tier and subsystem dominate the remaining time and record the result before adding scope
+- [x] 8.2 If the gate is still short after 8.1, measure which tier and subsystem dominate the remaining time and record the result before adding scope
 
 ## Workflow follow-up
 
