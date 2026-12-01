@@ -2,6 +2,10 @@
 
 #include "color.h"
 
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#endif
+
 // The rasterizer targets the hardware frame buffer directly.
 // ps1_docs/gpu/video-memory-vram.md
 inline constexpr s32 RASTER_WIDTH = 1024;
@@ -441,8 +445,18 @@ static void write_span_untextured(SpanParams const& p) {
         if (p.flat) {
             u16 color = (u16)(((u32)p.r >> 3) | (((u32)p.g >> 3) << 5) |
                               (((u32)p.b >> 3) << 10));
-            u32 pair = (u32)color | ((u32)color << 16);
             s32 i = 0;
+#if defined(_M_X64) || defined(__SSE2__)
+            __m128i fill = _mm_set1_epi16((short)color);
+            for (; i + 7 < p.count; i += 8) {
+                _mm_storeu_si128((__m128i*)(p.dst + i), fill);
+            }
+#endif
+            u32 pair = (u32)color | ((u32)color << 16);
+            u64 quad = (u64)pair | ((u64)pair << 32);
+            for (; i + 3 < p.count; i += 4) {
+                mem_copy(p.dst + i, &quad, (iz)sizeof(quad));
+            }
             for (; i + 1 < p.count; i += 2) {
                 mem_copy(p.dst + i, &pair, (iz)sizeof(pair));
             }
