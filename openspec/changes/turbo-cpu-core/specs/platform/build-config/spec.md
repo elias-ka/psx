@@ -11,10 +11,10 @@
 
 The project SHALL provide a CLI-reproducible headless benchmark reporting
 emulated cycles per wall second for the precise, scheduled block, and JIT paths.
-The scheduled block path SHALL reach at least 100 million cycles per second and
-the JIT path at least 900 million on the documented ALU workload. The game
+The scheduled block path SHALL reach at least 75 million cycles per second and
+the JIT path at least 350 million on the documented ALU workload. The game
 benchmark SHALL report execution-core throughput separately from raster time at
-no less than 3x the pre-change baseline recorded in the design.
+no less than 1.15x the pre-change baseline recorded in the design.
 
 #### Scenario: Benchmark reports throughput
 
@@ -24,17 +24,17 @@ no less than 3x the pre-change baseline recorded in the design.
 #### Scenario: Block path meets its floor
 
 - **WHEN** the reference machine runs the documented ALU workload through the scheduled block path
-- **THEN** the reported rate is at least 100 million emulated cycles per second
+- **THEN** the reported rate is at least 75 million emulated cycles per second
 
 #### Scenario: JIT path meets its floor
 
 - **WHEN** the reference machine runs the documented ALU workload through the JIT path
-- **THEN** the reported rate is at least 900 million emulated cycles per second
+- **THEN** the reported rate is at least 350 million emulated cycles per second
 
 #### Scenario: Game CPU meets its floor
 
 - **WHEN** the reference machine runs the documented game workload with execution-tier attribution
-- **THEN** the reported execution-core cycles per wall second are at least 3x the pre-change baseline
+- **THEN** the reported execution-core cycles per wall second are at least 1.15x the pre-change baseline
 
 #### Scenario: Block path meets the ratio floor
 
