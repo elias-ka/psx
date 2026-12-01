@@ -31,10 +31,10 @@
 
 ## 5. Integration
 
-- [ ] 5.1 Build `psx`, `psx_sdl`, `psx_bench`, and all test binaries with the Release preset; verify no warnings from the changed files
-- [ ] 5.2 Run `ctest -R psx`, the PeterLemon CPU manifest, the GPU manifest, and the SPU manifests with the JIT on and off; verify every suite passes
-- [ ] 5.3 Verify the final tree changes only `src/emulator/cpu.cpp`, `src/emulator/cpu.h`, the block-cache files if needed, `src/tests/test_base.cpp`, `BENCHMARK.md`, `tools/bench_interpreter_pairs.py`, and the change's OpenSpec files
-- [ ] 5.4 Run `openspec validate template-block-interpreter --strict`; verify it passes before handing the change to review
+- [x] 5.1 Build `psx`, `psx_sdl`, `psx_bench`, and all test binaries with the Release preset; verify no warnings from the changed files
+- [x] 5.2 Run `ctest -R psx`, the PeterLemon CPU manifest, the GPU manifest, and the SPU manifests with the JIT on and off; verify every suite passes
+- [x] 5.3 Verify the final tree changes only `src/emulator/cpu.cpp`, `src/emulator/cpu.h`, the block-cache files if needed, `src/tests/test_base.cpp`, `BENCHMARK.md`, `tools/bench_interpreter_pairs.py`, and the change's OpenSpec files
+- [x] 5.4 Run `openspec validate template-block-interpreter --strict`; verify it passes before handing the change to review
 
 ## Workflow follow-up
 
