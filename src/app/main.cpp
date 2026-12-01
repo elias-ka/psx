@@ -475,6 +475,18 @@ int main(int argc, char** argv) {
     settings_load(arena, settings_path, &options, &recent, &warnings);
     Options saved_options = options;
 
+    // Only the command line may start a game. Paths remembered in psx.ini fill
+    // the launcher, but they never boot on their own.
+    bool args_disc = false;
+    bool args_exe = false;
+    for (int i = 1; i < argc; i++) {
+        if (std::strcmp(argv[i], "--cd") == 0) {
+            args_disc = true;
+        } else if (std::strcmp(argv[i], "--exe") == 0) {
+            args_exe = true;
+        }
+    }
+
     int parsed = options_parse(argc, argv, FrontendKind::App, &options);
     if (parsed > 0) {
         return 0;
@@ -495,6 +507,14 @@ int main(int argc, char** argv) {
     app.media.disc = str_clone(arena, options.cd);
     app.media.exe = str_clone(arena, options.exe);
     app.media.status = warnings;
+
+    // A command-line medium is exclusive: `--cd` drops a remembered executable
+    // and `--exe` drops a remembered disc, so one boot source is chosen.
+    if (args_disc && !args_exe) {
+        app.media.exe = {};
+    } else if (args_exe && !args_disc) {
+        app.media.disc = {};
+    }
 
     app.dialogs[0] = {&app, MediaKind::Bios};
     app.dialogs[1] = {&app, MediaKind::Disc};
@@ -526,7 +546,8 @@ int main(int argc, char** argv) {
     app_apply_live_settings(&app);
     app.emulation_start = frontend_now_ns();
 
-    if (options.cd.len > 0 || options.exe.len > 0) {
+    // Only an argument boot; a remembered path waits in the launcher.
+    if (args_disc || args_exe) {
         app_boot(&app);
     }
 
