@@ -168,11 +168,14 @@ static bool store_bus(Cpu* cpu, Bus* bus, u32 addr, u32 value) {
 static bool load_mem(Cpu* cpu, Bus* bus, u32 addr, u32 width, bool sign, u32* out) {
     switch (width) {
     case 1:
-        return sign ? load_bus<1, true>(cpu, bus, addr, out) : load_bus<1, false>(cpu, bus, addr, out);
+        return sign ? load_bus<1, true>(cpu, bus, addr, out)
+                    : load_bus<1, false>(cpu, bus, addr, out);
     case 2:
-        return sign ? load_bus<2, true>(cpu, bus, addr, out) : load_bus<2, false>(cpu, bus, addr, out);
+        return sign ? load_bus<2, true>(cpu, bus, addr, out)
+                    : load_bus<2, false>(cpu, bus, addr, out);
     case 4:
-        return sign ? load_bus<4, true>(cpu, bus, addr, out) : load_bus<4, false>(cpu, bus, addr, out);
+        return sign ? load_bus<4, true>(cpu, bus, addr, out)
+                    : load_bus<4, false>(cpu, bus, addr, out);
     default:
         NOTREACHED();
         return false;
@@ -1501,8 +1504,7 @@ static BLOCK_FORCEINLINE bool block_execute_local(Cpu* cpu, CachedOp const* op, 
         state_set_gpr(cpu, state, op->rt, get_gpr(cpu, op->rs) + op->aux);
         break;
     case BlockOp::Slti:
-        state_set_gpr(cpu, state, op->rt,
-                      (s32)get_gpr(cpu, op->rs) < (s32)op->aux ? 1u : 0u);
+        state_set_gpr(cpu, state, op->rt, (s32)get_gpr(cpu, op->rs) < (s32)op->aux ? 1u : 0u);
         break;
     case BlockOp::Sltiu:
         state_set_gpr(cpu, state, op->rt, get_gpr(cpu, op->rs) < op->aux ? 1u : 0u);
@@ -1613,7 +1615,8 @@ bool cpu_jit_step_op(Cpu* cpu, Bus* bus, CachedBlock const* block, u32 index) {
 
 // The local non-memory ops cannot take an exception or queue a load, so the
 // only cross-op state they need is the previous load's deferred commit.
-static BLOCK_FORCEINLINE void block_finish_local(Cpu* cpu, BlockState* state, PendingLoad previous) {
+static BLOCK_FORCEINLINE void block_finish_local(Cpu* cpu, BlockState* state,
+                                                 PendingLoad previous) {
     if (previous.valid && (state->written_mask & (1u << previous.reg)) == 0) {
         state_set_gpr(cpu, state, previous.reg, previous.value);
     }
@@ -1742,9 +1745,8 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
     // A guest flush, mapping change, reset, or host load retires compiled code.
     // A pure flush keeps a block and its patched callsites when the words and
     // mapping are unchanged; a mapping change discards everything.
-    if (cache->jit != nullptr &&
-        (cache->jit_generation != bus->code_generation ||
-         cache->jit_map_generation != bus->map_generation)) {
+    if (cache->jit != nullptr && (cache->jit_generation != bus->code_generation ||
+                                  cache->jit_map_generation != bus->map_generation)) {
         bool const map_changed = cache->jit_map_generation != bus->map_generation;
         bool discard = map_changed;
         if (!discard) {
@@ -1845,8 +1847,8 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
 
         // Compile a block only after it proves hot. The interpreter remains the
         // fallback for a cold block, a failed translation, or paranoid mode.
-        if (cache->jit != nullptr && !cache->paranoid &&
-            block->jit_state == JitState::None && bus_fetch_is_cacheable(bus, block->pc)) {
+        if (cache->jit != nullptr && !cache->paranoid && block->jit_state == JitState::None &&
+            bus_fetch_is_cacheable(bus, block->pc)) {
             if (block->hot < BLOCK_JIT_HOT_THRESHOLD) {
                 block->hot++;
             }
@@ -1865,8 +1867,8 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
                 u64 start_ns = stats->now_ticks();
                 u64 start_cycles = cpu->cycles_total;
                 entry(cpu, bus, cache, deadline);
-                stats_record(stats, &stats->jit_ticks, &stats->jit_cycles, start_ns, start_cycles, cpu,
-                             bus, block->pc);
+                stats_record(stats, &stats->jit_ticks, &stats->jit_cycles, start_ns, start_cycles,
+                             cpu, bus, block->pc);
             }
         } else if (stats == nullptr) {
             cpu_run_block(cpu, bus, block);

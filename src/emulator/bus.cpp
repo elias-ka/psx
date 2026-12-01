@@ -107,8 +107,8 @@ static void bus_sync_window(Bus* bus) {
              offset += BUS_BIOS_SIZE) {
             GuestWindowAccess access =
                 offset < bios_span ? GuestWindowAccess::Read : GuestWindowAccess::None;
-            CHECK(guest_window_protect(window, base + BUS_BIOS_BASE + offset, BUS_BIOS_SIZE,
-                                       access));
+            CHECK(
+                guest_window_protect(window, base + BUS_BIOS_BASE + offset, BUS_BIOS_SIZE, access));
         }
     }
     bus->window_ram_span = bus->ram_mirror_size;

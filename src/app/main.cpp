@@ -79,9 +79,7 @@ static bool path_ends_with_fold(Str path, char const* extension);
 
 static u16 app_pad_input(void* ctx) { return frontend_pad_state(((App*)ctx)->frontend); }
 
-static bool app_should_continue(void* ctx) {
-    return frontend_running(((App*)ctx)->frontend);
-}
+static bool app_should_continue(void* ctx) { return frontend_running(((App*)ctx)->frontend); }
 
 static u64 app_now_ns(void*) { return frontend_now_ns(); }
 
@@ -170,8 +168,7 @@ static bool app_boot(App* app) {
 
     frontend_set_gpu(app->frontend, &app->launch.machine->gpu);
     frontend_set_title(app->frontend, app->launch.title);
-    machine_set_spu_clock(app->launch.machine,
-                          app->sink.queued ? SpuClock::Host : SpuClock::Cycle);
+    machine_set_spu_clock(app->launch.machine, app->sink.queued ? SpuClock::Host : SpuClock::Cycle);
 
     // Remember what actually booted, newest first.
     Str started = options.exe.len > 0 ? options.exe : options.cd;
@@ -223,37 +220,37 @@ static void app_return_to_launcher(App* app) {
 static void app_set_media(App* app, MediaKind kind, Str path) {
     Str stored = str_clone(app->arena, path);
     switch (kind) {
-        case MediaKind::Bios:
-            app->media.bios = stored;
-            app->saved_options.bios = stored;
-            app->settings_dirty = true;
-            break;
-        case MediaKind::Disc:
-            app->media.disc = stored;
-            // One medium at a time: an executable left over from an earlier
-            // choice would otherwise win the boot over the new disc.
-            app->media.exe = {};
-            app->saved_options.cd = stored;
-            app->saved_options.exe = {};
-            app->settings_dirty = true;
-            break;
-        case MediaKind::Executable:
-            app->media.exe = stored;
-            app->media.disc = {};
-            app->saved_options.exe = stored;
-            app->saved_options.cd = {};
-            app->settings_dirty = true;
-            break;
-        case MediaKind::Card0:
-            app->options.card0 = stored;
-            app->saved_options.card0 = stored;
-            app->settings_dirty = true;
-            return;
-        case MediaKind::Card1:
-            app->options.card1 = stored;
-            app->saved_options.card1 = stored;
-            app->settings_dirty = true;
-            return;
+    case MediaKind::Bios:
+        app->media.bios = stored;
+        app->saved_options.bios = stored;
+        app->settings_dirty = true;
+        break;
+    case MediaKind::Disc:
+        app->media.disc = stored;
+        // One medium at a time: an executable left over from an earlier
+        // choice would otherwise win the boot over the new disc.
+        app->media.exe = {};
+        app->saved_options.cd = stored;
+        app->saved_options.exe = {};
+        app->settings_dirty = true;
+        break;
+    case MediaKind::Executable:
+        app->media.exe = stored;
+        app->media.disc = {};
+        app->saved_options.exe = stored;
+        app->saved_options.cd = {};
+        app->settings_dirty = true;
+        break;
+    case MediaKind::Card0:
+        app->options.card0 = stored;
+        app->saved_options.card0 = stored;
+        app->settings_dirty = true;
+        return;
+    case MediaKind::Card1:
+        app->options.card1 = stored;
+        app->saved_options.card1 = stored;
+        app->settings_dirty = true;
+        return;
     }
     app->media.status = {};
 
@@ -303,37 +300,37 @@ static void app_open_dialog(App* app, MediaKind kind) {
     }
     app->dialog_pending = true;
     switch (kind) {
-        case MediaKind::Bios: {
-            static FrontendFileFilter const filters[] = {{"BIOS image", "bin"}};
-            frontend_open_file_dialog(app->frontend, filters, 1, app_dialog_file,
-                                      &app->dialogs[(iz)kind]);
-            break;
-        }
-        case MediaKind::Disc: {
-            static FrontendFileFilter const filters[] = {
-                {"Disc images", "cue;iso;bin"},
-                {"All files", "*"},
-            };
-            frontend_open_file_dialog(app->frontend, filters, 2, app_dialog_file,
-                                      &app->dialogs[(iz)kind]);
-            break;
-        }
-        case MediaKind::Executable: {
-            static FrontendFileFilter const filters[] = {{"PS-EXE", "exe"}};
-            frontend_open_file_dialog(app->frontend, filters, 1, app_dialog_file,
-                                      &app->dialogs[(iz)kind]);
-            break;
-        }
-        case MediaKind::Card0:
-        case MediaKind::Card1: {
-            static FrontendFileFilter const filters[] = {
-                {"Memory card", "mcd;mcr;bin"},
-                {"All files", "*"},
-            };
-            frontend_open_file_dialog(app->frontend, filters, 2, app_dialog_file,
-                                      &app->dialogs[(iz)kind]);
-            break;
-        }
+    case MediaKind::Bios: {
+        static FrontendFileFilter const filters[] = {{"BIOS image", "bin"}};
+        frontend_open_file_dialog(app->frontend, filters, 1, app_dialog_file,
+                                  &app->dialogs[(iz)kind]);
+        break;
+    }
+    case MediaKind::Disc: {
+        static FrontendFileFilter const filters[] = {
+            {"Disc images", "cue;iso;bin"},
+            {"All files", "*"},
+        };
+        frontend_open_file_dialog(app->frontend, filters, 2, app_dialog_file,
+                                  &app->dialogs[(iz)kind]);
+        break;
+    }
+    case MediaKind::Executable: {
+        static FrontendFileFilter const filters[] = {{"PS-EXE", "exe"}};
+        frontend_open_file_dialog(app->frontend, filters, 1, app_dialog_file,
+                                  &app->dialogs[(iz)kind]);
+        break;
+    }
+    case MediaKind::Card0:
+    case MediaKind::Card1: {
+        static FrontendFileFilter const filters[] = {
+            {"Memory card", "mcd;mcr;bin"},
+            {"All files", "*"},
+        };
+        frontend_open_file_dialog(app->frontend, filters, 2, app_dialog_file,
+                                  &app->dialogs[(iz)kind]);
+        break;
+    }
     }
 }
 
@@ -415,8 +412,8 @@ static void app_apply_commands(App* app) {
     }
     if (command.open_recent >= 0 && (u32)command.open_recent < app->recent.count) {
         Str path = app->recent.paths[command.open_recent];
-        app_set_media(app, path_ends_with_fold(path, "exe") ? MediaKind::Executable : MediaKind::Disc,
-                      path);
+        app_set_media(
+            app, path_ends_with_fold(path, "exe") ? MediaKind::Executable : MediaKind::Disc, path);
     }
     if (command.settings_changed) {
         app_apply_live_settings(app);
@@ -454,7 +451,6 @@ static void window_draw_ui(void* ctx) {
     model.settings_locked = app->state != AppState::Launcher;
     ui_frame(app->ui, model, &app->commands);
 }
-
 
 int main(int argc, char** argv) {
     Arena* arena = arena_create(32 << 20);
@@ -539,12 +535,10 @@ int main(int argc, char** argv) {
         app_apply_commands(&app);
 
         // Coalesce slider drags into one write every few hundred milliseconds.
-        if (app.settings_dirty &&
-            frontend_now_ns() - app.settings_saved_ns > 300'000'000ull) {
+        if (app.settings_dirty && frontend_now_ns() - app.settings_saved_ns > 300'000'000ull) {
             app_save_settings(&app);
         }
     }
-
 
     app_stop_session(&app);
     u64 emulation_end = frontend_now_ns();

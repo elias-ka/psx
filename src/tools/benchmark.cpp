@@ -79,7 +79,8 @@ static void usage(char const* program) {
     std::println("  --trace-cd   log CD-ROM commands and responses");
     std::println("  --tty        print guest BIOS TTY output");
     std::println("  --profile    report precise-path per-subsystem wall-time shares");
-    std::println("  --stats      report JIT/block/precise/raster wall time and fetch-region cycles");
+    std::println(
+        "  --stats      report JIT/block/precise/raster wall time and fetch-region cycles");
     std::println("  --trace      use extended fall-through blocks with side exits");
 }
 
@@ -382,13 +383,19 @@ static bool parse_pad_button(Str name, u16* out) {
         u16 bit;
     };
     static NamedButton const BUTTONS[] = {
-        {"select", PAD_BUTTON_SELECT}, {"start", PAD_BUTTON_START},
-        {"up", PAD_BUTTON_UP},         {"right", PAD_BUTTON_RIGHT},
-        {"down", PAD_BUTTON_DOWN},     {"left", PAD_BUTTON_LEFT},
-        {"l2", PAD_BUTTON_L2},         {"r2", PAD_BUTTON_R2},
-        {"l1", PAD_BUTTON_L1},         {"r1", PAD_BUTTON_R1},
+        {"select", PAD_BUTTON_SELECT},
+        {"start", PAD_BUTTON_START},
+        {"up", PAD_BUTTON_UP},
+        {"right", PAD_BUTTON_RIGHT},
+        {"down", PAD_BUTTON_DOWN},
+        {"left", PAD_BUTTON_LEFT},
+        {"l2", PAD_BUTTON_L2},
+        {"r2", PAD_BUTTON_R2},
+        {"l1", PAD_BUTTON_L1},
+        {"r1", PAD_BUTTON_R1},
         {"triangle", PAD_BUTTON_TRIANGLE},
-        {"circle", PAD_BUTTON_CIRCLE}, {"cross", PAD_BUTTON_CROSS},
+        {"circle", PAD_BUTTON_CIRCLE},
+        {"cross", PAD_BUTTON_CROSS},
         {"square", PAD_BUTTON_SQUARE},
     };
     for (iz i = 0; i < countof(BUTTONS); i++) {
@@ -471,8 +478,7 @@ static bool run_game(Options const& options, RunResult* out) {
 
     Str bios_data;
     if (options.bios.len > 0) {
-        if (!file_read(arena, options.bios, &bios_data) ||
-            bios_data.len != (iz)BUS_BIOS_SIZE) {
+        if (!file_read(arena, options.bios, &bios_data) || bios_data.len != (iz)BUS_BIOS_SIZE) {
             std::println(stderr, "could not read a 512 KiB BIOS: {}", options.bios);
             return false;
         }
@@ -585,8 +591,7 @@ static bool run_game(Options const& options, RunResult* out) {
                 std::println(stderr,
                              "BIOS did not reach the sideload hook (pc {:08x}, current {:08x}, "
                              "cycles {})",
-                             machine->cpu.pc, machine->cpu.current_pc,
-                             machine->cpu.cycles_total);
+                             machine->cpu.pc, machine->cpu.current_pc, machine->cpu.cycles_total);
                 return false;
             }
             boot_remain -= used;
@@ -654,8 +659,8 @@ static bool run_game(Options const& options, RunResult* out) {
 }
 
 static void print_profile(MachineProfile const& profile, f64 seconds) {
-    u64 sync_ns = profile.sync_gpu_ns + profile.sync_cd_ns + profile.sync_spu_ns +
-                  profile.sync_irq_ns;
+    u64 sync_ns =
+        profile.sync_gpu_ns + profile.sync_cd_ns + profile.sync_spu_ns + profile.sync_irq_ns;
     u64 total = profile.cpu_ns + profile.gpu_ns + profile.timer_ns + profile.dma_ns +
                 profile.spu_ns + profile.device_ns + sync_ns;
     if (total == 0) {
@@ -676,9 +681,8 @@ static void print_profile(MachineProfile const& profile, f64 seconds) {
                  sync_ns / 1'000'000);
     std::println("  other    {:5.1f}%  {} ms", 100.0 * (f64)profile.device_ns / (f64)total,
                  profile.device_ns / 1'000'000);
-    std::println("    gpu {} us  cd {} us  spu {} us  irq {} us",
-                 profile.sync_gpu_ns / 1000, profile.sync_cd_ns / 1000,
-                 profile.sync_spu_ns / 1000, profile.sync_irq_ns / 1000);
+    std::println("    gpu {} us  cd {} us  spu {} us  irq {} us", profile.sync_gpu_ns / 1000,
+                 profile.sync_cd_ns / 1000, profile.sync_spu_ns / 1000, profile.sync_irq_ns / 1000);
     std::println("    slow: timer {} ms  sio {} ms  cd {} ms", profile.slow_timer_ns / 1'000'000,
                  profile.slow_sio_ns / 1'000'000, profile.slow_cd_ns / 1'000'000);
     std::println("  services {}  ({:.1f} ns/sync)", profile.services,
@@ -746,8 +750,8 @@ static bool run_raster() {
     // Four-bit page at (0,0), CLUT at (0,256). Index zero stays transparent.
     for (u32 y = 0; y < 256; y++) {
         for (u32 x = 0; x < 256; x += 4) {
-            u16 word = (u16)(((x + 0) & 0xF) | (((x + 1) & 0xF) << 4) |
-                             (((x + 2) & 0xF) << 8) | (((x + 3) & 0xF) << 12));
+            u16 word = (u16)(((x + 0) & 0xF) | (((x + 1) & 0xF) << 4) | (((x + 2) & 0xF) << 8) |
+                             (((x + 3) & 0xF) << 12));
             vram[(iz)y * GPU_VRAM_WIDTH + (x >> 2)] = word;
         }
     }
@@ -761,10 +765,8 @@ static bool run_raster() {
         for (u32 x = 0; x < 256; x += 2) {
             u16 word = (u16)(((x & 0xFF) << 0) | (((x + 1) & 0xFF) << 8));
             vram[(iz)y * GPU_VRAM_WIDTH + 256 + (x >> 1)] = word;
-            vram[(iz)y * GPU_VRAM_WIDTH + 512 + x] =
-                (u16)(0x8000u | ((x * 3u) & 0x7FFFu));
-            vram[(iz)y * GPU_VRAM_WIDTH + 512 + x + 1] =
-                (u16)(0x8000u | ((y * 5u) & 0x7FFFu));
+            vram[(iz)y * GPU_VRAM_WIDTH + 512 + x] = (u16)(0x8000u | ((x * 3u) & 0x7FFFu));
+            vram[(iz)y * GPU_VRAM_WIDTH + 512 + x + 1] = (u16)(0x8000u | ((y * 5u) & 0x7FFFu));
         }
     }
 
@@ -793,8 +795,8 @@ static bool run_raster() {
         RasterPrim prim;
     };
     Case cases[] = {
-        {"textured 4bpp", make_triangle((u16)(PRIM_TEXTURED | PRIM_GOURAUD), 0, (u16)(256 << 6),
-                                        128)},
+        {"textured 4bpp",
+         make_triangle((u16)(PRIM_TEXTURED | PRIM_GOURAUD), 0, (u16)(256 << 6), 128)},
         {"textured 8bpp",
          make_triangle((u16)(PRIM_TEXTURED | PRIM_GOURAUD), (u16)(1u << 7), (u16)(256 << 6), 128)},
         {"textured 16bpp",
@@ -868,12 +870,10 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    bool run_precise_path =
-        options.path == BenchPath::Precise || options.path == BenchPath::Both ||
-        options.path == BenchPath::All;
-    bool run_scheduled_path =
-        options.path == BenchPath::Scheduled || options.path == BenchPath::Both ||
-        options.path == BenchPath::All;
+    bool run_precise_path = options.path == BenchPath::Precise || options.path == BenchPath::Both ||
+                            options.path == BenchPath::All;
+    bool run_scheduled_path = options.path == BenchPath::Scheduled ||
+                              options.path == BenchPath::Both || options.path == BenchPath::All;
     bool run_nocache_path = options.path == BenchPath::ScheduledNoCache;
     bool run_jit_path = options.path == BenchPath::Jit || options.path == BenchPath::All;
 
@@ -941,8 +941,8 @@ int main(int argc, char** argv) {
         }
     }
     if (run_jit_path) {
-        std::println("jit:       {:.3f} s  {:.0f} cycles/s  ({} compiles, {} patches)",
-                     jit.seconds, rate(jit), jit.compiles, jit.patches);
+        std::println("jit:       {:.3f} s  {:.0f} cycles/s  ({} compiles, {} patches)", jit.seconds,
+                     rate(jit), jit.compiles, jit.patches);
         if (options.stats) {
             print_stats(jit.stats);
         }

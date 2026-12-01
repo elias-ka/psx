@@ -16,8 +16,8 @@
 
 static bool launch_fail(Launch* launch, std::string_view message) {
     std::println(stderr, "{}", message);
-    launch->error = str_clone(launch->persistent,
-                              Str{(char const*)message.data(), (iz)message.size()});
+    launch->error =
+        str_clone(launch->persistent, Str{(char const*)message.data(), (iz)message.size()});
     return false;
 }
 
@@ -26,9 +26,8 @@ static bool load_bios(Arena* persistent, Str path, Str* bios_data, Launch* launc
         return launch_fail(launch, std::format("could not read BIOS: {}", path));
     }
     if (bios_data->len != (iz)BUS_BIOS_SIZE) {
-        return launch_fail(launch,
-                           std::format("invalid BIOS size: expected {}, got {}",
-                                       (iz)BUS_BIOS_SIZE, bios_data->len));
+        return launch_fail(launch, std::format("invalid BIOS size: expected {}, got {}",
+                                               (iz)BUS_BIOS_SIZE, bios_data->len));
     }
     return true;
 }
@@ -63,7 +62,8 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
         Str error;
         ConsoleRegion default_region = options.region_set ? options.region : bios_region;
         if (!disc_load(&launch->disc, options.cd, default_region, &error)) {
-            return launch_fail(launch, std::format("could not load disc {}: {}", options.cd, error));
+            return launch_fail(launch,
+                               std::format("could not load disc {}: {}", options.cd, error));
         }
         std::println("mounted disc: {}", options.cd);
     }
@@ -139,7 +139,8 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
         char* path = str_to_cstr(persistent, options.trace_gpu);
         machine->gpu.trace_file = std::fopen(path, "w");
         if (!machine->gpu.trace_file) {
-            return launch_fail(launch, std::format("could not open GPU trace: {}", options.trace_gpu));
+            return launch_fail(launch,
+                               std::format("could not open GPU trace: {}", options.trace_gpu));
         }
         // One tag per VRAM pixel, owned by the machine's persistent arena.
         machine->gpu.pixel_tags = push_array(persistent, u16, GPU_VRAM_PIXELS);

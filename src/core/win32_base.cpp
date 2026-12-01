@@ -4,8 +4,8 @@
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
-#include <windows.h>
 #include <cstdio>
+#include <windows.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
@@ -56,8 +56,8 @@ void os_release(void* map, uz) { VirtualFree(map, 0, MEM_RELEASE); }
 #define MEM_PRESERVE_PLACEHOLDER 0x00080000
 #endif
 
-using VirtualAlloc2Fn = void* (WINAPI*)(void*, void*, uz, u32, u32, void*, u32);
-using MapViewOfFile3Fn = void* (WINAPI*)(void*, void*, void*, u64, uz, u32, u32, void*, u32);
+using VirtualAlloc2Fn = void*(WINAPI*)(void*, void*, uz, u32, u32, void*, u32);
+using MapViewOfFile3Fn = void*(WINAPI*)(void*, void*, void*, u64, uz, u32, u32, void*, u32);
 
 static VirtualAlloc2Fn g_virtual_alloc2;
 static MapViewOfFile3Fn g_map_view3;
@@ -148,8 +148,7 @@ void guest_window_destroy(GuestWindow* window) {
 
 bool guest_window_map(GuestWindow* window, iz backing_offset, u32 guest_offset, iz size,
                       bool writable) {
-    if (!window || !window->base || !g_map_view3 ||
-        window->map_count >= GUEST_WINDOW_MAX_MAPS ||
+    if (!window || !window->base || !g_map_view3 || window->map_count >= GUEST_WINDOW_MAX_MAPS ||
         window->view_count >= GUEST_WINDOW_MAX_VIEWS) {
         return false;
     }
@@ -165,9 +164,9 @@ bool guest_window_map(GuestWindow* window, iz backing_offset, u32 guest_offset, 
     // at allocation granularity, so callers map 64 KiB or larger views.
     void* address = window->base + guest_offset;
     VirtualFree(address, (SIZE_T)size, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER);
-    void* result = g_map_view3(window->backing, GetCurrentProcess(), address, (u64)backing_offset,
-                               (uz)size, MEM_REPLACE_PLACEHOLDER,
-                               writable ? PAGE_READWRITE : PAGE_READONLY, nullptr, 0);
+    void* result =
+        g_map_view3(window->backing, GetCurrentProcess(), address, (u64)backing_offset, (uz)size,
+                    MEM_REPLACE_PLACEHOLDER, writable ? PAGE_READWRITE : PAGE_READONLY, nullptr, 0);
     if (!result) {
         return false;
     }
@@ -191,9 +190,9 @@ bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size,
         return false;
     }
 
-    DWORD protection = access == GuestWindowAccess::None     ? PAGE_NOACCESS
-                       : access == GuestWindowAccess::Read   ? PAGE_READONLY
-                                                             : PAGE_READWRITE;
+    DWORD protection = access == GuestWindowAccess::None   ? PAGE_NOACCESS
+                       : access == GuestWindowAccess::Read ? PAGE_READONLY
+                                                           : PAGE_READWRITE;
     DWORD old = 0;
     if (!VirtualProtect(window->base + guest_offset, (SIZE_T)size, protection, &old)) {
         return false;
@@ -387,7 +386,8 @@ void os_socket_close(OsSocket socket_handle) {
 // Settings live beside the executable, so the host needs its own directory.
 bool os_executable_dir(Arena* arena, Str* out) {
     wchar_t buffer[4096];
-    DWORD written = GetModuleFileNameW(nullptr, buffer, (DWORD)(sizeof(buffer) / sizeof(buffer[0])));
+    DWORD written =
+        GetModuleFileNameW(nullptr, buffer, (DWORD)(sizeof(buffer) / sizeof(buffer[0])));
     if (written == 0 || written >= sizeof(buffer) / sizeof(buffer[0])) {
         return false;
     }
@@ -414,8 +414,7 @@ static bool win32_wide_path(Str path, wchar_t* out, iz capacity) {
     if (path.len <= 0 || capacity <= 0) {
         return false;
     }
-    int written =
-        MultiByteToWideChar(CP_UTF8, 0, path.data, (int)path.len, out, (int)capacity - 1);
+    int written = MultiByteToWideChar(CP_UTF8, 0, path.data, (int)path.len, out, (int)capacity - 1);
     if (written <= 0) {
         return false;
     }
@@ -447,6 +446,3 @@ bool os_file_size(Str path, u64* out) {
     *out = ((u64)data.nFileSizeHigh << 32) | (u64)data.nFileSizeLow;
     return true;
 }
-
-
-

@@ -165,14 +165,14 @@ struct ArenaCleanup {
 };
 
 struct Arena {
-    void* map;    // reservation base, for release
-    uz map_cap;   // full reservation size
-    u8* base;     // first allocatable byte (map + ARENA_HEADER_OFFSET)
-    u8* beg;      // next allocation
-    u8* end;      // end of committed space
-    iz cap;       // reserved payload bytes
-    iz committed; // committed payload bytes
-    iz grain;     // commit granularity
+    void* map;              // reservation base, for release
+    uz map_cap;             // full reservation size
+    u8* base;               // first allocatable byte (map + ARENA_HEADER_OFFSET)
+    u8* beg;                // next allocation
+    u8* end;                // end of committed space
+    iz cap;                 // reserved payload bytes
+    iz committed;           // committed payload bytes
+    iz grain;               // commit granularity
     ArenaCleanup* cleanups; // run in reverse registration order by arena_destroy
 };
 

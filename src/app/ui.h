@@ -27,7 +27,6 @@ struct UiModel {
     Options* options;
     RecentMedia* recent;
     bool settings_locked; // a machine is running: boot-time settings wait
-
 };
 
 // What the shell asked for this frame. main.cpp clears the struct and then
@@ -60,7 +59,6 @@ void ui_apply_style();
 // Loads the interface and monospace fonts and scales the style for the monitor.
 // Call once after ui_apply_style(). `arena` only needs to outlive the call.
 void ui_load_fonts(Arena* arena, f32 scale);
-
 
 // Draws one frame: the menu bar in every state and the launcher when no game
 // is running. Called between ImGui::NewFrame and ImGui::Render.

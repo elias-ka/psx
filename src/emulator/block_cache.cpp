@@ -611,12 +611,11 @@ static CachedBlock* code_cache_build(CodeCache* cache, Bus* bus, u32 pc, u32 con
         (void)slot_ends;
         slot.flags |= BLOCK_OP_DELAY_SLOT;
 
-        bool const trace_branch =
-            cache->trace && slot_inst == 0 && n + 1 < BLOCK_MAX_OPS &&
-            block->side_exit_count < 4 &&
-            (op.id == (u8)BlockOp::Beq || op.id == (u8)BlockOp::Bne ||
-             op.id == (u8)BlockOp::Blez || op.id == (u8)BlockOp::Bgtz) &&
-            op.aux != slot_addr + 4;
+        bool const trace_branch = cache->trace && slot_inst == 0 && n + 1 < BLOCK_MAX_OPS &&
+                                  block->side_exit_count < 4 &&
+                                  (op.id == (u8)BlockOp::Beq || op.id == (u8)BlockOp::Bne ||
+                                   op.id == (u8)BlockOp::Blez || op.id == (u8)BlockOp::Bgtz) &&
+                                  op.aux != slot_addr + 4;
         if (trace_branch) {
             slot.flags |= BLOCK_OP_SIDE_EXIT;
         }

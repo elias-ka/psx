@@ -536,7 +536,7 @@ void frontend_destroy(Frontend* frontend) {
     }
     if (frontend->texture) {
         SDL_DestroyTexture(frontend->texture);
-    frontend->texture = nullptr;
+        frontend->texture = nullptr;
     }
     if (frontend->renderer) {
         SDL_DestroyRenderer(frontend->renderer);
@@ -731,8 +731,7 @@ bool frontend_present(Frontend* frontend) {
     SDL_SetRenderDrawColor(frontend->renderer, 0, 0, 0, 255);
     SDL_RenderClear(frontend->renderer);
     if (frontend->has_content) {
-        SDL_FRect src_rect{0.0f, 0.0f, (float)frontend->frame_width,
-                           (float)frontend->frame_height};
+        SDL_FRect src_rect{0.0f, 0.0f, (float)frontend->frame_width, (float)frontend->frame_height};
         SDL_RenderTexture(frontend->renderer, frontend->texture, &src_rect, nullptr);
     }
 

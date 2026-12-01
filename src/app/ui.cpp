@@ -40,7 +40,7 @@ void ui_load_fonts(Arena* arena, f32 scale) {
         Str bundled = str_join(arena, directory, str_from_cstr("fonts/Inter-Regular.ttf"));
         if (file_exists(bundled)) {
             ui_font = ImGui::GetIO().Fonts->AddFontFromFileTTF(str_to_cstr(arena, bundled),
-                                                              16.0f * scale);
+                                                               16.0f * scale);
         }
     }
     if (!ui_font) {
@@ -124,7 +124,6 @@ void ui_apply_style() {
     style.CellPadding = ImVec2(6.0f, 4.0f);
 }
 
-
 static void text(Str s, char const* fallback) {
     if (s.len > 0) {
         ImGui::TextUnformatted(s.data, s.data + s.len);
@@ -197,8 +196,7 @@ static bool toggle_item(char const* label, bool* value, bool locked) {
 
     float pill_width = 34.0f;
     float pill_height = 18.0f;
-    ImVec2 pill(start.x + available - pill_width - 6.0f,
-                start.y + (height - pill_height) * 0.5f);
+    ImVec2 pill(start.x + available - pill_width - 6.0f, start.y + (height - pill_height) * 0.5f);
     draw_pill(draw, pill, pill_width, pill_height, *value, !locked);
 
     if (locked) {
@@ -210,7 +208,7 @@ static bool toggle_item(char const* label, bool* value, bool locked) {
 
 static bool scale_item(u32* scale, bool locked) {
     static char const* const items[] = {"Fit desktop", "1x", "2x", "3x", "4x",
-                                        "5x",           "6x", "7x", "8x"};
+                                        "5x",          "6x", "7x", "8x"};
     int current = (int)*scale;
     if (locked) {
         ImGui::BeginDisabled();
@@ -293,8 +291,8 @@ static bool fastmem_item(FastmemMode* mode, bool locked) {
         ImGui::EndDisabled();
     }
     if (changed) {
-        *mode = current == 0 ? FastmemMode::Off
-                             : (current == 1 ? FastmemMode::On : FastmemMode::Auto);
+        *mode =
+            current == 0 ? FastmemMode::Off : (current == 1 ? FastmemMode::On : FastmemMode::Auto);
     }
     return changed;
 }
@@ -341,8 +339,7 @@ static void draw_launcher(Ui* ui, UiModel const& model, UiCommand* command) {
     ImGui::Separator();
     ImGui::Spacing();
 
-    if (ImGui::BeginTable("media", 3,
-                          ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+    if (ImGui::BeginTable("media", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
         ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed, 110.0f);
         ImGui::TableSetupColumn("Path", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 110.0f);
@@ -363,8 +360,7 @@ static void draw_launcher(Ui* ui, UiModel const& model, UiCommand* command) {
         ImGui::SeparatorText("Recent");
         for (u32 i = 0; i < recent->count; i++) {
             ImGui::PushID((int)i);
-            if (ImGui::Selectable(recent->paths[i].data, false, 0,
-                                  ImVec2(0.0f, 0.0f))) {
+            if (ImGui::Selectable(recent->paths[i].data, false, 0, ImVec2(0.0f, 0.0f))) {
                 command->open_recent = (s32)i;
             }
             ImGui::PopID();
@@ -449,7 +445,8 @@ void ui_frame(Ui* ui, UiModel const& model, UiCommand* command) {
                 command->settings_changed |= toggle_item("Fullscreen", &options->fullscreen, false);
                 command->settings_changed |=
                     toggle_item("Bilinear filtering", &options->bilinear_filter, false);
-                command->settings_changed |= toggle_item("Frame stats in title", &options->stats, false);
+                command->settings_changed |=
+                    toggle_item("Frame stats in title", &options->stats, false);
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Audio")) {

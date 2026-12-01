@@ -443,8 +443,7 @@ static void write_span_untextured(SpanParams const& p) {
     // the inner loop is a plain store walk instead of four per-pixel branches.
     if (!p.dither && !p.semi && !p.mask_check && !p.mask_set && !p.tag_dst) {
         if (p.flat) {
-            u16 color = (u16)(((u32)p.r >> 3) | (((u32)p.g >> 3) << 5) |
-                              (((u32)p.b >> 3) << 10));
+            u16 color = (u16)(((u32)p.r >> 3) | (((u32)p.g >> 3) << 5) | (((u32)p.b >> 3) << 10));
             s32 i = 0;
 #if defined(_M_X64) || defined(__SSE2__)
             __m128i fill = _mm_set1_epi16((short)color);
@@ -555,8 +554,8 @@ static void write_span_textured_t(SpanParams const& p) {
                 tr8 = tr8 > 255 ? 255 : tr8;
                 tg8 = tg8 > 255 ? 255 : tg8;
                 tb8 = tb8 > 255 ? 255 : tb8;
-                p.dst[i] = (u16)((tr8 >> 3) | ((tg8 >> 3) << 5) | ((tb8 >> 3) << 10) |
-                                 (texel & 0x8000));
+                p.dst[i] =
+                    (u16)((tr8 >> 3) | ((tg8 >> 3) << 5) | ((tb8 >> 3) << 10) | (texel & 0x8000));
             } else {
                 if (!p.raw) {
                     u32 cr = p.flat ? (u32)r : clamp_u8(r >> 8);
@@ -613,8 +612,7 @@ static void write_span_textured_t(SpanParams const& p) {
 }
 
 static void write_span_textured(SpanParams const& p) {
-    bool plain =
-        !p.raw && !p.semi && !p.dither && !p.mask_check && !p.mask_set && !p.tag_dst;
+    bool plain = !p.raw && !p.semi && !p.dither && !p.mask_check && !p.mask_set && !p.tag_dst;
     if (p.bilinear) {
         switch (p.tex.depth) {
         case 0:

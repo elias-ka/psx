@@ -197,8 +197,7 @@ static void test_machine_fastmem_fallback() {
     Machine* fallback = machine_create(arena, config);
     check(fallback->bus.fastmem_base == nullptr, "fastmem off has no window");
     bus_write32(&fallback->bus, 0x00100000, 0x12345678);
-    check(bus_read32(&fallback->bus, 0x00100000) == 0x12345678,
-          "fastmem off uses arena RAM");
+    check(bus_read32(&fallback->bus, 0x00100000) == 0x12345678, "fastmem off uses arena RAM");
 
     Machine* windowed = machine_create(arena, MachineConfig{});
     if (windowed->bus.fastmem_base != nullptr) {
@@ -208,8 +207,7 @@ static void test_machine_fastmem_fallback() {
         check(windowed->bus.scratch == windowed->bus.fastmem_base + BUS_SCRATCH_BASE,
               "window scratch view offset");
         bus_write32(&windowed->bus, 0x00100000, 0xCAFEBABE);
-        check(bus_read32(&windowed->bus, 0x00100000) == 0xCAFEBABE,
-              "window RAM round trip");
+        check(bus_read32(&windowed->bus, 0x00100000) == 0xCAFEBABE, "window RAM round trip");
     }
 
     arena_destroy(arena);
@@ -341,8 +339,7 @@ static void test_guest_window_mirrors() {
         check(guest_window_contains(window, 0x1FF00000u, 4), "window BIOS mirror");
         check(bus_can_fastmem(bus, 0x1FF00000u, 1, false), "fastmem BIOS mirror read");
         check(!bus_can_fastmem(bus, 0x1FF00000u, 1, true), "fastmem rejects mirror writes");
-        check(*(u32*)(bus->fastmem_base + 0x1FF00000u) ==
-                  *(u32*)(bus->fastmem_base + 0x1FC00000u),
+        check(*(u32*)(bus->fastmem_base + 0x1FF00000u) == *(u32*)(bus->fastmem_base + 0x1FC00000u),
               "bios mirror content");
 
         bus_write32(bus, 0x1F801010, 0x0013243Fu);
@@ -390,8 +387,7 @@ static void test_fastmem_coherence() {
 
         // A BIOS store is discarded, not written into the shared view.
         bus_write32(bus, BUS_BIOS_BASE, ~bios_word);
-        check(*(u32*)(bus->fastmem_base + BUS_BIOS_BASE) == bios_word,
-              "BIOS write is discarded");
+        check(*(u32*)(bus->fastmem_base + BUS_BIOS_BASE) == bios_word, "BIOS write is discarded");
         check(bus_read32(bus, BUS_BIOS_BASE) == bios_word, "BIOS read after the discarded write");
 
         // With the DEV2 mirror on, the LUT and the window see the same image.
@@ -403,8 +399,7 @@ static void test_fastmem_coherence() {
         // Window-backed machines do not share RAM.
         bus_write32(&other->bus, 0x00100000u, 0xDEADBEEFu);
         check(bus_read32(&other->bus, 0x00100000u) == 0xDEADBEEFu, "second machine RAM");
-        check(*(u32*)(bus->fastmem_base + 0x00100000u) == 0x11223344u,
-              "machines do not share RAM");
+        check(*(u32*)(bus->fastmem_base + 0x00100000u) == 0x11223344u, "machines do not share RAM");
     }
 
     arena_destroy(other_arena);
@@ -867,14 +862,11 @@ static void reset_cpu_for_program(Machine* machine, u32 pc) {
 }
 
 static bool cpu_state_same(Cpu const* a, Cpu const* b) {
-    return memcmp(a->gpr, b->gpr, sizeof(a->gpr)) == 0 &&
-           a->hi == b->hi && a->lo == b->lo &&
-           a->pc == b->pc && a->next_pc == b->next_pc &&
-           a->current_pc == b->current_pc && a->cycles_total == b->cycles_total &&
-           a->pending_load.valid == b->pending_load.valid &&
-           (!a->pending_load.valid ||
-            (a->pending_load.reg == b->pending_load.reg &&
-             a->pending_load.value == b->pending_load.value)) &&
+    return memcmp(a->gpr, b->gpr, sizeof(a->gpr)) == 0 && a->hi == b->hi && a->lo == b->lo &&
+           a->pc == b->pc && a->next_pc == b->next_pc && a->current_pc == b->current_pc &&
+           a->cycles_total == b->cycles_total && a->pending_load.valid == b->pending_load.valid &&
+           (!a->pending_load.valid || (a->pending_load.reg == b->pending_load.reg &&
+                                       a->pending_load.value == b->pending_load.value)) &&
            a->previous_load.valid == b->previous_load.valid &&
            a->in_delay_slot == b->in_delay_slot && a->delay_next == b->delay_next &&
            a->exception_taken == b->exception_taken &&
@@ -890,10 +882,10 @@ static void check_cpu_same(Cpu const* a, Cpu const* b, char const* message) {
                  "cyc {}/{} taken {}/{} delay {}/{} in {}/{} exc {}/{} "
                  "r8 {:08x}/{:08x} r9 {:08x}/{:08x} r31 {:08x}/{:08x})",
                  message, a->pc, b->pc, a->next_pc, b->next_pc, a->current_pc, b->current_pc,
-                 a->cycles_total, b->cycles_total, a->branch_taken, b->branch_taken,
-                 a->delay_next, b->delay_next, a->in_delay_slot, b->in_delay_slot,
-                 a->exception_taken, b->exception_taken, a->gpr[8], b->gpr[8], a->gpr[9],
-                 b->gpr[9], a->gpr[31], b->gpr[31]);
+                 a->cycles_total, b->cycles_total, a->branch_taken, b->branch_taken, a->delay_next,
+                 b->delay_next, a->in_delay_slot, b->in_delay_slot, a->exception_taken,
+                 b->exception_taken, a->gpr[8], b->gpr[8], a->gpr[9], b->gpr[9], a->gpr[31],
+                 b->gpr[31]);
     for (u32 i = 0; i < 32; i++) {
         if (a->gpr[i] != b->gpr[i]) {
             std::println(stderr, "  gpr{} {:08x}/{:08x}", i, a->gpr[i], b->gpr[i]);
@@ -1119,8 +1111,8 @@ static void test_block_memory_differential() {
                     cpu_step(&machine->cpu, bus);
                 }
 
-                check_memory_case(cpu_state_same(&block_cpu, &machine->cpu), op, space,
-                                  misaligned, "state");
+                check_memory_case(cpu_state_same(&block_cpu, &machine->cpu), op, space, misaligned,
+                                  "state");
                 check_memory_case(block_cycles == machine->cpu.cycles_total, op, space, misaligned,
                                   "cycles");
                 check_memory_case(block_cpu.cycles == machine->cpu.cycles, op, space, misaligned,
@@ -1349,8 +1341,8 @@ static void check_jit_block(Machine* machine, CachedBlock* block, u32 pc, char c
     if (cache->jit->bind != nullptr) {
         cache->jit->bind(cache->jit->ctx, &machine->bus);
     }
-    u32 jit_cycles = ((u32 (*)(Cpu*, Bus*, CodeCache*, u64))entry)(
-        &machine->cpu, &machine->bus, nullptr, 0);
+    u32 jit_cycles =
+        ((u32 (*)(Cpu*, Bus*, CodeCache*, u64))entry)(&machine->cpu, &machine->bus, nullptr, 0);
     if (cache->jit->unbind != nullptr) {
         cache->jit->unbind(cache->jit->ctx);
     }
@@ -1458,10 +1450,10 @@ static void test_jit_branch_differential() {
 
     // jalr must read its target before writing the link, even when rd == rs.
     u32 jalr = 0x00100580;
-    bus_write32(bus, jalr + 0, 0x3C080010);   // lui t0, 0x0010
-    bus_write32(bus, jalr + 4, 0x350804C0);   // ori t0, t0, 0x04C0
-    bus_write32(bus, jalr + 8, 0x01004009);   // jalr t0, t0
-    bus_write32(bus, jalr + 12, 0);           // delay slot
+    bus_write32(bus, jalr + 0, 0x3C080010); // lui t0, 0x0010
+    bus_write32(bus, jalr + 4, 0x350804C0); // ori t0, t0, 0x04C0
+    bus_write32(bus, jalr + 8, 0x01004009); // jalr t0, t0
+    bus_write32(bus, jalr + 12, 0);         // delay slot
     block = code_cache_lookup(cache, bus, jalr, nullptr, 0);
     check(block != nullptr && block->count == 4, "jit jalr block built");
     check_jit_block(machine, block, jalr, "jit jalr matches");
@@ -1592,8 +1584,8 @@ static void test_jit_fastmem_patch() {
         reset_cpu_for_program(machine, pc);
         bus->fault = false;
         cache->jit->bind(cache->jit->ctx, bus);
-        u32 first_cycles = ((u32 (*)(Cpu*, Bus*, CodeCache*, u64))entry)(
-            &machine->cpu, bus, nullptr, 0);
+        u32 first_cycles =
+            ((u32 (*)(Cpu*, Bus*, CodeCache*, u64))entry)(&machine->cpu, bus, nullptr, 0);
         cache->jit->unbind(cache->jit->ctx);
         Cpu first_cpu = machine->cpu;
         check(jit_patch_count(cache->jit) == patches + 1, "first I/O fault patches once");
@@ -1601,8 +1593,8 @@ static void test_jit_fastmem_patch() {
         reset_cpu_for_program(machine, pc);
         bus->fault = false;
         cache->jit->bind(cache->jit->ctx, bus);
-        u32 second_cycles = ((u32 (*)(Cpu*, Bus*, CodeCache*, u64))entry)(
-            &machine->cpu, bus, nullptr, 0);
+        u32 second_cycles =
+            ((u32 (*)(Cpu*, Bus*, CodeCache*, u64))entry)(&machine->cpu, bus, nullptr, 0);
         cache->jit->unbind(cache->jit->ctx);
         check(jit_patch_count(cache->jit) == patches + 1,
               "patched I/O callsite does not fault again");
@@ -1674,11 +1666,10 @@ static void test_jit_fastmem_patch() {
         reset_cpu_for_program(machine, store_pc);
         bus->fault = false;
         cache->jit->bind(cache->jit->ctx, bus);
-        u32 store_cycles = ((u32 (*)(Cpu*, Bus*, CodeCache*, u64))store_entry)(
-            &machine->cpu, bus, nullptr, 0);
+        u32 store_cycles =
+            ((u32 (*)(Cpu*, Bus*, CodeCache*, u64))store_entry)(&machine->cpu, bus, nullptr, 0);
         cache->jit->unbind(cache->jit->ctx);
-        check(jit_patch_count(cache->jit) == store_patches + 1,
-              "first device store patches once");
+        check(jit_patch_count(cache->jit) == store_patches + 1, "first device store patches once");
         check(bus->immediate, "patched device store sets immediate");
         check(machine->cpu.gpr[10] == 0, "patched device store stops the block");
         Cpu store_cpu = machine->cpu;
@@ -1731,8 +1722,7 @@ static void test_jit_fastmem_single_step(bool fastmem) {
     reset_cpu_for_program(machine, pc);
     bus->fault = false;
     cache->jit->bind(cache->jit->ctx, bus);
-    u32 jit_cycles = ((u32 (*)(Cpu*, Bus*, CodeCache*, u64))entry)(
-        &machine->cpu, bus, nullptr, 0);
+    u32 jit_cycles = ((u32 (*)(Cpu*, Bus*, CodeCache*, u64))entry)(&machine->cpu, bus, nullptr, 0);
     cache->jit->unbind(cache->jit->ctx);
     Cpu jit_cpu = machine->cpu;
 
@@ -1842,9 +1832,9 @@ static void test_jit_memory_differential() {
     // LWL/LWR merge against the pending load, which stays on the C helper.
     bus_write32(bus, 0x00100080, 0x11223344);
     u32 lwl = 0x00100A40;
-    bus_write32(bus, lwl + 0, 0x3C090010);  // lui t1, 0x0010
-    bus_write32(bus, lwl + 4, 0x8D280080);  // lw t0, 0x80(t1)
-    bus_write32(bus, lwl + 8, 0x89280003);  // lwl t0, 3(t1)
+    bus_write32(bus, lwl + 0, 0x3C090010); // lui t1, 0x0010
+    bus_write32(bus, lwl + 4, 0x8D280080); // lw t0, 0x80(t1)
+    bus_write32(bus, lwl + 8, 0x89280003); // lwl t0, 3(t1)
     write_jump(machine, lwl + 12, lwl);
     bus_write32(bus, lwl + 16, 0);
     block = code_cache_lookup(cache, bus, lwl, nullptr, 0);
@@ -1852,9 +1842,9 @@ static void test_jit_memory_differential() {
     check_jit_block(machine, block, lwl, "jit lwl merge-base matches");
 
     u32 lwr = 0x00100A80;
-    bus_write32(bus, lwr + 0, 0x3C090010);  // lui t1, 0x0010
-    bus_write32(bus, lwr + 4, 0x8D280080);  // lw t0, 0x80(t1)
-    bus_write32(bus, lwr + 8, 0x99280000);  // lwr t0, 0(t1)
+    bus_write32(bus, lwr + 0, 0x3C090010); // lui t1, 0x0010
+    bus_write32(bus, lwr + 4, 0x8D280080); // lw t0, 0x80(t1)
+    bus_write32(bus, lwr + 8, 0x99280000); // lwr t0, 0(t1)
     write_jump(machine, lwr + 12, lwr);
     bus_write32(bus, lwr + 16, 0);
     block = code_cache_lookup(cache, bus, lwr, nullptr, 0);
@@ -1867,11 +1857,11 @@ static void test_jit_memory_differential() {
         u32 alias = 0x00100AC0 + i * 0x40;
         u32 base = alias_bases[i];
         bus_write32(bus, alias + 0, 0x3C080000u | (base >> 16)); // lui t0, base >> 16
-        bus_write32(bus, alias + 4, 0x35080080);                // ori t0, t0, 0x80
-        bus_write32(bus, alias + 8, 0x24091234);                // addiu t1, zero, 0x1234
-        bus_write32(bus, alias + 12, 0xAD090000);               // sw t1, 0(t0)
-        bus_write32(bus, alias + 16, 0x8D0A0000);               // lw t2, 0(t0)
-        bus_write32(bus, alias + 20, 0x014A5821);               // addu t3, t2, t2
+        bus_write32(bus, alias + 4, 0x35080080);                 // ori t0, t0, 0x80
+        bus_write32(bus, alias + 8, 0x24091234);                 // addiu t1, zero, 0x1234
+        bus_write32(bus, alias + 12, 0xAD090000);                // sw t1, 0(t0)
+        bus_write32(bus, alias + 16, 0x8D0A0000);                // lw t2, 0(t0)
+        bus_write32(bus, alias + 20, 0x014A5821);                // addu t3, t2, t2
         block = code_cache_lookup(cache, bus, alias, nullptr, 0);
         check(block != nullptr, "jit segment alias block built");
         check_jit_block(machine, block, alias, "jit segment alias matches");
@@ -1888,8 +1878,8 @@ static void test_jit_memory_differential() {
 
     // KSEG1 BIOS reads and discarded BIOS stores.
     u32 bios_alias = 0x00100B80;
-    bus_write32(bus, bios_alias + 0, 0x3C08BFC0);  // lui t0, 0xBFC0
-    bus_write32(bus, bios_alias + 4, 0x8D090000);  // lw t1, 0(t0)
+    bus_write32(bus, bios_alias + 0, 0x3C08BFC0); // lui t0, 0xBFC0
+    bus_write32(bus, bios_alias + 4, 0x8D090000); // lw t1, 0(t0)
     block = code_cache_lookup(cache, bus, bios_alias, nullptr, 0);
     check(block != nullptr, "jit KSEG1 BIOS block built");
     check_jit_block(machine, block, bios_alias, "jit KSEG1 BIOS read matches");
@@ -1916,9 +1906,9 @@ static void test_jit_memory_differential() {
     // A zero base register makes the address constant at compile time.
     bus_write32(bus, 0x00000040, 0x13572468u);
     u32 constant = 0x00100C40;
-    bus_write32(bus, constant + 0, 0x8C090040); // lw t1, 0x40(zero)
-    bus_write32(bus, constant + 4, 0x24092222); // addiu t1, zero, 0x2222
-    bus_write32(bus, constant + 8, 0xAC090044); // sw t1, 0x44(zero)
+    bus_write32(bus, constant + 0, 0x8C090040);  // lw t1, 0x40(zero)
+    bus_write32(bus, constant + 4, 0x24092222);  // addiu t1, zero, 0x2222
+    bus_write32(bus, constant + 8, 0xAC090044);  // sw t1, 0x44(zero)
     bus_write32(bus, constant + 12, 0x8C0A0044); // lw t2, 0x44(zero)
     block = code_cache_lookup(cache, bus, constant, nullptr, 0);
     check(block != nullptr, "jit constant address block built");
@@ -1935,9 +1925,9 @@ static void test_jit_exception_differential() {
 
     // Signed overflow in a normal op.
     u32 ovf = 0x00100680;
-    bus_write32(bus, ovf + 0, 0x3C087FFF);  // lui t0, 0x7FFF
-    bus_write32(bus, ovf + 4, 0x3508FFFF);  // ori t0, t0, 0xFFFF
-    bus_write32(bus, ovf + 8, 0x21080001);  // addi t0, t0, 1
+    bus_write32(bus, ovf + 0, 0x3C087FFF); // lui t0, 0x7FFF
+    bus_write32(bus, ovf + 4, 0x3508FFFF); // ori t0, t0, 0xFFFF
+    bus_write32(bus, ovf + 8, 0x21080001); // addi t0, t0, 1
     bus_write32(bus, ovf + 12, 0);
     CachedBlock* block = code_cache_lookup(cache, bus, ovf, nullptr, 0);
     check(block != nullptr && block->count >= 3, "jit overflow block built");
@@ -1953,10 +1943,10 @@ static void test_jit_exception_differential() {
 
     // Overflow in a taken branch's delay slot sets EPC to the branch and BT.
     u32 ds = 0x00100700;
-    bus_write32(bus, ds + 0, 0x3C087FFF);   // lui t0, 0x7FFF
-    bus_write32(bus, ds + 4, 0x3508FFFF);   // ori t0, t0, 0xFFFF
-    bus_write32(bus, ds + 8, 0x10000002);   // beq zero, zero, +2
-    bus_write32(bus, ds + 12, 0x21080001);  // addi t0, t0, 1 (delay slot)
+    bus_write32(bus, ds + 0, 0x3C087FFF);  // lui t0, 0x7FFF
+    bus_write32(bus, ds + 4, 0x3508FFFF);  // ori t0, t0, 0xFFFF
+    bus_write32(bus, ds + 8, 0x10000002);  // beq zero, zero, +2
+    bus_write32(bus, ds + 12, 0x21080001); // addi t0, t0, 1 (delay slot)
     bus_write32(bus, ds + 16, 0);
     bus_write32(bus, ds + 20, 0);
     block = code_cache_lookup(cache, bus, ds, nullptr, 0);
@@ -2123,11 +2113,11 @@ static void test_bios_block_differential() {
     u32 const kseg1 = 0xBFC00000u;
     u32 const kseg0 = 0x9FC00000u;
     u32 const words[] = {
-        0x24080003, // addiu t0, zero, 3
-        0x24090004, // addiu t1, zero, 4
-        0x01095021, // addu t2, t0, t1
+        0x24080003,                                 // addiu t0, zero, 3
+        0x24090004,                                 // addiu t1, zero, 4
+        0x01095021,                                 // addu t2, t0, t1
         0x08000000u | ((kseg1 >> 2) & 0x03FFFFFFu), // j kseg1
-        0x00000000,                                  // delay slot
+        0x00000000,                                 // delay slot
     };
     mem_copy(bus->bios, words, (iz)sizeof(words));
 

@@ -122,7 +122,8 @@ void slow_pc_mark(JitContext* jit, u32 pc) {
 }
 
 bool can_inline(BlockOp op) {
-    switch (op) {    case BlockOp::Nop:
+    switch (op) {
+    case BlockOp::Nop:
     case BlockOp::Sll:
     case BlockOp::Srl:
     case BlockOp::Sra:
@@ -230,8 +231,7 @@ static void emit_isc_skip(x86::Assembler& a, asmjit::Label skip, x86::Gp scratch
 struct JitRegCache;
 static void cache_read(x86::Assembler& a, JitRegCache* cache, u32 guest, x86::Gp scratch);
 
-static u32 emit_direct_store(x86::Assembler& a, JitRegCache* cache, CachedOp const* op,
-                             u32 width) {
+static u32 emit_direct_store(x86::Assembler& a, JitRegCache* cache, CachedOp const* op, u32 width) {
     cache_read(a, cache, op->rt, x86::ecx);
     u32 offset = (u32)a.offset();
     x86::Mem mem = x86::ptr(x86::r12, x86::rax);
@@ -254,8 +254,7 @@ static void emit_bios_data_cost(x86::Assembler& a) {
 }
 
 struct JitRegCache;
-static void cache_write(x86::Assembler& a, JitRegCache* cache, u32 guest, x86::Gp value,
-                        bool keep);
+static void cache_write(x86::Assembler& a, JitRegCache* cache, u32 guest, x86::Gp value, bool keep);
 
 static void emit_load_commit(x86::Assembler& a, CachedOp const* op, JitRegCache* cache,
                              u32 future_reads) {
@@ -263,14 +262,11 @@ static void emit_load_commit(x86::Assembler& a, CachedOp const* op, JitRegCache*
         bool keep = (future_reads & (1u << op->rt)) != 0;
         cache_write(a, cache, op->rt, x86::eax, keep);
     } else if (op->load_mode == BLOCK_LOAD_DELAYED) {
-        a.mov(x86::dword_ptr(x86::rbx,
-                             offsetof(Cpu, pending_load) + offsetof(PendingLoad, reg)),
+        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, pending_load) + offsetof(PendingLoad, reg)),
               asmjit::imm(op->rt));
-        a.mov(x86::dword_ptr(x86::rbx,
-                             offsetof(Cpu, pending_load) + offsetof(PendingLoad, value)),
+        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, pending_load) + offsetof(PendingLoad, value)),
               x86::eax);
-        a.mov(x86::byte_ptr(x86::rbx,
-                            offsetof(Cpu, pending_load) + offsetof(PendingLoad, valid)),
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, pending_load) + offsetof(PendingLoad, valid)),
               asmjit::imm(1));
     }
 }
@@ -453,8 +449,7 @@ static void emit_slow_memory(x86::Assembler& a, CachedOp const* op, u32 pc, u32 
 }
 
 void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
-                 asmjit::Label epilogue, JitEmitState* emit, bool patch, bool slow_pc,
-                 u32 index) {
+                 asmjit::Label epilogue, JitEmitState* emit, bool patch, bool slow_pc, u32 index) {
     BlockOp id = (BlockOp)op->id;
     bool is_store = id == BlockOp::Sb || id == BlockOp::Sh || id == BlockOp::Sw;
     u32 width = 4;
@@ -813,8 +808,8 @@ static void emit_cached_immediate(x86::Assembler& a, JitRegCache* cache, CachedO
     cache_write(a, cache, op->rt, x86::eax, keep);
 }
 
-static void emit_cached_shift(x86::Assembler& a, JitRegCache* cache, CachedOp const* op,
-                              u32 future, bool variable) {
+static void emit_cached_shift(x86::Assembler& a, JitRegCache* cache, CachedOp const* op, u32 future,
+                              bool variable) {
     cache_read(a, cache, op->rt, x86::eax);
     if (variable) {
         cache_read(a, cache, op->rs, x86::ecx);
@@ -966,8 +961,7 @@ static bool block_op_uses_gpr_cache(BlockOp id) {
 }
 
 void emit_inline(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
-                 asmjit::Label epilogue, JitEmitState* emit, bool patch, bool slow_pc,
-                 u32 index) {
+                 asmjit::Label epilogue, JitEmitState* emit, bool patch, bool slow_pc, u32 index) {
     emit_common(a, op, pc);
 
     if (!block_op_uses_gpr_cache((BlockOp)op->id) && !block_op_is_memory((BlockOp)op->id) &&
@@ -1049,7 +1043,7 @@ void emit_inline(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
     case BlockOp::Divu: {
         cache_read(a, &emit->cache, op->rs, x86::eax);
         cache_read(a, &emit->cache, op->rt, x86::ecx);
-        u32 kind = (BlockOp)op->id == BlockOp::Mult     ? 0u
+        u32 kind = (BlockOp)op->id == BlockOp::Mult    ? 0u
                    : (BlockOp)op->id == BlockOp::Multu ? 1u
                    : (BlockOp)op->id == BlockOp::Div   ? 2u
                                                        : 3u;
@@ -1184,8 +1178,7 @@ void emit_inline(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
         if (take) {
             a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), asmjit::imm(op->aux));
         }
-        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)),
-              asmjit::imm(take ? 1 : 0));
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)), asmjit::imm(take ? 1 : 0));
         a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(1));
         break;
     }
@@ -1265,8 +1258,8 @@ static void* cpu_jit_chain(Cpu* cpu, Bus* bus, CodeCache* cache, CachedBlock* cu
     return block->jit_chain_entry;
 }
 
-void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
-                JitEmitState* emit, bool patch, JitContext const* jit) {
+void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block, JitEmitState* emit,
+                bool patch, JitContext const* jit) {
     emit->count = 0;
     emit->side_exit_count = 0;
     emit->chain_offset = 0;
@@ -1337,9 +1330,9 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
             // previous block. Keep the helper as the cold path.
             asmjit::Label fallback = a.new_label();
             asmjit::Label done = a.new_label();
-            a.cmp(x86::byte_ptr(x86::rbx,
-                                offsetof(Cpu, pending_load) + offsetof(PendingLoad, valid)),
-                  asmjit::imm(0));
+            a.cmp(
+                x86::byte_ptr(x86::rbx, offsetof(Cpu, pending_load) + offsetof(PendingLoad, valid)),
+                asmjit::imm(0));
             a.jne(fallback);
             emit_inline(a, bus, op, pc, return_block, emit, patch, slow_pc, i);
             // The fallback helper starts from memory, so the merge point must
@@ -1570,8 +1563,7 @@ static u8* patch_callsite(JitContext* jit, JitSpan* span, JitCallsite* site) {
 // the fault is not one of this machine's patched accesses.
 static u8* handle_fault(u8* host_pc, u8* fault_addr, bool write) {
     JitFaultState& state = t_fault;
-    if (state.jit == nullptr || state.in_handler || state.base == nullptr ||
-        state.size <= 0) {
+    if (state.jit == nullptr || state.in_handler || state.base == nullptr || state.size <= 0) {
         return nullptr;
     }
     if (fault_addr < state.base || fault_addr >= state.base + state.size) {
@@ -1713,8 +1705,8 @@ static void* jit_compile(void* ctx, Bus* bus, CachedBlock* block) {
     }
 
     asmjit::JitAllocator::Span span;
-    err = runtime.allocator().alloc(asmjit::Out<asmjit::JitAllocator::Span>(span),
-                                    code.code_size());
+    err =
+        runtime.allocator().alloc(asmjit::Out<asmjit::JitAllocator::Span>(span), code.code_size());
     if (err != asmjit::Error::kOk) {
         std::println(stderr, "jit: span alloc failed: {}", (u32)err);
         return nullptr;
@@ -1739,8 +1731,7 @@ static void* jit_compile(void* ctx, Bus* bus, CachedBlock* block) {
         return nullptr;
     }
 
-    if (jit->span_count >= JIT_MAX_SPANS ||
-        jit->site_count + emit.count > JIT_MAX_SITES) {
+    if (jit->span_count >= JIT_MAX_SPANS || jit->site_count + emit.count > JIT_MAX_SITES) {
         runtime.allocator().release(span.rx());
         return nullptr;
     }

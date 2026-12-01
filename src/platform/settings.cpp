@@ -11,8 +11,8 @@ static Str trim(Str s) {
         s.data++;
         s.len--;
     }
-    while (s.len > 0 && (s.data[s.len - 1] == ' ' || s.data[s.len - 1] == '\t' ||
-                         s.data[s.len - 1] == '\r')) {
+    while (s.len > 0 &&
+           (s.data[s.len - 1] == ' ' || s.data[s.len - 1] == '\t' || s.data[s.len - 1] == '\r')) {
         s.len--;
     }
     return s;
@@ -113,8 +113,8 @@ static Str clone_cstr(Arena* arena, Str s) {
 
 // Applies one key. `section` is the current [section] header. Returns false
 // when the value could not be parsed so the caller can report it.
-static bool apply_value(Arena* arena, Options* options, RecentMedia* recent, Str section,
-                        Str key, Str value) {
+static bool apply_value(Arena* arena, Options* options, RecentMedia* recent, Str section, Str key,
+                        Str value) {
     if (section_is(section, "paths")) {
         if (key_is(key, "bios")) {
             options->bios = value;
@@ -265,36 +265,36 @@ static char const* region_text(Options const& options) {
         return "auto";
     }
     switch (options.region) {
-        case ConsoleRegion::America:
-            return "america";
-        case ConsoleRegion::Europe:
-            return "europe";
-        case ConsoleRegion::Japan:
-            return "japan";
+    case ConsoleRegion::America:
+        return "america";
+    case ConsoleRegion::Europe:
+        return "europe";
+    case ConsoleRegion::Japan:
+        return "japan";
     }
     return "auto";
 }
 
 static char const* jit_text(JitMode mode) {
     switch (mode) {
-        case JitMode::Off:
-            return "off";
-        case JitMode::On:
-            return "on";
-        case JitMode::Auto:
-            return "auto";
+    case JitMode::Off:
+        return "off";
+    case JitMode::On:
+        return "on";
+    case JitMode::Auto:
+        return "auto";
     }
     return "auto";
 }
 
 static char const* fastmem_text(FastmemMode mode) {
     switch (mode) {
-        case FastmemMode::Off:
-            return "off";
-        case FastmemMode::On:
-            return "on";
-        case FastmemMode::Auto:
-            return "auto";
+    case FastmemMode::Off:
+        return "off";
+    case FastmemMode::On:
+        return "on";
+    case FastmemMode::Auto:
+        return "auto";
     }
     return "auto";
 }

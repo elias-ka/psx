@@ -354,8 +354,7 @@ static bool machine_map_guest_window(GuestWindow* window) {
         }
     }
     for (u32 base : GUEST_SCRATCH_ALIASES) {
-        if (!guest_window_map(window, GUEST_BACKING_SCRATCH, base, GUEST_SCRATCH_VIEW_SIZE,
-                              true)) {
+        if (!guest_window_map(window, GUEST_BACKING_SCRATCH, base, GUEST_SCRATCH_VIEW_SIZE, true)) {
             return false;
         }
         // Only the first 1 KiB is scratchpad; the I/O page and the rest of the

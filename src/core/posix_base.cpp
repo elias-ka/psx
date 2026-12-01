@@ -155,9 +155,9 @@ bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size,
         return false;
     }
 
-    int prot = access == GuestWindowAccess::None     ? PROT_NONE
-               : access == GuestWindowAccess::Read   ? PROT_READ
-                                                     : (PROT_READ | PROT_WRITE);
+    int prot = access == GuestWindowAccess::None   ? PROT_NONE
+               : access == GuestWindowAccess::Read ? PROT_READ
+                                                   : (PROT_READ | PROT_WRITE);
     if (mprotect(window->base + guest_offset, (uz)size, prot) != 0) {
         return false;
     }
@@ -385,5 +385,3 @@ bool os_file_size(Str path, u64* out) {
     *out = (u64)info.st_size;
     return true;
 }
-
-
