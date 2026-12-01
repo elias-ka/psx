@@ -514,7 +514,7 @@ static void write_span_untextured(SpanParams const& p) {
     }
 }
 
-template <bool Bilinear, u32 Depth>
+template <bool Bilinear, u32 Depth, bool Plain>
 static void write_span_textured_t(SpanParams const& p) {
     // A four-bit CLUT is 16 entries. Loading it once per span keeps the
     // dependent pixel lookup in L1 instead of walking VRAM for every texel.
@@ -545,46 +545,60 @@ static void write_span_textured_t(SpanParams const& p) {
             u32 tg8 = expand5((texel >> 5) & 0x1F);
             u32 tb8 = expand5((texel >> 10) & 0x1F);
 
-            if (!p.raw) {
+            if constexpr (Plain) {
                 u32 cr = p.flat ? (u32)r : clamp_u8(r >> 8);
                 u32 cg = p.flat ? (u32)g : clamp_u8(g >> 8);
                 u32 cb = p.flat ? (u32)b : clamp_u8(b >> 8);
                 tr8 = (tr8 * cr) >> 7;
                 tg8 = (tg8 * cg) >> 7;
                 tb8 = (tb8 * cb) >> 7;
-                if (tr8 > 255) {
-                    tr8 = 255;
-                }
-                if (tg8 > 255) {
-                    tg8 = 255;
-                }
-                if (tb8 > 255) {
-                    tb8 = 255;
-                }
-            }
-
-            if (p.dither) {
-                iz d = (iz)((p.y & 3) * 4 + ((p.x + (u32)i) & 3));
-                tr8 = clamp_u8((s32)tr8 + DITHER[d]);
-                tg8 = clamp_u8((s32)tg8 + DITHER[d]);
-                tb8 = clamp_u8((s32)tb8 + DITHER[d]);
-            }
-
-            u16 front = (u16)((tr8 >> 3) | ((tg8 >> 3) << 5) | ((tb8 >> 3) << 10));
-            bool apply_semi = p.semi && (texel & 0x8000) != 0;
-            u16 back = p.dst[i];
-            u16 out = apply_semi ? blend_semi(back, front, p.semi_mode) : front;
-            if (p.mask_check) {
-                out = (back & 0x8000) ? back : out;
-            }
-            if (p.mask_set) {
-                out |= 0x8000;
+                tr8 = tr8 > 255 ? 255 : tr8;
+                tg8 = tg8 > 255 ? 255 : tg8;
+                tb8 = tb8 > 255 ? 255 : tb8;
+                p.dst[i] = (u16)((tr8 >> 3) | ((tg8 >> 3) << 5) | ((tb8 >> 3) << 10) |
+                                 (texel & 0x8000));
             } else {
-                out |= texel & 0x8000;
-            }
-            p.dst[i] = out;
-            if (p.tag_dst) {
-                p.tag_dst[i] = p.tag;
+                if (!p.raw) {
+                    u32 cr = p.flat ? (u32)r : clamp_u8(r >> 8);
+                    u32 cg = p.flat ? (u32)g : clamp_u8(g >> 8);
+                    u32 cb = p.flat ? (u32)b : clamp_u8(b >> 8);
+                    tr8 = (tr8 * cr) >> 7;
+                    tg8 = (tg8 * cg) >> 7;
+                    tb8 = (tb8 * cb) >> 7;
+                    if (tr8 > 255) {
+                        tr8 = 255;
+                    }
+                    if (tg8 > 255) {
+                        tg8 = 255;
+                    }
+                    if (tb8 > 255) {
+                        tb8 = 255;
+                    }
+                }
+
+                if (p.dither) {
+                    iz d = (iz)((p.y & 3) * 4 + ((p.x + (u32)i) & 3));
+                    tr8 = clamp_u8((s32)tr8 + DITHER[d]);
+                    tg8 = clamp_u8((s32)tg8 + DITHER[d]);
+                    tb8 = clamp_u8((s32)tb8 + DITHER[d]);
+                }
+
+                u16 front = (u16)((tr8 >> 3) | ((tg8 >> 3) << 5) | ((tb8 >> 3) << 10));
+                bool apply_semi = p.semi && (texel & 0x8000) != 0;
+                u16 back = p.dst[i];
+                u16 out = apply_semi ? blend_semi(back, front, p.semi_mode) : front;
+                if (p.mask_check) {
+                    out = (back & 0x8000) ? back : out;
+                }
+                if (p.mask_set) {
+                    out |= 0x8000;
+                } else {
+                    out |= texel & 0x8000;
+                }
+                p.dst[i] = out;
+                if (p.tag_dst) {
+                    p.tag_dst[i] = p.tag;
+                }
             }
         }
 
@@ -599,29 +613,55 @@ static void write_span_textured_t(SpanParams const& p) {
 }
 
 static void write_span_textured(SpanParams const& p) {
+    bool plain =
+        !p.raw && !p.semi && !p.dither && !p.mask_check && !p.mask_set && !p.tag_dst;
     if (p.bilinear) {
         switch (p.tex.depth) {
         case 0:
-            write_span_textured_t<true, 0>(p);
+            if (plain) {
+                write_span_textured_t<true, 0, true>(p);
+            } else {
+                write_span_textured_t<true, 0, false>(p);
+            }
             break;
         case 1:
-            write_span_textured_t<true, 1>(p);
+            if (plain) {
+                write_span_textured_t<true, 1, true>(p);
+            } else {
+                write_span_textured_t<true, 1, false>(p);
+            }
             break;
         default:
-            write_span_textured_t<true, 2>(p);
+            if (plain) {
+                write_span_textured_t<true, 2, true>(p);
+            } else {
+                write_span_textured_t<true, 2, false>(p);
+            }
             break;
         }
         return;
     }
     switch (p.tex.depth) {
     case 0:
-        write_span_textured_t<false, 0>(p);
+        if (plain) {
+            write_span_textured_t<false, 0, true>(p);
+        } else {
+            write_span_textured_t<false, 0, false>(p);
+        }
         break;
     case 1:
-        write_span_textured_t<false, 1>(p);
+        if (plain) {
+            write_span_textured_t<false, 1, true>(p);
+        } else {
+            write_span_textured_t<false, 1, false>(p);
+        }
         break;
     default:
-        write_span_textured_t<false, 2>(p);
+        if (plain) {
+            write_span_textured_t<false, 2, true>(p);
+        } else {
+            write_span_textured_t<false, 2, false>(p);
+        }
         break;
     }
 }
