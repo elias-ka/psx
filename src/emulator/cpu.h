@@ -153,3 +153,6 @@ void cpu_jit_check_interrupt(Cpu* cpu, Bus* bus);
 // Multiply/divide for the JIT. `kind` is 0=mult, 1=multu, 2=div, 3=divu.
 // The caller has already added the op's fetch cycles to cycles_total.
 void cpu_jit_muldiv(Cpu* cpu, u32 rs, u32 rt, u32 kind);
+// Executes a COP2 command for the JIT. Returns false when CU2 is disabled and
+// an exception was taken.
+bool cpu_jit_gte(Cpu* cpu, u32 command, u32 pc);

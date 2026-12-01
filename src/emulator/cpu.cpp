@@ -1293,6 +1293,18 @@ void cpu_jit_check_interrupt(Cpu* cpu, Bus* bus) {
     check_interrupt(cpu, bus);
 }
 
+bool cpu_jit_gte(Cpu* cpu, u32 command, u32 pc) {
+    DCHECK(cpu);
+    if (!cop_enabled(cpu, 2)) {
+        cpu->current_pc = pc;
+        take_exception(cpu, EXC_CPU, 0, 2);
+        return false;
+    }
+    gte_execute(&cpu->gte, command);
+    cpu->cycles_total += gte_command_cycles(command);
+    return true;
+}
+
 void cpu_jit_muldiv(Cpu* cpu, u32 rs, u32 rt, u32 kind) {
     DCHECK(cpu);
     switch (kind) {

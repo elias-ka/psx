@@ -877,6 +877,22 @@ static bool block_op_is_memory(BlockOp id) {
     }
 }
 
+static void emit_gte_call(x86::Assembler& a, u32 command, u32 pc) {
+    a.mov(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), JIT_CYCLES_REG);
+#if defined(_WIN32)
+    a.mov(x86::r8d, asmjit::imm(pc));
+    a.mov(x86::edx, asmjit::imm(command));
+    a.mov(x86::rcx, x86::rbx);
+#else
+    a.mov(x86::edx, asmjit::imm(pc));
+    a.mov(x86::esi, asmjit::imm(command));
+    a.mov(x86::rdi, x86::rbx);
+#endif
+    a.mov(x86::rax, asmjit::imm((uint64_t)(uintptr_t)&cpu_jit_gte));
+    a.call(x86::rax);
+    a.mov(JIT_CYCLES_REG, x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)));
+}
+
 static void emit_muldiv_call(x86::Assembler& a, u32 kind) {
     a.mov(x86::qword_ptr(x86::rbx, offsetof(Cpu, cycles_total)), JIT_CYCLES_REG);
     a.push(x86::r8);
@@ -1335,9 +1351,16 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
             if (i > 0 && !op_is_control((BlockOp)block->ops[i - 1].id)) {
                 a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), asmjit::imm(pc + 4));
             }
-            emit_helper_call(a, i, &emit->cache);
-            a.test(x86::al, x86::al);
-            a.jnz(return_block);
+            if ((BlockOp)op->id == BlockOp::Cop2 && op->rs >= 16) {
+                cache_flush(a, &emit->cache);
+                emit_gte_call(a, op->aux, pc);
+                a.test(x86::al, x86::al);
+                a.jz(return_block);
+            } else {
+                emit_helper_call(a, i, &emit->cache);
+                a.test(x86::al, x86::al);
+                a.jnz(return_block);
+            }
         }
     }
 
