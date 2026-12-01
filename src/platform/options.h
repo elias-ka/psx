@@ -15,7 +15,7 @@ struct Options {
     Str card1;
     ConsoleRegion region = ConsoleRegion::America;
     bool region_set = false;
-    u32 scale = 0; // 0 = largest whole multiple that fits the desktop
+    u32 scale = 1; // 1 = base image; 0 = largest whole multiple that fits the desktop
     bool no_audio = false;
     bool audio_stats = false;
     // Window-title frame readout: fields/s, per-frame time, audio cushion.
@@ -25,6 +25,9 @@ struct Options {
     bool paranoid = false;
     JitMode jit = JitMode::Auto;
     FastmemMode fastmem = FastmemMode::Auto;
+    // Window presentation choices that live only in the application.
+    bool fullscreen = false;
+    u32 volume = 100; // percent
     bool trace_cd = false;
     // Texture filtering is a presentation choice, not emulated GPU behavior.
     // Four-tap filtering inside the rasterizer costs about a third of the frame

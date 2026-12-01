@@ -1,68 +1,474 @@
+#include <SDL3/SDL_main.h>
+
 #include "base.h"
+#include "bus.h"
 #include "frontend_sdl.h"
 #include "gpu.h"
 #include "launch.h"
 #include "machine.h"
 #include "options.h"
 #include "session.h"
+#include "settings.h"
+#include "ui.h"
 
+#include <atomic>
 #include <print>
 
-// Supplied to the machine at construction. Before the window exists the BIOS is
-// already probing the ports, so report an idle controller. The worker reads the
-// snapshot the main thread publishes; it never touches SDL input state.
-struct HostInput {
-    Frontend* frontend = nullptr;
-    SpuAudioSink sink{};
+// The windowed application is a small state machine over one window:
+//
+//   Launcher --boot--> Running <--resume-- Paused
+//      ^                 |  \----pause----^
+//      |                 |
+//      +--return/reset/+--replace media--+
+//
+// The main thread owns the window, the shell, and the Launch; the worker only
+// exists while a machine runs. Pause and every media change join the worker
+// first, so the threads still share nothing but frames, input, and lifecycle.
+
+enum class MediaKind {
+    Bios,
+    Disc,
+    Executable,
+    Card0,
+    Card1,
 };
 
-static u16 host_pad_buttons(void* ctx) {
-    HostInput* input = (HostInput*)ctx;
-    if (!input || !input->frontend) {
-        return PAD_BUTTONS_RELEASED;
-    }
-    return frontend_pad_state(input->frontend);
-}
+struct App;
 
-// The windowed host: the main thread owns the window, the worker runs the
-// session against it.
-struct WindowHost {
-    Frontend* frontend = nullptr;
-    SessionConfig* config = nullptr;
-    SessionResult result{};
+struct DialogTarget {
+    App* app;
+    MediaKind kind;
 };
 
-static bool window_should_continue(void* ctx) {
-    WindowHost* host = (WindowHost*)ctx;
-    return frontend_running(host->frontend);
+// What a worker needs besides its SessionConfig: the frontend it publishes to.
+struct App {
+    Arena* arena;
+    Frontend* frontend;
+    Ui* ui;
+    Options options;
+    Options saved_options; // what psx.ini holds, without argv overrides
+    int exit_code;
+
+    Launch launch;
+    LaunchHost launch_host;
+    SpuAudioSink sink;
+    SessionConfig session;
+    HostFrontend host;
+
+    AppState state;
+    UiMedia media;
+    UiCommand commands;
+    RecentMedia recent;
+    Str settings_path;
+    bool settings_dirty;
+    bool settings_failed;
+    u64 settings_saved_ns;
+    DialogTarget dialogs[5];
+    bool dialog_pending;
+    SessionResult result;
+    bool quit;
+    bool audio_stats;
+    u64 emulation_start;
+};
+
+static void app_status(App* app, Str message) {
+    app->media.status = str_clone(app->arena, message);
 }
 
-static u64 window_now_ns(void*) { return frontend_now_ns(); }
+static bool path_ends_with_fold(Str path, char const* extension);
 
-static void window_pace(void*, u64 deadline_ns) { frontend_pace(deadline_ns); }
+static u16 app_pad_input(void* ctx) { return frontend_pad_state(((App*)ctx)->frontend); }
 
-static u32 window_audio_wanted(void* ctx) {
-    WindowHost* host = (WindowHost*)ctx;
-    return frontend_audio_wanted(host->frontend);
+static bool app_should_continue(void* ctx) {
+    return frontend_running(((App*)ctx)->frontend);
 }
 
-static void window_after_field(void* ctx) {
-    WindowHost* host = (WindowHost*)ctx;
-    frontend_capture(host->frontend);
-}
+static u64 app_now_ns(void*) { return frontend_now_ns(); }
 
-static int window_worker(void* data) {
-    WindowHost* host = (WindowHost*)data;
-    host->result = session_run(*host->config);
-    if (!host->result.ok) {
-        frontend_fail(host->frontend);
+static void app_pace(void*, u64 deadline_ns) { frontend_pace(deadline_ns); }
+
+static u32 app_audio_wanted(void* ctx) { return frontend_audio_wanted(((App*)ctx)->frontend); }
+
+static void app_after_field(void* ctx) { frontend_capture(((App*)ctx)->frontend); }
+
+static int app_worker(void* data) {
+    App* app = (App*)data;
+    app->result = session_run(app->session);
+    if (!app->result.ok) {
+        frontend_fail(app->frontend);
         return 1;
     }
     return 0;
 }
 
+// Stops the worker and the audio device, then releases the machine. Used by
+// every transition out of a running session.
+static void app_stop_session(App* app) {
+    frontend_stop_worker(app->frontend);
+    frontend_audio_pause(app->frontend);
+}
+
+static bool app_start_session(App* app) {
+    app->session = SessionConfig{};
+    app->session.machine = app->launch.machine;
+    app->session.debug = app->launch.debug;
+    app->session.exe_data = app->launch.exe_data;
+    app->session.sideload_pending = app->launch.sideload_pending;
+    app->session.precise = app->options.precise;
+    app->session.break_at_entry = app->options.break_at_entry;
+    app->session.tag_dump_path = app->options.tag_dump;
+    app->session.tag_dump_field = app->options.trace_field;
+    app->session.host = app->host;
+
+    frontend_audio_resume(app->frontend);
+    if (!frontend_start_worker(app->frontend, app_worker, app)) {
+        app_status(app, "could not start the emulation worker");
+        return false;
+    }
+    app->state = AppState::Running;
+    return true;
+}
+
+static void app_release_launch(App* app) {
+    frontend_set_gpu(app->frontend, nullptr);
+    frontend_set_title(app->frontend, Str{});
+    frontend_clear_content(app->frontend);
+    if (app->launch.persistent) {
+        launch_finish(&app->launch);
+    }
+}
+
+// Starts (or restarts) the selected media from power-on.
+static bool app_boot(App* app) {
+    if (app->state != AppState::Launcher) {
+        app_stop_session(app);
+    }
+    app_release_launch(app);
+    app->media.status = {};
+
+    Options options = app->options;
+    options.bios = app->media.bios;
+    options.cd = app->media.disc;
+    options.exe = app->media.exe;
+
+    if (options.bios.len == 0) {
+        app_status(app, "a BIOS image is required");
+        app->state = AppState::Launcher;
+        return false;
+    }
+    if (options.cd.len == 0 && options.exe.len == 0) {
+        app_status(app, "choose a disc image or a PS-EXE");
+        app->state = AppState::Launcher;
+        return false;
+    }
+
+    if (!launch_prepare(options, app->launch_host, &app->launch)) {
+        app_status(app, app->launch.error);
+        app->state = AppState::Launcher;
+        return false;
+    }
+
+    frontend_set_gpu(app->frontend, &app->launch.machine->gpu);
+    frontend_set_title(app->frontend, app->launch.title);
+    machine_set_spu_clock(app->launch.machine,
+                          app->sink.queued ? SpuClock::Host : SpuClock::Cycle);
+
+    // Remember what actually booted, newest first.
+    Str started = options.exe.len > 0 ? options.exe : options.cd;
+    if (started.len > 0) {
+        settings_recent_add(app->arena, &app->recent, started);
+        app->settings_dirty = true;
+    }
+
+    if (!app_start_session(app)) {
+        app_release_launch(app);
+        app->state = AppState::Launcher;
+        return false;
+    }
+    return true;
+}
+
+static void app_pause(App* app) {
+    app_stop_session(app);
+    app->state = AppState::Paused;
+}
+
+static void app_resume(App* app) {
+    if (!app->launch.machine) {
+        app->state = AppState::Launcher;
+        return;
+    }
+    if (!app_start_session(app)) {
+        app->state = AppState::Paused;
+    }
+}
+
+static void app_reset(App* app) {
+    if (!app->launch.machine) {
+        return;
+    }
+    frontend_stop_worker(app->frontend);
+    machine_reset(app->launch.machine);
+    if (!app_start_session(app)) {
+        app->state = AppState::Paused;
+    }
+}
+
+static void app_return_to_launcher(App* app) {
+    app_stop_session(app);
+    app_release_launch(app);
+    app->state = AppState::Launcher;
+}
+
+static void app_set_media(App* app, MediaKind kind, Str path) {
+    Str stored = str_clone(app->arena, path);
+    switch (kind) {
+        case MediaKind::Bios:
+            app->media.bios = stored;
+            app->saved_options.bios = stored;
+            app->settings_dirty = true;
+            break;
+        case MediaKind::Disc:
+            app->media.disc = stored;
+            // One medium at a time: an executable left over from an earlier
+            // choice would otherwise win the boot over the new disc.
+            app->media.exe = {};
+            app->saved_options.cd = stored;
+            app->saved_options.exe = {};
+            app->settings_dirty = true;
+            break;
+        case MediaKind::Executable:
+            app->media.exe = stored;
+            app->media.disc = {};
+            app->saved_options.exe = stored;
+            app->saved_options.cd = {};
+            app->settings_dirty = true;
+            break;
+        case MediaKind::Card0:
+            app->options.card0 = stored;
+            app->saved_options.card0 = stored;
+            app->settings_dirty = true;
+            return;
+        case MediaKind::Card1:
+            app->options.card1 = stored;
+            app->saved_options.card1 = stored;
+            app->settings_dirty = true;
+            return;
+    }
+    app->media.status = {};
+
+    // A medium chosen while a game runs replaces it, exactly like Open Disc.
+    if (app->state != AppState::Launcher) {
+        app_boot(app);
+    }
+}
+
+static void app_dialog_file(void* ctx, Str path) {
+    DialogTarget* target = (DialogTarget*)ctx;
+    target->app->dialog_pending = false;
+    if (path.len > 0) {
+        app_set_media(target->app, target->kind, path);
+    }
+}
+
+// A dropped file is routed by kind. A 512 KiB .bin is a BIOS; any other .bin is
+// a raw disc image. Anything else is reported and ignored.
+static void app_dropped_file(void* ctx, Str path) {
+    App* app = (App*)ctx;
+    if (app->dialog_pending || path.len == 0) {
+        return;
+    }
+    if (path_ends_with_fold(path, "cue") || path_ends_with_fold(path, "iso")) {
+        app_set_media(app, MediaKind::Disc, path);
+        return;
+    }
+    if (path_ends_with_fold(path, "exe")) {
+        app_set_media(app, MediaKind::Executable, path);
+        return;
+    }
+    if (path_ends_with_fold(path, "bin")) {
+        u64 size = 0;
+        bool bios = os_file_size(path, &size) && size == (u64)BUS_BIOS_SIZE;
+        app_set_media(app, bios ? MediaKind::Bios : MediaKind::Disc, path);
+        return;
+    }
+    app_status(app, str_concat(app->arena, str_from_cstr("unsupported file: "), path));
+}
+
+static void app_open_dialog(App* app, MediaKind kind) {
+    // One host dialog at a time; a second Select click while one is open is
+    // ignored instead of stacking dialogs.
+    if (app->dialog_pending) {
+        return;
+    }
+    app->dialog_pending = true;
+    switch (kind) {
+        case MediaKind::Bios: {
+            static FrontendFileFilter const filters[] = {{"BIOS image", "bin"}};
+            frontend_open_file_dialog(app->frontend, filters, 1, app_dialog_file,
+                                      &app->dialogs[(iz)kind]);
+            break;
+        }
+        case MediaKind::Disc: {
+            static FrontendFileFilter const filters[] = {
+                {"Disc images", "cue;iso;bin"},
+                {"All files", "*"},
+            };
+            frontend_open_file_dialog(app->frontend, filters, 2, app_dialog_file,
+                                      &app->dialogs[(iz)kind]);
+            break;
+        }
+        case MediaKind::Executable: {
+            static FrontendFileFilter const filters[] = {{"PS-EXE", "exe"}};
+            frontend_open_file_dialog(app->frontend, filters, 1, app_dialog_file,
+                                      &app->dialogs[(iz)kind]);
+            break;
+        }
+        case MediaKind::Card0:
+        case MediaKind::Card1: {
+            static FrontendFileFilter const filters[] = {
+                {"Memory card", "mcd;mcr;bin"},
+                {"All files", "*"},
+            };
+            frontend_open_file_dialog(app->frontend, filters, 2, app_dialog_file,
+                                      &app->dialogs[(iz)kind]);
+            break;
+        }
+    }
+}
+
+// Presentation settings take effect on the running window. Boot-time settings
+// are only stored here; the next boot reads them from Options.
+static void app_apply_live_settings(App* app) {
+    frontend_set_scale(app->frontend, app->options.scale);
+    frontend_set_fullscreen(app->frontend, app->options.fullscreen);
+    frontend_set_volume(app->frontend, app->options.no_audio ? 0 : app->options.volume);
+    frontend_stats_enable(app->frontend, app->options.stats);
+    if (app->launch.machine) {
+        // The rasterizer reads this on the worker; publish it atomically.
+        std::atomic_ref<bool>(app->launch.machine->gpu.filter_bilinear)
+            .store(app->options.bilinear_filter, std::memory_order_relaxed);
+    }
+}
+
+// Copies the settings the menus can edit into the snapshot that psx.ini
+// stores, so a one-off command-line flag is not written back as the new
+// default.
+static void app_sync_saved_options(App* app) {
+    Options& to = app->saved_options;
+    Options const& from = app->options;
+    to.scale = from.scale;
+    to.fullscreen = from.fullscreen;
+    to.bilinear_filter = from.bilinear_filter;
+    to.stats = from.stats;
+    to.no_audio = from.no_audio;
+    to.volume = from.volume;
+    to.region = from.region;
+    to.region_set = from.region_set;
+    to.jit = from.jit;
+    to.fastmem = from.fastmem;
+    to.no_cache = from.no_cache;
+    to.card0 = from.card0;
+    to.card1 = from.card1;
+}
+
+static void app_save_settings(App* app) {
+    Str error;
+    if (!settings_save(app->arena, app->settings_path, app->saved_options, app->recent, &error)) {
+        if (!app->settings_failed) {
+            app->settings_failed = true;
+            app_status(app, error);
+        }
+        app->settings_dirty = false;
+        return;
+    }
+    app->settings_dirty = false;
+    app->settings_saved_ns = frontend_now_ns();
+}
+
+static bool path_ends_with_fold(Str path, char const* extension) {
+    Str suffix = str_from_cstr(extension);
+    if (path.len < suffix.len) {
+        return false;
+    }
+    return str_equal_fold(str_take_tail(path, suffix.len), suffix);
+}
+
+static void app_apply_commands(App* app) {
+    UiCommand command = app->commands;
+    app->commands = {};
+
+    if (command.open_bios) {
+        app_open_dialog(app, MediaKind::Bios);
+    }
+    if (command.open_disc) {
+        app_open_dialog(app, MediaKind::Disc);
+    }
+    if (command.open_exe) {
+        app_open_dialog(app, MediaKind::Executable);
+    }
+    if (command.open_card0) {
+        app_open_dialog(app, MediaKind::Card0);
+    }
+    if (command.open_card1) {
+        app_open_dialog(app, MediaKind::Card1);
+    }
+    if (command.open_recent >= 0 && (u32)command.open_recent < app->recent.count) {
+        Str path = app->recent.paths[command.open_recent];
+        app_set_media(app, path_ends_with_fold(path, "exe") ? MediaKind::Executable : MediaKind::Disc,
+                      path);
+    }
+    if (command.settings_changed) {
+        app_apply_live_settings(app);
+        app_sync_saved_options(app);
+        app->settings_dirty = true;
+    }
+    if (command.pause && app->state == AppState::Running) {
+        app_pause(app);
+    }
+    if (command.resume && app->state == AppState::Paused) {
+        app_resume(app);
+    }
+    if (command.reset && app->launch.machine) {
+        app_reset(app);
+    }
+    if (command.return_to_launcher && app->state != AppState::Launcher) {
+        app_return_to_launcher(app);
+    }
+    if (command.boot && app->state == AppState::Launcher) {
+        app_boot(app);
+    }
+    if (command.quit) {
+        app->quit = true;
+    }
+}
+
+// Runs on the main thread between ImGui::NewFrame and ImGui::Render.
+static void window_draw_ui(void* ctx) {
+    App* app = (App*)ctx;
+    UiModel model{};
+    model.state = app->state;
+    model.media = app->media;
+    model.options = &app->options;
+    model.recent = &app->recent;
+    model.settings_locked = app->state != AppState::Launcher;
+    ui_frame(app->ui, model, &app->commands);
+}
+
+
 int main(int argc, char** argv) {
-    Options options;
+    Arena* arena = arena_create(32 << 20);
+    DEFER({ arena_destroy(arena); });
+
+    // Settings are the base layer: defaults, then psx.ini, then argv. The
+    // parser only writes the options it sees, so explicit flags win.
+    Options options{};
+    Str warnings;
+    Str settings_path = settings_default_path(arena);
+    RecentMedia recent{};
+    settings_load(arena, settings_path, &options, &recent, &warnings);
+    Options saved_options = options;
+
     int parsed = options_parse(argc, argv, FrontendKind::App, &options);
     if (parsed > 0) {
         return 0;
@@ -70,94 +476,99 @@ int main(int argc, char** argv) {
     if (parsed < 0) {
         return 1;
     }
-    if (options.bios.len == 0 && options.exe.len == 0 && options.cd.len == 0) {
-        std::println(stderr, "no BIOS, disc, or executable path provided");
+
+    App app{};
+    app.arena = arena;
+    app.options = options;
+    app.saved_options = saved_options;
+    app.recent = recent;
+    app.settings_path = settings_path;
+    app.state = AppState::Launcher;
+    app.audio_stats = options.audio_stats;
+    app.media.bios = str_clone(arena, options.bios);
+    app.media.disc = str_clone(arena, options.cd);
+    app.media.exe = str_clone(arena, options.exe);
+    app.media.status = warnings;
+
+    app.dialogs[0] = {&app, MediaKind::Bios};
+    app.dialogs[1] = {&app, MediaKind::Disc};
+    app.dialogs[2] = {&app, MediaKind::Executable};
+    app.dialogs[3] = {&app, MediaKind::Card0};
+    app.dialogs[4] = {&app, MediaKind::Card1};
+
+    app.launch_host.pad_input = app_pad_input;
+    app.launch_host.pad_input_ctx = &app;
+    app.launch_host.audio_sink = options.no_audio ? nullptr : &app.sink;
+
+    app.host.ctx = &app;
+    app.host.should_continue = app_should_continue;
+    app.host.stop_on_frame = true;
+    app.host.now_ns = app_now_ns;
+    app.host.pace = app_pace;
+    app.host.audio_wanted = app_audio_wanted;
+    app.host.after_field = app_after_field;
+    app.frontend = frontend_create(arena, options.scale, Str{}, app.launch_host.audio_sink);
+    if (!app.frontend) {
         return 1;
     }
 
-    HostInput host_input{};
-    LaunchHost launch_host{};
-    launch_host.pad_input = host_pad_buttons;
-    launch_host.pad_input_ctx = &host_input;
-    launch_host.audio_sink = &host_input.sink;
+    app.ui = ui_create(arena);
+    frontend_set_ui(app.frontend, window_draw_ui, &app);
+    frontend_set_drop_handler(app.frontend, app_dropped_file, &app);
+    frontend_audio_stats_enable(app.frontend, options.audio_stats);
+    frontend_stats_enable(app.frontend, options.stats);
+    app_apply_live_settings(&app);
+    app.emulation_start = frontend_now_ns();
 
-    Launch launch{};
-    if (!launch_prepare(options, launch_host, &launch)) {
-        launch_finish(&launch);
-        return 1;
-    }
-    DEFER({ launch_finish(&launch); });
-
-    Frontend* frontend =
-        frontend_create(launch.persistent, &launch.machine->gpu, options.scale, launch.title,
-                        options.no_audio ? nullptr : &host_input.sink);
-    if (!frontend) {
-        return 1;
-    }
-    host_input.frontend = frontend;
-    frontend_audio_stats_enable(frontend, options.audio_stats);
-    frontend_stats_enable(frontend, options.stats);
-    u64 emulation_start = frontend_now_ns();
-
-    // With a playback device the SPU follows the device's queue instead of the
-    // field loop. A --no-audio run keeps the deterministic clock.
-    machine_set_spu_clock(launch.machine,
-                          host_input.sink.queued ? SpuClock::Host : SpuClock::Cycle);
-
-    SessionConfig config{};
-    config.machine = launch.machine;
-    config.debug = launch.debug;
-    config.exe_data = launch.exe_data;
-    config.sideload_pending = launch.sideload_pending;
-    config.precise = options.precise;
-    config.break_at_entry = options.break_at_entry;
-    config.tag_dump_path = options.tag_dump;
-    config.tag_dump_field = options.trace_field;
-
-    WindowHost host{};
-    host.frontend = frontend;
-    host.config = &config;
-    config.host.ctx = &host;
-    config.host.should_continue = window_should_continue;
-    config.host.stop_on_frame = true;
-    config.host.now_ns = window_now_ns;
-    config.host.pace = window_pace;
-    config.host.audio_wanted = window_audio_wanted;
-    config.host.after_field = window_after_field;
-
-    if (!frontend_start_worker(frontend, window_worker, &host)) {
-        std::println(stderr, "could not start the emulation worker");
-        frontend_destroy(frontend);
-        host_input.frontend = nullptr;
-        return 1;
+    if (options.cd.len > 0 || options.exe.len > 0) {
+        app_boot(&app);
     }
 
-    // The main thread only pumps events and presents the newest frame. A native
-    // move loop blocks here, while the worker keeps emulating and filling the
-    // audio queue.
-    while (frontend_wait(frontend)) {
-        if (frontend_failed(frontend)) {
+    // The main thread only pumps events, presents, and services the shell; the
+    // worker emulates and fills the audio queue while the window is dragged.
+    while (!app.quit) {
+        if (!frontend_wait(app.frontend)) {
             break;
         }
-        frontend_present(frontend);
+        if (frontend_failed(app.frontend)) {
+            app_status(&app, "the emulation session failed");
+            app.exit_code = 1;
+            break;
+        }
+        frontend_present(app.frontend);
+        app_apply_commands(&app);
+
+        // Coalesce slider drags into one write every few hundred milliseconds.
+        if (app.settings_dirty &&
+            frontend_now_ns() - app.settings_saved_ns > 300'000'000ull) {
+            app_save_settings(&app);
+        }
     }
 
-    frontend_stop_worker(frontend);
-    u64 emulation_end = frontend_now_ns();
-    frontend_destroy(frontend);
-    host_input.frontend = nullptr;
 
-    if (options.audio_stats) {
-        f64 wall = (f64)(emulation_end - emulation_start) / 1'000'000'000.0;
-        f64 emulated = (f64)launch.machine->cpu.cycles_total / (f64)GPU_CPU_CLOCK_HZ;
-        f64 field_ms = (f64)gpu_field_duration_ns(&launch.machine->gpu) / 1'000'000.0;
-        bool pal = (launch.machine->gpu.status & (1u << 20)) != 0;
+    app_stop_session(&app);
+    u64 emulation_end = frontend_now_ns();
+
+    // The machine gates these numbers, so report before the launch is released.
+    if (app.audio_stats && app.launch.machine) {
+        Machine* machine = app.launch.machine;
+        f64 wall = (f64)(emulation_end - app.emulation_start) / 1'000'000'000.0;
+        f64 emulated = (f64)machine->cpu.cycles_total / (f64)GPU_CPU_CLOCK_HZ;
+        f64 field_ms = (f64)gpu_field_duration_ns(&machine->gpu) / 1'000'000.0;
+        bool pal = (machine->gpu.status & (1u << 20)) != 0;
         std::println("emulation: wall={:.2f}s emulated={:.2f}s cpu_rate={:.2f}x clock={} "
                      "video={} field_ms={:.2f} frames={} fps={:.1f}",
                      wall, emulated, wall > 0.0 ? emulated / wall : 0.0,
-                     launch.machine->spu_clock == SpuClock::Host ? "host" : "cycle",
-                     pal ? "PAL" : "NTSC", field_ms, host.result.fields,
-                     wall > 0.0 ? (f64)host.result.fields / wall : 0.0);
+                     machine->spu_clock == SpuClock::Host ? "host" : "cycle", pal ? "PAL" : "NTSC",
+                     field_ms, app.result.fields, wall > 0.0 ? (f64)app.result.fields / wall : 0.0);
     }
-    return host.result.ok ? 0 : 1;
+
+    app_release_launch(&app);
+    if (app.settings_dirty) {
+        app_save_settings(&app);
+    }
+
+    frontend_destroy(app.frontend);
+    ui_destroy(app.ui);
+    return app.exit_code;
 }

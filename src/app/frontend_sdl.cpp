@@ -1,9 +1,14 @@
 #include "frontend_sdl.h"
+#include "ui.h"
 
 #include "gpu.h"
 #include "pad.h"
 
 #include <SDL3/SDL.h>
+
+#include <imgui.h>
+#include <imgui_impl_sdl3.h>
+#include <imgui_impl_sdlrenderer3.h>
 
 #include <print>
 
@@ -15,6 +20,8 @@ struct Frontend {
     SpuAudioSink* sink;
     u32* rgba; // worker-private conversion buffer
     Gpu const* gpu;
+    Arena* arena; // owns the title and the conversion buffers
+    bool has_content;
     u32 output_width;
     u32 output_height;
 
@@ -29,6 +36,14 @@ struct Frontend {
 
     // Controller state sampled on the main thread and read by the worker.
     SDL_AtomicInt pad_buttons;
+
+    // Shell overlay. `ui_draw` runs on the main thread once per presented
+    // frame, outside the game's logical presentation.
+    bool imgui;
+    void (*ui_draw)(void* ctx);
+    void* ui_ctx;
+    void (*on_drop)(void* ctx, Str path);
+    void* drop_ctx;
 
     // Worker lifecycle.
     SDL_Thread* worker;
@@ -174,6 +189,126 @@ void frontend_stats_enable(Frontend* frontend, bool enabled) {
     }
 }
 
+void frontend_set_ui(Frontend* frontend, void (*draw)(void* ctx), void* ctx) {
+    if (!frontend) {
+        return;
+    }
+    frontend->ui_draw = draw;
+    frontend->ui_ctx = ctx;
+}
+
+void frontend_set_drop_handler(Frontend* frontend, void (*on_drop)(void*, Str path), void* ctx) {
+    if (!frontend) {
+        return;
+    }
+    frontend->on_drop = on_drop;
+    frontend->drop_ctx = ctx;
+}
+
+// While a session is paused the device stops consuming, so the queued cushion
+// survives the pause instead of draining into an underrun.
+void frontend_audio_pause(Frontend* frontend) {
+    if (frontend && frontend->audio) {
+        SDL_PauseAudioStreamDevice(frontend->audio);
+    }
+}
+
+void frontend_audio_resume(Frontend* frontend) {
+    if (frontend && frontend->audio) {
+        (void)SDL_ResumeAudioStreamDevice(frontend->audio);
+    }
+}
+
+void frontend_clear_content(Frontend* frontend) {
+    if (frontend) {
+        frontend->has_content = false;
+    }
+}
+
+void frontend_set_scale(Frontend* frontend, u32 scale) {
+    if (!frontend) {
+        return;
+    }
+    if (scale == 0) {
+        SDL_Rect bounds{};
+        scale = 1;
+        if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &bounds)) {
+            u32 fit_x = (u32)bounds.w / frontend->output_width;
+            u32 fit_y = (u32)bounds.h / frontend->output_height;
+            u32 fit = fit_x < fit_y ? fit_x : fit_y;
+            if (fit > 0) {
+                scale = fit;
+            }
+        }
+    }
+    SDL_SetWindowSize(frontend->window, (int)(frontend->output_width * scale),
+                      (int)(frontend->output_height * scale));
+}
+
+void frontend_set_fullscreen(Frontend* frontend, bool enabled) {
+    if (frontend) {
+        (void)SDL_SetWindowFullscreen(frontend->window, enabled);
+    }
+}
+
+void frontend_set_volume(Frontend* frontend, u32 volume) {
+    if (!frontend || !frontend->audio) {
+        return;
+    }
+    f32 gain = volume > 100 ? 1.0f : (f32)volume / 100.0f;
+    (void)SDL_SetAudioStreamGain(frontend->audio, gain);
+}
+
+struct DialogRequest {
+    void (*on_file)(void*, Str path);
+    void* ctx;
+};
+
+static void SDLCALL dialog_trampoline(void* userdata, char const* const* files, int) {
+    DialogRequest* request = (DialogRequest*)userdata;
+    if (!request || !request->on_file) {
+        return;
+    }
+    if (!files) {
+        // SDL reports a failed dialog (no portal, no COM, and so on) as a null
+        // list, and cancel as an empty list. The caller is told either way so it
+        // can clear its pending state.
+        std::println(stderr, "file dialog failed: {}", SDL_GetError());
+        request->on_file(request->ctx, Str{});
+        return;
+    }
+    if (!files[0]) {
+        request->on_file(request->ctx, Str{});
+        return;
+    }
+    request->on_file(request->ctx, str_from_cstr(files[0]));
+}
+
+void frontend_open_file_dialog(Frontend* frontend, FrontendFileFilter const* filters,
+                               u32 filter_count, void (*on_file)(void*, Str path), void* ctx) {
+    if (!frontend || !on_file) {
+        return;
+    }
+
+    SDL_DialogFileFilter* sdl_filters = nullptr;
+    if (filter_count > 0) {
+        sdl_filters = push_array(frontend->arena, SDL_DialogFileFilter, (iz)filter_count);
+        for (u32 i = 0; i < filter_count; i++) {
+            sdl_filters[i].name = filters[i].name;
+            sdl_filters[i].pattern = filters[i].pattern;
+        }
+    }
+
+    // The request outlives this call because the dialog completes from the
+    // event loop. One small allocation per dialog from the frontend arena.
+    DialogRequest* request = push_struct(frontend->arena, DialogRequest);
+    request->on_file = on_file;
+    request->ctx = ctx;
+
+    SDL_ShowOpenFileDialog(dialog_trampoline, request, frontend->window, sdl_filters,
+                           (int)filter_count, nullptr, false);
+}
+
 static void frontend_audio_open(Frontend* frontend, SpuAudioSink* sink) {
     SDL_AudioSpec spec{};
     spec.format = SDL_AUDIO_S16;
@@ -211,7 +346,6 @@ static void frontend_audio_open(Frontend* frontend, SpuAudioSink* sink) {
         frontend->audio = nullptr;
         return;
     }
-
     frontend->audio_driver = SDL_GetCurrentAudioDriver();
     SDL_AudioSpec device_spec{};
     frontend->audio_device_rate = SDL_GetAudioStreamFormat(frontend->audio, nullptr, &device_spec)
@@ -257,25 +391,64 @@ static void display_output_size(u32 frame_width, u32 frame_height, u32* width, u
     *height = out_width * 3 / 4;
 }
 
-Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, Str title, SpuAudioSink* sink) {
+// Dear ImGui is initialized against the renderer so the shell can draw in
+// window coordinates. The game picture keeps its own integer-scaled pass.
+
+static bool frontend_ui_init(Frontend* frontend) {
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ui_apply_style();
+
+    ImGuiIO& io = ImGui::GetIO();
+    // psx.ini is the application's file; ImGui must not create one of its own.
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+
+    // SDL3 reports a per-monitor scale; the shell scales its fonts and style.
+    ui_load_fonts(frontend->arena, SDL_GetWindowDisplayScale(frontend->window));
+    if (!ImGui_ImplSDL3_InitForSDLRenderer(frontend->window, frontend->renderer)) {
+        std::println(stderr, "ImGui_ImplSDL3_InitForSDLRenderer failed: {}", SDL_GetError());
+        ImGui::DestroyContext();
+        return false;
+    }
+    if (!ImGui_ImplSDLRenderer3_Init(frontend->renderer)) {
+        std::println(stderr, "ImGui_ImplSDLRenderer3_Init failed: {}", SDL_GetError());
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+        return false;
+    }
+    frontend->imgui = true;
+    return true;
+}
+
+static void frontend_ui_shutdown(Frontend* frontend) {
+    if (!frontend->imgui) {
+        return;
+    }
+    ImGui_ImplSDLRenderer3_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+    frontend->imgui = false;
+}
+
+Frontend* frontend_create(Arena* arena, u32 scale, Str title, SpuAudioSink* sink) {
     CHECK(arena);
-    CHECK(gpu);
 
     Str window_title =
         title.len > 0 ? str_concat(arena, str_from_cstr("psx | "), title) : str_from_cstr("psx");
     char* window_title_c = str_to_cstr(arena, window_title);
 
     Frontend* frontend = push_struct(arena, Frontend);
-    frontend->gpu = gpu;
+    frontend->arena = arena;
     frontend->base_title = window_title;
     SDL_SetAtomicInt(&frontend->stats_frames, 0);
     frontend->rgba = push_array(arena, u32, GPU_VRAM_PIXELS);
     frontend->frame = push_array(arena, u32, GPU_VRAM_PIXELS);
     SDL_SetAtomicInt(&frontend->pad_buttons, (int)PAD_BUTTONS_RELEASED);
 
-    GpuDisplayArea area = gpu_display_area(gpu);
-    display_output_size(area.width, area.height, &frontend->output_width, &frontend->output_height);
-
+    // Before a machine exists the shell is sized against the default 320x240
+    // base image; the first published frame adopts the real display area.
+    display_output_size(320, 240, &frontend->output_width, &frontend->output_height);
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
         std::println(stderr, "SDL_Init failed: {}", SDL_GetError());
         return nullptr;
@@ -309,7 +482,6 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, Str title, Sp
         std::println(stderr, "SDL_CreateWindowAndRenderer failed: {}", SDL_GetError());
         return nullptr;
     }
-
     (void)SDL_SetRenderVSync(frontend->renderer, 1);
 
     // Present at whole-number multiples of the base image and letterbox the
@@ -322,10 +494,14 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, Str title, Sp
         return nullptr;
     }
     // Below one whole multiple there is no integer factor, so the window floor
-    // is the base image itself.
+    // is the base image itself. Before a machine exists that is the default
+    // 320x240, which keeps a default-scale launcher at 1x.
     SDL_SetWindowMinimumSize(frontend->window, (int)frontend->output_width,
                              (int)frontend->output_height);
 
+    if (!frontend_ui_init(frontend)) {
+        return nullptr;
+    }
     frontend->texture =
         SDL_CreateTexture(frontend->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
                           GPU_VRAM_WIDTH, GPU_VRAM_HEIGHT);
@@ -334,13 +510,11 @@ Frontend* frontend_create(Arena* arena, Gpu const* gpu, u32 scale, Str title, Sp
         return nullptr;
     }
     SDL_SetTextureScaleMode(frontend->texture, SDL_SCALEMODE_NEAREST);
-
     frontend->frame_mutex = SDL_CreateMutex();
     if (!frontend->frame_mutex) {
         std::println(stderr, "SDL_CreateMutex failed: {}", SDL_GetError());
         return nullptr;
     }
-
     if (sink) {
         frontend_audio_open(frontend, sink);
     }
@@ -355,13 +529,14 @@ void frontend_destroy(Frontend* frontend) {
     }
     frontend_stop_worker(frontend);
     frontend_audio_close(frontend);
+    frontend_ui_shutdown(frontend);
     if (frontend->frame_mutex) {
         SDL_DestroyMutex(frontend->frame_mutex);
         frontend->frame_mutex = nullptr;
     }
     if (frontend->texture) {
         SDL_DestroyTexture(frontend->texture);
-        frontend->texture = nullptr;
+    frontend->texture = nullptr;
     }
     if (frontend->renderer) {
         SDL_DestroyRenderer(frontend->renderer);
@@ -380,6 +555,12 @@ bool frontend_wait(Frontend* frontend) {
     SDL_Event event;
     if (SDL_WaitEventTimeout(&event, 100)) {
         for (;;) {
+            if (frontend->imgui) {
+                ImGui_ImplSDL3_ProcessEvent(&event);
+            }
+            if (event.type == SDL_EVENT_DROP_FILE && frontend->on_drop && event.drop.data) {
+                frontend->on_drop(frontend->drop_ctx, str_from_cstr(event.drop.data));
+            }
             if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 return false;
             }
@@ -401,6 +582,23 @@ u16 frontend_pad_state(Frontend* frontend) {
         return PAD_BUTTONS_RELEASED;
     }
     return (u16)SDL_GetAtomicInt(&frontend->pad_buttons);
+}
+
+void frontend_set_gpu(Frontend* frontend, Gpu const* gpu) {
+    if (frontend) {
+        frontend->gpu = gpu;
+    }
+}
+
+void frontend_set_title(Frontend* frontend, Str title) {
+    if (!frontend) {
+        return;
+    }
+    Str window_title = title.len > 0 ? str_concat(frontend->arena, str_from_cstr("psx | "), title)
+                                     : str_from_cstr("psx");
+    frontend->base_title = window_title;
+    char* text = str_to_cstr(frontend->arena, window_title);
+    SDL_SetWindowTitle(frontend->window, text);
 }
 
 void frontend_capture(Frontend* frontend) {
@@ -480,53 +678,83 @@ bool frontend_present(Frontend* frontend) {
         return false;
     }
 
-    SDL_LockMutex(frontend->frame_mutex);
-    if (!SDL_GetAtomicInt(&frontend->has_frame)) {
-        SDL_UnlockMutex(frontend->frame_mutex);
-        return false;
-    }
-    // Clear before the upload so a frame published while this one is being
-    // copied is not lost.
-    SDL_SetAtomicInt(&frontend->has_frame, 0);
+    // Upload only a newly published frame. Without one the last uploaded frame
+    // stays on the texture, so a paused or pre-boot window still presents the
+    // shell over it.
+    bool has_frame = false;
+    u32 frame_width = 0;
+    u32 frame_height = 0;
 
-    u32 frame_width = frontend->frame_width;
-    u32 frame_height = frontend->frame_height;
-    SDL_Rect lock_rect{0, 0, (int)frame_width, (int)frame_height};
-    void* pixels = nullptr;
-    int pitch = 0;
-    bool uploaded = SDL_LockTexture(frontend->texture, &lock_rect, &pixels, &pitch);
-    if (uploaded) {
+    SDL_LockMutex(frontend->frame_mutex);
+    if (SDL_GetAtomicInt(&frontend->has_frame)) {
+        // Clear before the upload so a frame published while this one is being
+        // copied is not lost.
+        SDL_SetAtomicInt(&frontend->has_frame, 0);
+        has_frame = true;
+        frame_width = frontend->frame_width;
+        frame_height = frontend->frame_height;
+
+        SDL_Rect lock_rect{0, 0, (int)frame_width, (int)frame_height};
+        void* pixels = nullptr;
+        int pitch = 0;
+        if (!SDL_LockTexture(frontend->texture, &lock_rect, &pixels, &pitch)) {
+            SDL_UnlockMutex(frontend->frame_mutex);
+            std::println(stderr, "SDL_LockTexture failed: {}", SDL_GetError());
+            return false;
+        }
         for (u32 y = 0; y < frame_height; y++) {
             u8* dst = (u8*)pixels + (iz)y * (iz)pitch;
             u32 const* src = frontend->frame + (iz)y * frame_width;
             mem_copy(dst, src, (iz)frame_width * (iz)sizeof(u32));
         }
         SDL_UnlockTexture(frontend->texture);
+        frontend->has_content = true;
     }
     SDL_UnlockMutex(frontend->frame_mutex);
 
-    if (!uploaded) {
-        std::println(stderr, "SDL_LockTexture failed: {}", SDL_GetError());
-        return false;
+    if (has_frame) {
+        u32 out_width = 0;
+        u32 out_height = 0;
+        display_output_size(frame_width, frame_height, &out_width, &out_height);
+        if (out_width != frontend->output_width || out_height != frontend->output_height) {
+            frontend->output_width = out_width;
+            frontend->output_height = out_height;
+            // The base image changed. Keep the integer factor and the letterbox
+            // in step and leave the window exactly where the user put it.
+            (void)SDL_SetRenderLogicalPresentation(frontend->renderer, (int)out_width,
+                                                   (int)out_height,
+                                                   SDL_LOGICAL_PRESENTATION_INTEGER_SCALE);
+            SDL_SetWindowMinimumSize(frontend->window, (int)out_width, (int)out_height);
+        }
     }
 
-    u32 out_width = 0;
-    u32 out_height = 0;
-    display_output_size(frame_width, frame_height, &out_width, &out_height);
-    if (out_width != frontend->output_width || out_height != frontend->output_height) {
-        frontend->output_width = out_width;
-        frontend->output_height = out_height;
-        // The base image changed. Keep the integer factor and the letterbox in
-        // step and leave the window exactly where the user put it.
-        (void)SDL_SetRenderLogicalPresentation(frontend->renderer, (int)out_width, (int)out_height,
-                                               SDL_LOGICAL_PRESENTATION_INTEGER_SCALE);
-        SDL_SetWindowMinimumSize(frontend->window, (int)out_width, (int)out_height);
-    }
-
-    SDL_FRect src_rect{0.0f, 0.0f, (float)frame_width, (float)frame_height};
     SDL_SetRenderDrawColor(frontend->renderer, 0, 0, 0, 255);
     SDL_RenderClear(frontend->renderer);
-    SDL_RenderTexture(frontend->renderer, frontend->texture, &src_rect, nullptr);
+    if (frontend->has_content) {
+        SDL_FRect src_rect{0.0f, 0.0f, (float)frontend->frame_width,
+                           (float)frontend->frame_height};
+        SDL_RenderTexture(frontend->renderer, frontend->texture, &src_rect, nullptr);
+    }
+
+    if (frontend->imgui) {
+        // The shell is laid out in window coordinates, so the integer-scaled
+        // logical presentation is suspended for its pass and restored for the
+        // next game frame.
+        (void)SDL_SetRenderLogicalPresentation(frontend->renderer, 0, 0,
+                                               SDL_LOGICAL_PRESENTATION_DISABLED);
+        ImGui_ImplSDLRenderer3_NewFrame();
+        ImGui_ImplSDL3_NewFrame();
+        ImGui::NewFrame();
+        if (frontend->ui_draw) {
+            frontend->ui_draw(frontend->ui_ctx);
+        }
+        ImGui::Render();
+        ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), frontend->renderer);
+        (void)SDL_SetRenderLogicalPresentation(frontend->renderer, (int)frontend->output_width,
+                                               (int)frontend->output_height,
+                                               SDL_LOGICAL_PRESENTATION_INTEGER_SCALE);
+    }
+
     SDL_RenderPresent(frontend->renderer);
     frontend_stats_tick(frontend);
     return true;
@@ -536,6 +764,12 @@ u64 frontend_now_ns() { return (u64)SDL_GetTicksNS(); }
 
 u16 frontend_pad_buttons(Frontend* frontend) {
     CHECK(frontend);
+
+    // While the shell wants the keyboard (a menu open, a path being typed) the
+    // pad reads as released, so arrow keys do not also drive the game.
+    if (frontend->imgui && ImGui::GetIO().WantCaptureKeyboard) {
+        return PAD_BUTTONS_RELEASED;
+    }
 
     // SDL_PumpEvents runs inside frontend_wait, so this is the state from the
     // most recent event pump. The core samples it once per controller poll.

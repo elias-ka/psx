@@ -28,6 +28,10 @@ struct Launch {
     Str exe_data;
     Str title;
     bool sideload_pending = false;
+
+    // First failure message, owned by `persistent`. Empty on success. The
+    // windowed shell shows it; the CLI has already printed it to stderr.
+    Str error;
 };
 
 // Loads the BIOS, disc, and EXE, builds the machine, starts the debug server,

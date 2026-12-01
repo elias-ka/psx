@@ -140,6 +140,8 @@ add_library(psx_host STATIC
     "platform/options.cpp"
     "platform/session.h"
     "platform/session.cpp"
+    "platform/settings.h"
+    "platform/settings.cpp"
     "platform/rsp.h"
     "platform/rsp.cpp"
     "platform/stb_image_write_impl.cpp"
@@ -181,20 +183,32 @@ if(PSX_DEBUG_PYTHON AND PSX_DEBUG_CLANGXX)
     )
 endif()
 
-add_executable(psx
+add_executable(psx_cli
     "cli/main.cpp"
 )
-target_link_libraries(psx PRIVATE psx_host)
-psx_set_compile_options(psx)
+target_link_libraries(psx_cli PRIVATE psx_host)
+psx_set_compile_options(psx_cli)
 
 if(PSX_BUILD_SDL)
-    add_executable(psx_sdl
+    add_executable(psx
         "app/main.cpp"
         "app/frontend_sdl.h"
         "app/frontend_sdl.cpp"
+        "app/ui.h"
+        "app/ui.cpp"
     )
-    target_link_libraries(psx_sdl PRIVATE psx_host SDL3::SDL3)
-    psx_set_compile_options(psx_sdl)
+    target_link_libraries(psx PRIVATE psx_host SDL3::SDL3 imgui)
+    psx_set_compile_options(psx)
+
+    # The shell font travels with the binary so the interface looks the same on
+    # every machine. See externals/fonts/OFL.txt.
+    add_custom_command(TARGET psx POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:psx>/fonts"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_SOURCE_DIR}/externals/fonts/Inter-Regular.ttf"
+                "$<TARGET_FILE_DIR:psx>/fonts/Inter-Regular.ttf"
+        COMMENT "Copying the shell font"
+    )
 endif()
 
 add_executable(psx_dbg
@@ -216,11 +230,11 @@ if(BUILD_TESTING)
     add_test(NAME psx_cli_budget_negative COMMAND psx_test_cpu --budget -1)
     add_test(NAME psx_cli_manifest_missing COMMAND psx_test_cpu --manifest)
     add_test(NAME psx_cli_unknown COMMAND psx_test_cpu --bogus)
-    add_test(NAME psx_cli_help COMMAND psx --help)
-    add_test(NAME psx_cli_rejects_window_option COMMAND psx --scale 2)
+    add_test(NAME psx_cli_help COMMAND psx_cli --help)
+    add_test(NAME psx_cli_rejects_window_option COMMAND psx_cli --scale 2)
     if(PSX_BUILD_SDL)
-        add_test(NAME psx_app_scale_range COMMAND psx_sdl --scale 9)
-        add_test(NAME psx_app_help COMMAND psx_sdl --help)
+        add_test(NAME psx_app_scale_range COMMAND psx --scale 9)
+        add_test(NAME psx_app_help COMMAND psx --help)
         set_tests_properties(psx_app_scale_range PROPERTIES WILL_FAIL TRUE)
     endif()
     set_tests_properties(psx_cli_budget_trailing psx_cli_budget_negative
@@ -340,8 +354,8 @@ endif()
 foreach(psx_target
         psx_host
         psx_testing
+        psx_cli
         psx
-        psx_sdl
         psx_dbg
         psx_test
         psx_test_cpu

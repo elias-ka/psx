@@ -76,3 +76,13 @@ freely, subject to the following restrictions:
 2. Altered source versions must be plainly marked as such, and must not be
    misrepresented as being the original software.
 3. This notice may not be removed or altered from any source distribution.
+
+## Inter
+
+<https://github.com/rsms/inter>
+
+Copyright (c) 2016 The Inter Project Authors
+
+SIL Open Font License, Version 1.1. The full licence text is
+`externals/fonts/OFL.txt`; the shell font itself is
+`externals/fonts/Inter-Regular.ttf`.

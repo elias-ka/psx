@@ -502,6 +502,17 @@ inline char* str_to_cstr(Arena* a, Str s) {
 [[nodiscard]] bool file_write(Str path, u8 const* data, iz size);
 [[nodiscard]] bool file_exists(Str path);
 
+// Directory that contains this executable, cloned into `arena`. Used for the
+// settings file that lives beside the binary.
+[[nodiscard]] bool os_executable_dir(Arena* arena, Str* out);
+
+// Moves `from` over `to` in one step, creating `to` when it does not exist.
+// Used for atomic settings writes.
+[[nodiscard]] bool os_file_replace(Str from, Str to);
+
+// Size of a file in bytes.
+[[nodiscard]] bool os_file_size(Str path, u64* out);
+
 // Read-only file mapping for large media such as disc images. The mapping is
 // not arena memory and must be released with file_unmap.
 struct FileMap {

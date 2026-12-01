@@ -5,6 +5,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <cstdio>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
@@ -382,3 +383,70 @@ void os_socket_close(OsSocket socket_handle) {
         closesocket((SOCKET)socket_handle);
     }
 }
+
+// Settings live beside the executable, so the host needs its own directory.
+bool os_executable_dir(Arena* arena, Str* out) {
+    wchar_t buffer[4096];
+    DWORD written = GetModuleFileNameW(nullptr, buffer, (DWORD)(sizeof(buffer) / sizeof(buffer[0])));
+    if (written == 0 || written >= sizeof(buffer) / sizeof(buffer[0])) {
+        return false;
+    }
+    wchar_t* slash = wcsrchr(buffer, L'\\');
+    if (!slash) {
+        return false;
+    }
+    *slash = L'\0';
+
+    int bytes = WideCharToMultiByte(CP_UTF8, 0, buffer, -1, nullptr, 0, nullptr, nullptr);
+    if (bytes <= 0) {
+        return false;
+    }
+    char* text = push_array(arena, char, (iz)bytes);
+    if (!WideCharToMultiByte(CP_UTF8, 0, buffer, -1, text, bytes, nullptr, nullptr)) {
+        return false;
+    }
+    out->data = text;
+    out->len = (iz)bytes - 1;
+    return true;
+}
+
+static bool win32_wide_path(Str path, wchar_t* out, iz capacity) {
+    if (path.len <= 0 || capacity <= 0) {
+        return false;
+    }
+    int written =
+        MultiByteToWideChar(CP_UTF8, 0, path.data, (int)path.len, out, (int)capacity - 1);
+    if (written <= 0) {
+        return false;
+    }
+    out[written] = L'\0';
+    return true;
+}
+
+bool os_file_replace(Str from, Str to) {
+    wchar_t wide_from[4096];
+    wchar_t wide_to[4096];
+    if (!win32_wide_path(from, wide_from, 4096) || !win32_wide_path(to, wide_to, 4096)) {
+        return false;
+    }
+    return MoveFileExW(wide_from, wide_to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+}
+
+bool os_file_size(Str path, u64* out) {
+    wchar_t wide[4096];
+    if (!out || !win32_wide_path(path, wide, 4096)) {
+        return false;
+    }
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    if (!GetFileAttributesExW(wide, GetFileExInfoStandard, &data)) {
+        return false;
+    }
+    if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return false;
+    }
+    *out = ((u64)data.nFileSizeHigh << 32) | (u64)data.nFileSizeLow;
+    return true;
+}
+
+
+

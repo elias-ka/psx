@@ -3,6 +3,7 @@
 #include "guest_window.h"
 
 #include <arpa/inet.h>
+#include <cstdio>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/mman.h>
@@ -325,3 +326,64 @@ void os_socket_close(OsSocket socket_handle) {
         close((int)socket_handle);
     }
 }
+
+// Settings live beside the executable, so the host needs its own directory.
+bool os_executable_dir(Arena* arena, Str* out) {
+#if defined(__linux__)
+    char buffer[4096];
+    ssize_t written = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
+    if (written <= 0) {
+        return false;
+    }
+    buffer[written] = '\0';
+    char* slash = strrchr(buffer, '/');
+    if (!slash) {
+        return false;
+    }
+    *slash = '\0';
+
+    iz len = (iz)strlen(buffer);
+    char* text = push_array(arena, char, len + 1);
+    mem_copy(text, buffer, len + 1);
+    out->data = text;
+    out->len = len;
+    return true;
+#else
+    (void)arena;
+    (void)out;
+    return false;
+#endif
+}
+
+static bool posix_path(Str path, char* out, iz capacity) {
+    if (path.len <= 0 || path.len >= capacity) {
+        return false;
+    }
+    mem_copy(out, path.data, path.len);
+    out[path.len] = '\0';
+    return true;
+}
+
+bool os_file_replace(Str from, Str to) {
+    char from_text[4096];
+    char to_text[4096];
+    if (!posix_path(from, from_text, 4096) || !posix_path(to, to_text, 4096)) {
+        return false;
+    }
+    return std::rename(from_text, to_text) == 0;
+}
+
+bool os_file_size(Str path, u64* out) {
+    char text[4096];
+    if (!out || !posix_path(path, text, 4096)) {
+        return false;
+    }
+    struct stat info;
+    if (stat(text, &info) != 0 || S_ISDIR(info.st_mode)) {
+        return false;
+    }
+    *out = (u64)info.st_size;
+    return true;
+}
+
+

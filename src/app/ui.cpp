@@ -1,0 +1,516 @@
+#include "ui.h"
+
+#include <imgui.h>
+
+struct Ui {
+    bool about_open;
+};
+
+static ImFont* ui_try_fonts(char const* const* paths, iz count, f32 size) {
+    for (iz i = 0; i < count; i++) {
+        if (!file_exists(str_from_cstr(paths[i]))) {
+            continue;
+        }
+        if (ImFont* font = ImGui::GetIO().Fonts->AddFontFromFileTTF(paths[i], size)) {
+            return font;
+        }
+    }
+    return nullptr;
+}
+
+void ui_load_fonts(Arena* arena, f32 scale) {
+    if (scale < 1.0f) {
+        scale = 1.0f;
+    }
+    ImGui::GetStyle().ScaleAllSizes(scale);
+
+    // Interface: the bundled Inter, then a system sans, then ImGui's default.
+    static char const* const ui_fallbacks[] = {
+#ifdef _WIN32
+        "C:/Windows/Fonts/segoeui.ttf",
+#else
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+#endif
+    };
+
+    ImFont* ui_font = nullptr;
+    Str directory;
+    if (arena && os_executable_dir(arena, &directory)) {
+        Str bundled = str_join(arena, directory, str_from_cstr("fonts/Inter-Regular.ttf"));
+        if (file_exists(bundled)) {
+            ui_font = ImGui::GetIO().Fonts->AddFontFromFileTTF(str_to_cstr(arena, bundled),
+                                                              16.0f * scale);
+        }
+    }
+    if (!ui_font) {
+        ui_font = ui_try_fonts(ui_fallbacks, (iz)(sizeof(ui_fallbacks) / sizeof(ui_fallbacks[0])),
+                               16.0f * scale);
+    }
+    if (!ui_font) {
+        ImFontConfig config{};
+        config.SizePixels = 13.0f * scale;
+        (void)ImGui::GetIO().Fonts->AddFontDefault(&config);
+    }
+}
+
+Ui* ui_create(Arena* arena) { return push_struct(arena, Ui); }
+
+void ui_destroy(Ui*) {}
+
+void ui_apply_style() {
+    ImGuiStyle& style = ImGui::GetStyle();
+
+    // Dark grey surfaces with a single blue accent, closer to a system panel
+    // than to ImGui's default theme.
+    ImVec4* c = style.Colors;
+    c[ImGuiCol_Text] = ImVec4(0.91f, 0.91f, 0.93f, 1.00f);
+    c[ImGuiCol_TextDisabled] = ImVec4(0.50f, 0.50f, 0.55f, 1.00f);
+    c[ImGuiCol_WindowBg] = ImVec4(0.11f, 0.11f, 0.12f, 1.00f);
+    c[ImGuiCol_ChildBg] = ImVec4(0.09f, 0.09f, 0.10f, 1.00f);
+    c[ImGuiCol_PopupBg] = ImVec4(0.14f, 0.14f, 0.15f, 0.98f);
+    c[ImGuiCol_Border] = ImVec4(0.24f, 0.24f, 0.27f, 0.85f);
+    c[ImGuiCol_BorderShadow] = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
+    c[ImGuiCol_FrameBg] = ImVec4(0.17f, 0.17f, 0.19f, 1.00f);
+    c[ImGuiCol_FrameBgHovered] = ImVec4(0.22f, 0.22f, 0.24f, 1.00f);
+    c[ImGuiCol_FrameBgActive] = ImVec4(0.26f, 0.26f, 0.29f, 1.00f);
+    c[ImGuiCol_TitleBg] = ImVec4(0.12f, 0.12f, 0.13f, 1.00f);
+    c[ImGuiCol_TitleBgActive] = ImVec4(0.14f, 0.14f, 0.16f, 1.00f);
+    c[ImGuiCol_TitleBgCollapsed] = ImVec4(0.12f, 0.12f, 0.13f, 1.00f);
+    c[ImGuiCol_MenuBarBg] = ImVec4(0.13f, 0.13f, 0.15f, 1.00f);
+    c[ImGuiCol_ScrollbarBg] = ImVec4(0.09f, 0.09f, 0.10f, 1.00f);
+    c[ImGuiCol_ScrollbarGrab] = ImVec4(0.30f, 0.30f, 0.33f, 1.00f);
+    c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.36f, 0.36f, 0.40f, 1.00f);
+    c[ImGuiCol_ScrollbarGrabActive] = ImVec4(0.42f, 0.42f, 0.46f, 1.00f);
+    c[ImGuiCol_CheckMark] = ImVec4(0.32f, 0.55f, 0.95f, 1.00f);
+    c[ImGuiCol_SliderGrab] = ImVec4(0.32f, 0.55f, 0.95f, 1.00f);
+    c[ImGuiCol_SliderGrabActive] = ImVec4(0.42f, 0.64f, 1.00f, 1.00f);
+    c[ImGuiCol_Button] = ImVec4(0.20f, 0.20f, 0.23f, 1.00f);
+    c[ImGuiCol_ButtonHovered] = ImVec4(0.26f, 0.26f, 0.30f, 1.00f);
+    c[ImGuiCol_ButtonActive] = ImVec4(0.32f, 0.32f, 0.37f, 1.00f);
+    c[ImGuiCol_Header] = ImVec4(0.25f, 0.25f, 0.30f, 1.00f);
+    c[ImGuiCol_HeaderHovered] = ImVec4(0.30f, 0.30f, 0.35f, 1.00f);
+    c[ImGuiCol_HeaderActive] = ImVec4(0.34f, 0.34f, 0.40f, 1.00f);
+    c[ImGuiCol_Separator] = ImVec4(0.24f, 0.24f, 0.27f, 1.00f);
+    c[ImGuiCol_SeparatorHovered] = ImVec4(0.32f, 0.55f, 0.95f, 1.00f);
+    c[ImGuiCol_SeparatorActive] = ImVec4(0.42f, 0.64f, 1.00f, 1.00f);
+    c[ImGuiCol_ResizeGrip] = ImVec4(0.30f, 0.30f, 0.33f, 0.60f);
+    c[ImGuiCol_ResizeGripHovered] = ImVec4(0.32f, 0.55f, 0.95f, 0.80f);
+    c[ImGuiCol_ResizeGripActive] = ImVec4(0.42f, 0.64f, 1.00f, 0.90f);
+    c[ImGuiCol_TableHeaderBg] = ImVec4(0.16f, 0.16f, 0.18f, 1.00f);
+    c[ImGuiCol_TableBorderStrong] = ImVec4(0.24f, 0.24f, 0.27f, 1.00f);
+    c[ImGuiCol_TableBorderLight] = ImVec4(0.20f, 0.20f, 0.22f, 1.00f);
+    c[ImGuiCol_TableRowBg] = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
+    c[ImGuiCol_TableRowBgAlt] = ImVec4(1.00f, 1.00f, 1.00f, 0.02f);
+    c[ImGuiCol_TextSelectedBg] = ImVec4(0.32f, 0.55f, 0.95f, 0.35f);
+    c[ImGuiCol_NavCursor] = ImVec4(0.32f, 0.55f, 0.95f, 1.00f);
+    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.00f, 0.00f, 0.00f, 0.45f);
+
+    // Slightly rounded corners everywhere, with tight system-like spacing.
+    style.WindowRounding = 6.0f;
+    style.ChildRounding = 6.0f;
+    style.FrameRounding = 5.0f;
+    style.PopupRounding = 6.0f;
+    style.ScrollbarRounding = 6.0f;
+    style.GrabRounding = 5.0f;
+    style.TabRounding = 5.0f;
+    style.WindowBorderSize = 1.0f;
+    style.FrameBorderSize = 0.0f;
+    style.PopupBorderSize = 1.0f;
+    style.WindowPadding = ImVec2(10.0f, 8.0f);
+    style.FramePadding = ImVec2(8.0f, 4.0f);
+    style.ItemSpacing = ImVec2(8.0f, 6.0f);
+    style.ItemInnerSpacing = ImVec2(6.0f, 4.0f);
+    style.CellPadding = ImVec2(6.0f, 4.0f);
+}
+
+
+static void text(Str s, char const* fallback) {
+    if (s.len > 0) {
+        ImGui::TextUnformatted(s.data, s.data + s.len);
+    } else {
+        ImGui::TextUnformatted(fallback);
+    }
+}
+
+static bool media_ready(UiMedia const& media) {
+    return media.bios.len > 0 && (media.disc.len > 0 || media.exe.len > 0);
+}
+
+// One launcher row: label, current value, and a Select button. Each row pushes
+// its label as an ID so the three buttons do not share one widget ID.
+static void media_row(char const* label, Str value, bool* open) {
+    ImGui::PushID(label);
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    ImGui::TableNextColumn();
+    text(value, "(none)");
+    ImGui::TableNextColumn();
+    *open = ImGui::Button("Select...");
+    ImGui::PopID();
+}
+
+// A pill toggle: a rounded track with a circular knob. `on` moves the knob to
+// the right and switches the track to the accent colour.
+static void draw_pill(ImDrawList* draw, ImVec2 pos, float width, float height, bool on,
+                      bool enabled) {
+    float radius = height * 0.5f;
+    ImU32 track;
+    if (!enabled) {
+        track = on ? IM_COL32(52, 74, 110, 150) : IM_COL32(56, 56, 62, 150);
+    } else if (on) {
+        track = IM_COL32(64, 132, 235, 255);
+    } else {
+        track = IM_COL32(72, 72, 78, 255);
+    }
+    draw->AddRectFilled(pos, ImVec2(pos.x + width, pos.y + height), track, radius);
+
+    float knob_radius = radius - 2.0f;
+    float knob_x = on ? pos.x + width - radius : pos.x + radius;
+    ImU32 knob = enabled ? IM_COL32(245, 245, 247, 255) : IM_COL32(175, 175, 180, 200);
+    draw->AddCircleFilled(ImVec2(knob_x, pos.y + radius), knob_radius, knob);
+}
+
+// A menu row with a pill on the right. The whole row toggles the value.
+static bool toggle_item(char const* label, bool* value, bool locked) {
+    bool changed = false;
+    ImGui::PushID(label);
+    if (locked) {
+        ImGui::BeginDisabled();
+    }
+
+    float available = ImGui::GetContentRegionAvail().x;
+    float height = ImGui::GetTextLineHeight() + 6.0f;
+    ImVec2 start = ImGui::GetCursorScreenPos();
+    if (ImGui::Selectable("##row", false, ImGuiSelectableFlags_NoAutoClosePopups,
+                          ImVec2(0.0f, height))) {
+        *value = !*value;
+        changed = true;
+    }
+
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    float text_y = start.y + (height - ImGui::GetTextLineHeight()) * 0.5f;
+    draw->AddText(ImVec2(start.x + 6.0f, text_y),
+                  ImGui::GetColorU32(locked ? ImGuiCol_TextDisabled : ImGuiCol_Text), label);
+
+    float pill_width = 34.0f;
+    float pill_height = 18.0f;
+    ImVec2 pill(start.x + available - pill_width - 6.0f,
+                start.y + (height - pill_height) * 0.5f);
+    draw_pill(draw, pill, pill_width, pill_height, *value, !locked);
+
+    if (locked) {
+        ImGui::EndDisabled();
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+static bool scale_item(u32* scale, bool locked) {
+    static char const* const items[] = {"Fit desktop", "1x", "2x", "3x", "4x",
+                                        "5x",           "6x", "7x", "8x"};
+    int current = (int)*scale;
+    if (locked) {
+        ImGui::BeginDisabled();
+    }
+    bool changed = ImGui::Combo("Scale", &current, items, 9);
+    if (locked) {
+        ImGui::EndDisabled();
+    }
+    if (changed) {
+        *scale = (u32)current;
+    }
+    return changed;
+}
+
+static bool volume_item(u32* volume) {
+    int value = (int)*volume;
+    bool changed = ImGui::SliderInt("Volume", &value, 0, 100, "%d%%");
+    if (changed) {
+        *volume = (u32)value;
+    }
+    return changed;
+}
+
+static bool region_item(ConsoleRegion* region, bool* region_set, bool locked) {
+    static char const* const items[] = {"Auto", "America", "Europe", "Japan"};
+    int current = 0;
+    if (*region_set) {
+        current = 1 + (int)*region;
+    }
+    if (locked) {
+        ImGui::BeginDisabled();
+    }
+    bool changed = ImGui::Combo("Region", &current, items, 4);
+    if (locked) {
+        ImGui::EndDisabled();
+    }
+    if (changed) {
+        *region_set = current != 0;
+        if (current > 0) {
+            *region = (ConsoleRegion)(current - 1);
+        }
+    }
+    return changed;
+}
+
+static bool jit_item(JitMode* mode, bool locked) {
+    static char const* const items[] = {"Off", "On", "Auto"};
+    int current = 2;
+    if (*mode == JitMode::Off) {
+        current = 0;
+    } else if (*mode == JitMode::On) {
+        current = 1;
+    }
+    if (locked) {
+        ImGui::BeginDisabled();
+    }
+    bool changed = ImGui::Combo("JIT", &current, items, 3);
+    if (locked) {
+        ImGui::EndDisabled();
+    }
+    if (changed) {
+        *mode = current == 0 ? JitMode::Off : (current == 1 ? JitMode::On : JitMode::Auto);
+    }
+    return changed;
+}
+
+static bool fastmem_item(FastmemMode* mode, bool locked) {
+    static char const* const items[] = {"Off", "On", "Auto"};
+    int current = 2;
+    if (*mode == FastmemMode::Off) {
+        current = 0;
+    } else if (*mode == FastmemMode::On) {
+        current = 1;
+    }
+    if (locked) {
+        ImGui::BeginDisabled();
+    }
+    bool changed = ImGui::Combo("Fastmem", &current, items, 3);
+    if (locked) {
+        ImGui::EndDisabled();
+    }
+    if (changed) {
+        *mode = current == 0 ? FastmemMode::Off
+                             : (current == 1 ? FastmemMode::On : FastmemMode::Auto);
+    }
+    return changed;
+}
+
+static void draw_about(Ui* ui) {
+    if (ui->about_open) {
+        ImGui::OpenPopup("About psx");
+        ui->about_open = false;
+    }
+    if (!ImGui::BeginPopupModal("About psx", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
+    }
+    ImGui::TextUnformatted("psx - a PlayStation 1 emulator");
+    ImGui::Separator();
+    ImGui::TextUnformatted("Keys: arrows = d-pad, X/Z/C/V = cross/square/circle/triangle,");
+    ImGui::TextUnformatted("Return = start, Backspace = select, Q/E = L1/R1, 1/3 = L2/R2.");
+    ImGui::TextUnformatted("Drop a disc, BIOS, or .exe file on the window to load it.");
+    ImGui::Separator();
+    if (ImGui::Button("Close")) {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+static void draw_launcher(Ui* ui, UiModel const& model, UiCommand* command) {
+    (void)ui;
+    UiMedia const& media = model.media;
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->WorkPos);
+    ImGui::SetNextWindowSize(viewport->WorkSize);
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                             ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoBringToFrontOnFocus;
+    if (!ImGui::Begin("psx##launcher", nullptr, flags)) {
+        ImGui::End();
+        return;
+    }
+
+    ImGui::TextUnformatted("psx");
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Choose media, then boot.");
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    if (ImGui::BeginTable("media", 3,
+                          ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed, 110.0f);
+        ImGui::TableSetupColumn("Path", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 110.0f);
+        media_row("BIOS", media.bios, &command->open_bios);
+        media_row("Disc", media.disc, &command->open_disc);
+        media_row("Executable", media.exe, &command->open_exe);
+        ImGui::EndTable();
+    }
+
+    if (media.status.len > 0) {
+        ImGui::Spacing();
+        ImGui::TextUnformatted(media.status.data, media.status.data + media.status.len);
+    }
+
+    RecentMedia const* recent = model.recent;
+    if (recent && recent->count > 0) {
+        ImGui::Spacing();
+        ImGui::SeparatorText("Recent");
+        for (u32 i = 0; i < recent->count; i++) {
+            ImGui::PushID((int)i);
+            if (ImGui::Selectable(recent->paths[i].data, false, 0,
+                                  ImVec2(0.0f, 0.0f))) {
+                command->open_recent = (s32)i;
+            }
+            ImGui::PopID();
+        }
+    }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    bool ready = media_ready(media);
+    if (!ready) {
+        ImGui::BeginDisabled();
+    }
+    command->boot = ImGui::Button("Boot", ImVec2(120.0f, 0.0f));
+    if (!ready) {
+        ImGui::EndDisabled();
+    }
+
+    ImGui::End();
+}
+
+void ui_frame(Ui* ui, UiModel const& model, UiCommand* command) {
+    Options* options = model.options;
+    bool locked = model.settings_locked;
+
+    if (ImGui::BeginMainMenuBar()) {
+        if (ImGui::BeginMenu("PSX")) {
+            if (model.state == AppState::Launcher) {
+                if (ImGui::MenuItem("Open Disc...")) {
+                    command->open_disc = true;
+                }
+                if (ImGui::MenuItem("Open Executable...")) {
+                    command->open_exe = true;
+                }
+                if (ImGui::MenuItem("Select BIOS...")) {
+                    command->open_bios = true;
+                }
+                if (ImGui::BeginMenu("Recent", model.recent && model.recent->count > 0)) {
+                    for (u32 i = 0; i < model.recent->count; i++) {
+                        ImGui::PushID((int)i);
+                        if (ImGui::MenuItem(model.recent->paths[i].data)) {
+                            command->open_recent = (s32)i;
+                        }
+                        ImGui::PopID();
+                    }
+                    ImGui::EndMenu();
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Boot", nullptr, false, media_ready(model.media))) {
+                    command->boot = true;
+                }
+            } else {
+                if (model.state == AppState::Paused) {
+                    if (ImGui::MenuItem("Resume")) {
+                        command->resume = true;
+                    }
+                } else if (ImGui::MenuItem("Pause")) {
+                    command->pause = true;
+                }
+                if (ImGui::MenuItem("Reset")) {
+                    command->reset = true;
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Open Disc...")) {
+                    command->open_disc = true;
+                }
+                if (ImGui::MenuItem("Return to Launcher")) {
+                    command->return_to_launcher = true;
+                }
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Quit")) {
+                command->quit = true;
+            }
+            ImGui::EndMenu();
+        }
+
+        if (ImGui::BeginMenu("Settings")) {
+            if (ImGui::BeginMenu("Video")) {
+                command->settings_changed |= scale_item(&options->scale, false);
+                command->settings_changed |= toggle_item("Fullscreen", &options->fullscreen, false);
+                command->settings_changed |=
+                    toggle_item("Bilinear filtering", &options->bilinear_filter, false);
+                command->settings_changed |= toggle_item("Frame stats in title", &options->stats, false);
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("Audio")) {
+                bool enabled = !options->no_audio;
+                if (toggle_item("Enabled", &enabled, false)) {
+                    options->no_audio = !enabled;
+                    command->settings_changed = true;
+                }
+                command->settings_changed |= volume_item(&options->volume);
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("Emulation")) {
+                if (locked) {
+                    ImGui::MenuItem("Applies at the next boot", nullptr, false, false);
+                    ImGui::Separator();
+                }
+                command->settings_changed |=
+                    region_item(&options->region, &options->region_set, locked);
+                command->settings_changed |= jit_item(&options->jit, locked);
+                command->settings_changed |= fastmem_item(&options->fastmem, locked);
+                bool cache = !options->no_cache;
+                if (toggle_item("Block cache", &cache, locked)) {
+                    options->no_cache = !cache;
+                    command->settings_changed = true;
+                }
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("Memory Cards")) {
+                if (locked) {
+                    ImGui::MenuItem("Applies at the next boot", nullptr, false, false);
+                    ImGui::Separator();
+                }
+                ImGui::PushID("card0");
+                text(options->card0, "card 1: (none)");
+                if (ImGui::Button("Select card 1...")) {
+                    command->open_card0 = true;
+                }
+                ImGui::PopID();
+                ImGui::PushID("card1");
+                text(options->card1, "card 2: (none)");
+                if (ImGui::Button("Select card 2...")) {
+                    command->open_card1 = true;
+                }
+                ImGui::PopID();
+                ImGui::EndMenu();
+            }
+            ImGui::EndMenu();
+        }
+
+        if (ImGui::BeginMenu("Help")) {
+
+            if (ImGui::MenuItem("About psx")) {
+                ui->about_open = true;
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::EndMainMenuBar();
+    }
+
+    if (model.state == AppState::Launcher) {
+        draw_launcher(ui, model, command);
+    }
+    draw_about(ui);
+}

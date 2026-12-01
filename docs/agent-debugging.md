@@ -12,13 +12,13 @@ is one line; every response is one JSON object on one line.
 ## Build and launch
 
 ```powershell
-cmake --build --preset x64-windows-rel --target psx psx_dbg
+cmake --build --preset x64-windows-rel --target psx_cli psx_dbg
 ```
 
 Start a headless target with the endpoint on an ephemeral port:
 
 ```powershell
-$psx = ".\out\build\x64-windows\bin\psx.exe"
+$psx = ".\out\build\x64-windows\bin\psx_cli.exe"
 $dbg = ".\out\build\x64-windows\bin\psx_dbg.exe"
 
 $proc = Start-Process -FilePath $psx -ArgumentList `

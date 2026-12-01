@@ -7,7 +7,7 @@ localhost by default, and accepts one client at a time.
 ## Start a session
 
 ```text
-psx --exe roms/tests/bin/cpu/cop.exe --debug-server 12345 --debug-wait
+psx_cli --exe roms/tests/bin/cpu/cop.exe --debug-server 12345 --debug-wait
 ```
 
 Output:
@@ -23,7 +23,7 @@ halts it before the next instruction. `--break-at-entry` stops at the loaded
 PS-EXE entry. A disc boot instead stops at the first instruction executed in
 main RAM after the BIOS shell hands over.
 
-The CLI is headless. For a windowed run, start `psx_sdl` with the same debug
+The CLI is headless. For a windowed run, start `psx` with the same debug
 options; the debug loop runs on the emulation worker, so the window still pumps
 events while the target is halted.
 
@@ -150,7 +150,7 @@ a flag, or advances a timer.
 ## Example session
 
 ```text
-psx --exe roms/tests/bin/cpu/cop.exe --debug-server 12345 --debug-wait
+psx_cli --exe roms/tests/bin/cpu/cop.exe --debug-server 12345 --debug-wait
 lldb --no-lldbinit
 (lldb) gdb-remote 127.0.0.1:12345
 (lldb) register read pc

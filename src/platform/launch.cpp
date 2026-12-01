@@ -14,23 +14,28 @@
 #include <cstdio>
 #include <print>
 
-static bool load_bios(Arena* persistent, Str path, Str* bios_data) {
+static bool launch_fail(Launch* launch, std::string_view message) {
+    std::println(stderr, "{}", message);
+    launch->error = str_clone(launch->persistent,
+                              Str{(char const*)message.data(), (iz)message.size()});
+    return false;
+}
+
+static bool load_bios(Arena* persistent, Str path, Str* bios_data, Launch* launch) {
     if (!file_read(persistent, path, bios_data)) {
-        std::println(stderr, "could not read BIOS: {}", path);
-        return false;
+        return launch_fail(launch, std::format("could not read BIOS: {}", path));
     }
     if (bios_data->len != (iz)BUS_BIOS_SIZE) {
-        std::println(stderr, "invalid BIOS size: expected {}, got {}", (iz)BUS_BIOS_SIZE,
-                     bios_data->len);
-        return false;
+        return launch_fail(launch,
+                           std::format("invalid BIOS size: expected {}, got {}",
+                                       (iz)BUS_BIOS_SIZE, bios_data->len));
     }
     return true;
 }
 
-static bool read_exe(Arena* persistent, Str path, Str* exe_data) {
+static bool read_exe(Arena* persistent, Str path, Str* exe_data, Launch* launch) {
     if (!file_read(persistent, path, exe_data)) {
-        std::println(stderr, "could not read EXE: {}", path);
-        return false;
+        return launch_fail(launch, std::format("could not read EXE: {}", path));
     }
     return true;
 }
@@ -41,13 +46,13 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
     Arena* persistent = launch->persistent;
 
     Str bios_data;
-    if (options.bios.len > 0 && !load_bios(persistent, options.bios, &bios_data)) {
+    if (options.bios.len > 0 && !load_bios(persistent, options.bios, &bios_data, launch)) {
         return false;
     }
 
     // Read the host EXE first: its header marker can name the console region.
     Str exe_data;
-    if (options.exe.len > 0 && !read_exe(persistent, options.exe, &exe_data)) {
+    if (options.exe.len > 0 && !read_exe(persistent, options.exe, &exe_data, launch)) {
         return false;
     }
 
@@ -58,8 +63,7 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
         Str error;
         ConsoleRegion default_region = options.region_set ? options.region : bios_region;
         if (!disc_load(&launch->disc, options.cd, default_region, &error)) {
-            std::println(stderr, "could not load disc {}: {}", options.cd, error);
-            return false;
+            return launch_fail(launch, std::format("could not load disc {}: {}", options.cd, error));
         }
         std::println("mounted disc: {}", options.cd);
     }
@@ -67,8 +71,7 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
     // A disc without a BIOS has no shell to load it. Host PS-EXEs keep their
     // direct-load path, but a disc game needs the real boot sequence.
     if (options.exe.len == 0 && launch->disc.present && bios_data.len == 0) {
-        std::println(stderr, "disc boot requires a BIOS image");
-        return false;
+        return launch_fail(launch, "disc boot requires a BIOS image");
     }
 
     // Explicit selection, then the host program header, then the disc license,
@@ -116,8 +119,7 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
     }
 #else
     if (options.jit == JitMode::On) {
-        std::println(stderr, "this build has no JIT backend; rebuild with PSX_BUILD_JIT=ON");
-        return false;
+        return launch_fail(launch, "this build has no JIT backend; rebuild with PSX_BUILD_JIT=ON");
     }
 #endif
 
@@ -129,7 +131,7 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
         debug_config.json = options.debug_json;
         launch->debug = debug_server_create(persistent, machine, debug_config);
         if (!debug_server_start(launch->debug)) {
-            return false;
+            return launch_fail(launch, "could not start the debug server");
         }
     }
 
@@ -137,8 +139,7 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
         char* path = str_to_cstr(persistent, options.trace_gpu);
         machine->gpu.trace_file = std::fopen(path, "w");
         if (!machine->gpu.trace_file) {
-            std::println(stderr, "could not open GPU trace: {}", options.trace_gpu);
-            return false;
+            return launch_fail(launch, std::format("could not open GPU trace: {}", options.trace_gpu));
         }
         // One tag per VRAM pixel, owned by the machine's persistent arena.
         machine->gpu.pixel_tags = push_array(persistent, u16, GPU_VRAM_PIXELS);
@@ -153,8 +154,8 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
     if (options.trace_dev.len > 0) {
         char* path = str_to_cstr(persistent, options.trace_dev);
         if (!trace_dev_open(&launch->trace_dev, path, options.trace_field)) {
-            std::println(stderr, "could not open device trace: {}", options.trace_dev);
-            return false;
+            return launch_fail(launch,
+                               std::format("could not open device trace: {}", options.trace_dev));
         }
         machine->trace_dev = &launch->trace_dev;
         std::println("device trace: {} (field {})", options.trace_dev, options.trace_field);
@@ -169,7 +170,7 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
             std::println("EXE {} sideloads after BIOS boot", options.exe);
         } else {
             if (!session_apply_sideload(machine, exe_data, launch->debug, options.break_at_entry)) {
-                return false;
+                return launch_fail(launch, "invalid PS-EXE");
             }
         }
         launch->title = path_stem(options.exe);
