@@ -1,10 +1,9 @@
-#include <SDL3/SDL_main.h>
-
 #include "base.h"
 #include "bus.h"
 #include "frontend_sdl.h"
 #include "gpu.h"
 #include "launch.h"
+#include "log.h"
 #include "machine.h"
 #include "options.h"
 #include "session.h"
@@ -456,6 +455,17 @@ int main(int argc, char** argv) {
     Arena* arena = arena_create(32 << 20);
     DEFER({ arena_destroy(arena); });
 
+    // Diagnostics go to the console and, so a double-click launch leaves a
+    // record, to psx.log beside the binary. The file is capped at 1 MiB.
+    psx::log::init(psx::log::Level::Info);
+    DEFER({ psx::log::shutdown(); });
+    Str log_directory;
+    if (os_executable_dir(arena, &log_directory)) {
+        Str log_path = str_join(arena, log_directory, str_from_cstr("psx.log"));
+        (void)psx::log::add_file_sink(log_path, 1 << 20);
+    }
+    LOG_INFO(psx::log::Channel::Shell, "psx started");
+
     // Settings are the base layer: defaults, then psx.ini, then argv. The
     // parser only writes the options it sees, so explicit flags win.
     Options options{};
@@ -550,11 +560,12 @@ int main(int argc, char** argv) {
         f64 emulated = (f64)machine->cpu.cycles_total / (f64)GPU_CPU_CLOCK_HZ;
         f64 field_ms = (f64)gpu_field_duration_ns(&machine->gpu) / 1'000'000.0;
         bool pal = (machine->gpu.status & (1u << 20)) != 0;
-        std::println("emulation: wall={:.2f}s emulated={:.2f}s cpu_rate={:.2f}x clock={} "
-                     "video={} field_ms={:.2f} frames={} fps={:.1f}",
-                     wall, emulated, wall > 0.0 ? emulated / wall : 0.0,
-                     machine->spu_clock == SpuClock::Host ? "host" : "cycle", pal ? "PAL" : "NTSC",
-                     field_ms, app.result.fields, wall > 0.0 ? (f64)app.result.fields / wall : 0.0);
+        LOG_INFO(psx::log::Channel::Host,
+                 "emulation: wall={:.2f}s emulated={:.2f}s cpu_rate={:.2f}x clock={} "
+                 "video={} field_ms={:.2f} frames={} fps={:.1f}",
+                 wall, emulated, wall > 0.0 ? emulated / wall : 0.0,
+                 machine->spu_clock == SpuClock::Host ? "host" : "cycle", pal ? "PAL" : "NTSC",
+                 field_ms, app.result.fields, wall > 0.0 ? (f64)app.result.fields / wall : 0.0);
     }
 
     app_release_launch(&app);

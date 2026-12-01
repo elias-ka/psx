@@ -1,4 +1,5 @@
 #include "frontend_sdl.h"
+#include "log.h"
 #include "ui.h"
 
 #include "gpu.h"
@@ -273,7 +274,7 @@ static void SDLCALL dialog_trampoline(void* userdata, char const* const* files, 
         // SDL reports a failed dialog (no portal, no COM, and so on) as a null
         // list, and cancel as an empty list. The caller is told either way so it
         // can clear its pending state.
-        std::println(stderr, "file dialog failed: {}", SDL_GetError());
+        LOG_ERROR(psx::log::Channel::Shell, "file dialog failed: {}", SDL_GetError());
         request->on_file(request->ctx, Str{});
         return;
     }
@@ -318,7 +319,7 @@ static void frontend_audio_open(Frontend* frontend, SpuAudioSink* sink) {
     frontend->audio =
         SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
     if (!frontend->audio) {
-        std::println(stderr, "SDL_OpenAudioDeviceStream failed: {}", SDL_GetError());
+        LOG_ERROR(psx::log::Channel::Shell, "SDL_OpenAudioDeviceStream failed: {}", SDL_GetError());
         return;
     }
 
@@ -341,7 +342,8 @@ static void frontend_audio_open(Frontend* frontend, SpuAudioSink* sink) {
         remaining -= chunk;
     }
     if (!SDL_ResumeAudioStreamDevice(frontend->audio)) {
-        std::println(stderr, "SDL_ResumeAudioStreamDevice failed: {}", SDL_GetError());
+        LOG_ERROR(psx::log::Channel::Shell, "SDL_ResumeAudioStreamDevice failed: {}",
+                  SDL_GetError());
         SDL_DestroyAudioStream(frontend->audio);
         frontend->audio = nullptr;
         return;
@@ -367,14 +369,15 @@ static void frontend_audio_close(Frontend* frontend) {
     }
     if (frontend->audio_stats && frontend->audio_frames > 0) {
         u32 minimum = frontend->audio_min_queued == ~0u ? 0 : frontend->audio_min_queued;
-        std::println("audio: frames={} depth={}..{} target={} empty_pushes={} trims={} "
-                     "trimmed_frames={} requests={} requested_frames={} driver={} device_rate={}",
-                     frontend->audio_frames, minimum, frontend->audio_max_queued,
-                     FRONTEND_AUDIO_TARGET_FRAMES, frontend->audio_empty_pushes,
-                     frontend->audio_trims, frontend->audio_trimmed_frames,
-                     frontend->audio_requests, frontend->audio_requested_frames,
-                     frontend->audio_driver ? frontend->audio_driver : "none",
-                     frontend->audio_device_rate);
+        LOG_INFO(psx::log::Channel::Shell,
+                 "audio: frames={} depth={}..{} target={} empty_pushes={} trims={} "
+                 "trimmed_frames={} requests={} requested_frames={} driver={} device_rate={}",
+                 frontend->audio_frames, minimum, frontend->audio_max_queued,
+                 FRONTEND_AUDIO_TARGET_FRAMES, frontend->audio_empty_pushes, frontend->audio_trims,
+                 frontend->audio_trimmed_frames, frontend->audio_requests,
+                 frontend->audio_requested_frames,
+                 frontend->audio_driver ? frontend->audio_driver : "none",
+                 frontend->audio_device_rate);
     }
     if (frontend->audio) {
         SDL_DestroyAudioStream(frontend->audio);
@@ -407,12 +410,14 @@ static bool frontend_ui_init(Frontend* frontend) {
     // SDL3 reports a per-monitor scale; the shell scales its fonts and style.
     ui_load_fonts(frontend->arena, SDL_GetWindowDisplayScale(frontend->window));
     if (!ImGui_ImplSDL3_InitForSDLRenderer(frontend->window, frontend->renderer)) {
-        std::println(stderr, "ImGui_ImplSDL3_InitForSDLRenderer failed: {}", SDL_GetError());
+        LOG_ERROR(psx::log::Channel::Shell, "ImGui_ImplSDL3_InitForSDLRenderer failed: {}",
+                  SDL_GetError());
         ImGui::DestroyContext();
         return false;
     }
     if (!ImGui_ImplSDLRenderer3_Init(frontend->renderer)) {
-        std::println(stderr, "ImGui_ImplSDLRenderer3_Init failed: {}", SDL_GetError());
+        LOG_ERROR(psx::log::Channel::Shell, "ImGui_ImplSDLRenderer3_Init failed: {}",
+                  SDL_GetError());
         ImGui_ImplSDL3_Shutdown();
         ImGui::DestroyContext();
         return false;
@@ -450,7 +455,7 @@ Frontend* frontend_create(Arena* arena, u32 scale, Str title, SpuAudioSink* sink
     // base image; the first published frame adopts the real display area.
     display_output_size(320, 240, &frontend->output_width, &frontend->output_height);
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
-        std::println(stderr, "SDL_Init failed: {}", SDL_GetError());
+        LOG_ERROR(psx::log::Channel::Shell, "SDL_Init failed: {}", SDL_GetError());
         return nullptr;
     }
     bool keep = false;
@@ -479,7 +484,8 @@ Frontend* frontend_create(Arena* arena, u32 scale, Str title, SpuAudioSink* sink
     if (!SDL_CreateWindowAndRenderer(window_title_c, (int)(frontend->output_width * scale),
                                      (int)(frontend->output_height * scale), SDL_WINDOW_RESIZABLE,
                                      &frontend->window, &frontend->renderer)) {
-        std::println(stderr, "SDL_CreateWindowAndRenderer failed: {}", SDL_GetError());
+        LOG_ERROR(psx::log::Channel::Shell, "SDL_CreateWindowAndRenderer failed: {}",
+                  SDL_GetError());
         return nullptr;
     }
     (void)SDL_SetRenderVSync(frontend->renderer, 1);
@@ -490,7 +496,8 @@ Frontend* frontend_create(Arena* arena, u32 scale, Str title, SpuAudioSink* sink
     if (!SDL_SetRenderLogicalPresentation(frontend->renderer, (int)frontend->output_width,
                                           (int)frontend->output_height,
                                           SDL_LOGICAL_PRESENTATION_INTEGER_SCALE)) {
-        std::println(stderr, "SDL_SetRenderLogicalPresentation failed: {}", SDL_GetError());
+        LOG_ERROR(psx::log::Channel::Shell, "SDL_SetRenderLogicalPresentation failed: {}",
+                  SDL_GetError());
         return nullptr;
     }
     // Below one whole multiple there is no integer factor, so the window floor
@@ -506,13 +513,13 @@ Frontend* frontend_create(Arena* arena, u32 scale, Str title, SpuAudioSink* sink
         SDL_CreateTexture(frontend->renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
                           GPU_VRAM_WIDTH, GPU_VRAM_HEIGHT);
     if (!frontend->texture) {
-        std::println(stderr, "SDL_CreateTexture failed: {}", SDL_GetError());
+        LOG_ERROR(psx::log::Channel::Shell, "SDL_CreateTexture failed: {}", SDL_GetError());
         return nullptr;
     }
     SDL_SetTextureScaleMode(frontend->texture, SDL_SCALEMODE_NEAREST);
     frontend->frame_mutex = SDL_CreateMutex();
     if (!frontend->frame_mutex) {
-        std::println(stderr, "SDL_CreateMutex failed: {}", SDL_GetError());
+        LOG_ERROR(psx::log::Channel::Shell, "SDL_CreateMutex failed: {}", SDL_GetError());
         return nullptr;
     }
     if (sink) {
@@ -699,7 +706,7 @@ bool frontend_present(Frontend* frontend) {
         int pitch = 0;
         if (!SDL_LockTexture(frontend->texture, &lock_rect, &pixels, &pitch)) {
             SDL_UnlockMutex(frontend->frame_mutex);
-            std::println(stderr, "SDL_LockTexture failed: {}", SDL_GetError());
+            LOG_ERROR(psx::log::Channel::Shell, "SDL_LockTexture failed: {}", SDL_GetError());
             return false;
         }
         for (u32 y = 0; y < frame_height; y++) {

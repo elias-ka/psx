@@ -1,5 +1,6 @@
 #include "base.h"
 #include "launch.h"
+#include "log.h"
 #include "options.h"
 #include "session.h"
 
@@ -18,6 +19,10 @@ static Str prompt_bios_path(char* buffer, iz capacity) {
 static bool null_should_continue(void*) { return true; }
 
 int main(int argc, char** argv) {
+    psx::log::init(psx::log::Level::Info);
+    DEFER({ psx::log::shutdown(); });
+    LOG_INFO(psx::log::Channel::Host, "psx_cli started");
+
     Options options;
     int parsed = options_parse(argc, argv, FrontendKind::Cli, &options);
     if (parsed > 0) {
@@ -31,7 +36,7 @@ int main(int argc, char** argv) {
     if (options.bios.len == 0 && options.exe.len == 0 && options.cd.len == 0) {
         options.bios = prompt_bios_path(bios_buffer, (iz)sizeof(bios_buffer));
         if (options.bios.len == 0) {
-            std::println(stderr, "no BIOS path provided");
+            LOG_ERROR(psx::log::Channel::Host, "no BIOS path provided");
             return 1;
         }
     }
