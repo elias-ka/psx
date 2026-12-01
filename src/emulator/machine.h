@@ -28,7 +28,7 @@
 // hblank edges remain exact (its step is a multiply-add in the common case),
 // and DMA starts, because software measures a transfer from the instruction
 // that requests it and the idle case is a single masked branch.
-inline constexpr u32 MACHINE_DEVICE_BATCH_CYCLES = 256;
+inline constexpr u32 MACHINE_DEVICE_BATCH_CYCLES = 768;
 
 // Addresses the scheduled run must stop before executing so the caller can
 // observe them: the PS-EXE sideload hook and the BIOS TTY call sites. The TTY
