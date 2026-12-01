@@ -1,0 +1,219 @@
+# platform/app-shell Specification
+
+## Purpose
+
+Defines the windowed application's game shell: the launcher shown before a game
+runs, the menu commands that drive a session, the settings it remembers between
+runs, and the ways media can be chosen — including dragging a disc onto the
+window.
+
+## Requirements
+
+### Requirement: The application starts in a launcher state
+
+The windowed application SHALL open a window in a launcher state when started
+with no media path, and in that state SHALL run no emulated machine and SHALL
+show the BIOS, disc, and executable it would boot.
+
+#### Scenario: Started with no arguments
+
+- **WHEN** the windowed application is started with no arguments
+- **THEN** a window opens showing the launcher with no emulated machine running
+
+#### Scenario: Started with a disc path
+
+- **WHEN** the windowed application is given a disc path on the command line
+- **THEN** it boots that disc without showing the launcher first
+
+#### Scenario: Launcher window title
+
+- **WHEN** the application is in the launcher state
+- **THEN** the window title is `psx`
+
+### Requirement: Booting requires a BIOS and a bootable source
+
+The launcher SHALL refuse to boot until a BIOS path and either a disc or an
+executable path are selected, and SHALL state which selection is missing.
+
+#### Scenario: Disc without a BIOS
+
+- **WHEN** a disc is selected and no BIOS path is set
+- **THEN** the launcher reports that a BIOS is required and does not boot
+
+#### Scenario: BIOS without media
+
+- **WHEN** a BIOS is selected and neither a disc nor an executable is set
+- **THEN** the launcher reports that a disc or executable is required
+
+#### Scenario: Complete selection
+
+- **WHEN** a BIOS and a disc are selected and Boot is chosen
+- **THEN** the machine starts and the game picture replaces the launcher
+
+### Requirement: Media is chosen with a system file dialog
+
+The `Open Disc`, `Open Executable`, and `Select BIOS` commands SHALL each show
+the host's file dialog restricted to the file kinds that command accepts.
+
+#### Scenario: Disc dialog filters image files
+
+- **WHEN** the user chooses `Open Disc`
+- **THEN** the dialog accepts `.cue`, `.iso`, and raw `.bin` images
+
+#### Scenario: Selecting a file updates the launcher
+
+- **WHEN** the user confirms a disc in the dialog
+- **THEN** the launcher shows that disc's path and offers Boot
+
+### Requirement: Settings persist beside the executable
+
+The application SHALL store its settings in `psx.ini` in the directory
+containing the executable, and a later run SHALL start with the stored paths,
+recent media, video, audio, emulation, and memory-card settings.
+
+#### Scenario: A path survives a restart
+
+- **WHEN** the user selects a BIOS and closes the application
+- **THEN** the next run shows that BIOS path in the launcher
+
+#### Scenario: Recent media is listed
+
+- **WHEN** two different discs have been booted
+- **THEN** the launcher lists both under recent media
+
+#### Scenario: A damaged file keeps the run usable
+
+- **WHEN** `psx.ini` contains a key with an unparseable value
+- **THEN** the default is used for that key, the run continues, and the problem is reported
+
+### Requirement: Command-line options override the settings file
+
+Defaults SHALL be overridden by `psx.ini`, and `psx.ini` SHALL be overridden by
+explicit command-line options.
+
+#### Scenario: Scale from both sources
+
+- **WHEN** `psx.ini` sets a window scale of 3 and the application is given `--scale 2`
+- **THEN** the window uses scale 2
+
+#### Scenario: Settings file only
+
+- **WHEN** `psx.ini` sets a window scale of 3 and no scale option is given
+- **THEN** the window uses scale 3
+
+### Requirement: Settings apply live or at the next boot
+
+Settings the running machine depends on SHALL be stored immediately and marked
+as requiring a restart; presentation settings SHALL take effect immediately.
+
+#### Scenario: A presentation setting is immediate
+
+- **WHEN** the user toggles fullscreen, window scale, bilinear filtering, or volume while a game runs
+- **THEN** the change is visible without restarting the game
+
+#### Scenario: A boot-time setting waits
+
+- **WHEN** the user changes region, JIT, fastmem, cache, or a memory-card slot while a game runs
+- **THEN** the running game is unaffected and the change applies at the next boot
+
+### Requirement: A game can be paused and resumed
+
+The application SHALL pause the running machine on command, keeping its state,
+and SHALL resume from the exact place it stopped.
+
+#### Scenario: Pause stops the game
+
+- **WHEN** the user pauses a running game
+- **THEN** the picture stops advancing and no further audio is produced
+
+#### Scenario: Resume continues
+
+- **WHEN** the user resumes a paused game
+- **THEN** emulation continues from the point where it was paused
+
+### Requirement: A game can be reset and replaced
+
+The application SHALL reset the running machine to power-on with the same
+media, and SHALL replace the running game when different media is opened.
+
+#### Scenario: Reset keeps the media
+
+- **WHEN** the user chooses Reset
+- **THEN** the same BIOS and disc start again from power-on
+
+#### Scenario: Opening a disc replaces the game
+
+- **WHEN** the user opens a different disc while a game runs
+- **THEN** the current game stops and the new disc boots from power-on
+
+#### Scenario: Returning to the launcher keeps the cards
+
+- **WHEN** the user chooses Return to Launcher
+- **THEN** memory cards are written to disk and the launcher is shown with no machine running
+
+### Requirement: Dropping a file inserts media
+
+The window SHALL accept a dragged file and route it by kind: a disc image
+selects or replaces the disc, a BIOS image selects the BIOS, and a PS-EXE
+selects the executable.
+
+#### Scenario: Drop a disc while a game runs
+
+- **WHEN** a `.cue` or `.iso` file is dropped on the window while a game runs
+- **THEN** the running game is replaced by that disc
+
+#### Scenario: Drop a disc in the launcher
+
+- **WHEN** a disc image is dropped while the launcher is shown
+- **THEN** the launcher's disc row is filled and the game does not start by itself
+
+#### Scenario: Drop something unusable
+
+- **WHEN** a file whose kind is not recognized is dropped
+- **THEN** the launcher reports it and changes nothing
+
+#### Scenario: A BIOS file is recognized by size
+
+- **WHEN** a `.bin` file of 512 KiB is dropped
+- **THEN** it is treated as a BIOS rather than a raw disc image
+
+### Requirement: A failed boot is reported in the window
+
+The application SHALL show the reason a boot or media change failed in the
+launcher instead of exiting or leaving the window without explanation.
+
+#### Scenario: Unreadable disc
+
+- **WHEN** a selected disc cannot be loaded
+- **THEN** the launcher shows the loader's reason and remains usable
+
+#### Scenario: A failed boot does not end the process
+
+- **WHEN** a boot fails
+- **THEN** the window keeps running so another medium can be chosen
+
+### Requirement: The menu bar reflects the application state
+
+The window SHALL show the `PSX`, `Settings`, and `Help` menus in every state,
+and each menu SHALL offer only the commands that apply to that state.
+
+#### Scenario: Launcher menus
+
+- **WHEN** no game is running
+- **THEN** the `PSX` menu offers media selection and Boot, and no pause or reset command
+
+#### Scenario: Running menus
+
+- **WHEN** a game is running
+- **THEN** the `PSX` menu offers Pause, Reset, media selection, and Return to Launcher
+
+### Requirement: Only the windowed application reads the settings file
+
+The headless command-line emulator SHALL NOT read or write `psx.ini`, so
+headless runs stay identical to a run with no settings file present.
+
+#### Scenario: CLI ignores the file
+
+- **WHEN** `psx.ini` exists and the headless emulator is run
+- **THEN** it uses only its command-line options and leaves the file untouched
+\r\n\r\n
