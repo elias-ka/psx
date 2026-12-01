@@ -36,7 +36,7 @@ Device state SHALL be owned by the machine and stored in persistent arena memory
 A machine step SHALL account for the cycle count reported by the CPU step and
 return that count. The GPU, timers, SIO0, CD-ROM, and DMA SHALL advance by the
 cycles they have not yet consumed, on that step or at a device boundary at most
-256 cycles later. The SPU SHALL advance by those cycles under the cycle clock,
+768 cycles later. The SPU SHALL advance by those cycles under the cycle clock,
 and only on host request under the host clock. Device time SHALL NOT advance by
 a fixed per-step constant, and batching SHALL NOT drop cycles.
 
@@ -52,8 +52,8 @@ a fixed per-step constant, and batching SHALL NOT drop cycles.
 
 #### Scenario: Batch boundary
 
-- **WHEN** 256 cycles of NOPs have executed since the last device update
-- **THEN** every device has advanced by exactly 256 cycles
+- **WHEN** 768 cycles of NOPs have executed since the last device update
+- **THEN** every device has advanced by exactly 768 cycles
 
 #### Scenario: Field cadence
 
@@ -111,7 +111,7 @@ from the host request instead of a sample deadline.
 
 ### Requirement: Scheduled batching preserves device deadline precision
 
-A scheduled run SHALL bound the slow-device batch at 256 CPU cycles while the
+A scheduled run SHALL bound the slow-device batch at 768 CPU cycles while the
 GPU scanline, SPU sample, DMA completion, and run budget deadlines keep their
 existing precision. A late service SHALL receive the exact elapsed cycles, and
 no device deadline SHALL be skipped or rounded away.
@@ -130,7 +130,7 @@ no device deadline SHALL be skipped or rounded away.
 
 #### Scenario: Timer interrupt latency
 - **WHEN** a timer compare or overflow event falls inside a slow-device batch
-- **THEN** the interrupt is raised no later than 256 cycles after the event
+- **THEN** the interrupt is raised no later than 768 cycles after the event
 
 ### Requirement: Scheduled runs stop at external boundaries
 
