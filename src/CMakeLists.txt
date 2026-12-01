@@ -212,7 +212,10 @@ if(PSX_BUILD_SDL)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_SOURCE_DIR}/externals/fonts/Inter-Regular.ttf"
                 "$<TARGET_FILE_DIR:psx>/fonts/Inter-Regular.ttf"
-        COMMENT "Copying the shell font"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_SOURCE_DIR}/externals/fonts/Inter-SemiBold.ttf"
+                "$<TARGET_FILE_DIR:psx>/fonts/Inter-SemiBold.ttf"
+        COMMENT "Copying the shell fonts"
     )
 endif()
 

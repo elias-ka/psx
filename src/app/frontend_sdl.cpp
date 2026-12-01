@@ -407,8 +407,20 @@ static bool frontend_ui_init(Frontend* frontend) {
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
-    // SDL3 reports a per-monitor scale; the shell scales its fonts and style.
-    ui_load_fonts(frontend->arena, SDL_GetWindowDisplayScale(frontend->window));
+    // Scale the shell with the window's pixel height, so a 4K desktop gets
+    // proportionally larger text instead of 16 px on a huge screen. The height
+    // already reflects the monitor's DPI, so this covers both.
+    int pixel_width = 0;
+    int pixel_height = 0;
+    SDL_GetWindowSizeInPixels(frontend->window, &pixel_width, &pixel_height);
+    f32 ui_scale = (f32)pixel_height / 900.0f;
+    if (ui_scale < 1.0f) {
+        ui_scale = 1.0f;
+    }
+    if (ui_scale > 3.0f) {
+        ui_scale = 3.0f;
+    }
+    ui_load_fonts(frontend->arena, ui_scale);
     if (!ImGui_ImplSDL3_InitForSDLRenderer(frontend->window, frontend->renderer)) {
         LOG_ERROR(psx::log::Channel::Shell, "ImGui_ImplSDL3_InitForSDLRenderer failed: {}",
                   SDL_GetError());

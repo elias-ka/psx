@@ -18,11 +18,17 @@ static ImFont* ui_try_fonts(char const* const* paths, iz count, f32 size) {
     return nullptr;
 }
 
+ImFont* g_semibold_font = nullptr;
+
 void ui_load_fonts(Arena* arena, f32 scale) {
     if (scale < 1.0f) {
         scale = 1.0f;
     }
+    // Style metrics and the font base size both follow the display scale, so a
+    // 4K window gets proportionally larger text rather than 16 px on a huge
+    // desktop.
     ImGui::GetStyle().ScaleAllSizes(scale);
+    ImGui::GetStyle().FontScaleMain = scale;
 
     // Interface: the bundled Inter, then a system sans, then ImGui's default.
     static char const* const ui_fallbacks[] = {
@@ -39,18 +45,28 @@ void ui_load_fonts(Arena* arena, f32 scale) {
     if (arena && os_executable_dir(arena, &directory)) {
         Str bundled = str_join(arena, directory, str_from_cstr("fonts/Inter-Regular.ttf"));
         if (file_exists(bundled)) {
-            ui_font = ImGui::GetIO().Fonts->AddFontFromFileTTF(str_to_cstr(arena, bundled),
-                                                               16.0f * scale);
+            ui_font = ImGui::GetIO().Fonts->AddFontFromFileTTF(str_to_cstr(arena, bundled), 16.0f);
         }
     }
     if (!ui_font) {
-        ui_font = ui_try_fonts(ui_fallbacks, (iz)(sizeof(ui_fallbacks) / sizeof(ui_fallbacks[0])),
-                               16.0f * scale);
+        ui_font =
+            ui_try_fonts(ui_fallbacks, (iz)(sizeof(ui_fallbacks) / sizeof(ui_fallbacks[0])), 16.0f);
     }
     if (!ui_font) {
         ImFontConfig config{};
-        config.SizePixels = 13.0f * scale;
+        config.SizePixels = 13.0f;
         (void)ImGui::GetIO().Fonts->AddFontDefault(&config);
+    }
+
+    // SemiBold is used for the menu-bar labels. It is optional: without the
+    // file, titles fall back to the interface face.
+    g_semibold_font = nullptr;
+    if (arena && directory.len > 0) {
+        Str semibold = str_join(arena, directory, str_from_cstr("fonts/Inter-SemiBold.ttf"));
+        if (file_exists(semibold)) {
+            g_semibold_font =
+                ImGui::GetIO().Fonts->AddFontFromFileTTF(str_to_cstr(arena, semibold), 16.0f);
+        }
     }
 }
 
@@ -64,44 +80,47 @@ void ui_apply_style() {
     // Dark grey surfaces with a single blue accent, closer to a system panel
     // than to ImGui's default theme.
     ImVec4* c = style.Colors;
-    c[ImGuiCol_Text] = ImVec4(0.91f, 0.91f, 0.93f, 1.00f);
-    c[ImGuiCol_TextDisabled] = ImVec4(0.50f, 0.50f, 0.55f, 1.00f);
-    c[ImGuiCol_WindowBg] = ImVec4(0.11f, 0.11f, 0.12f, 1.00f);
-    c[ImGuiCol_ChildBg] = ImVec4(0.09f, 0.09f, 0.10f, 1.00f);
-    c[ImGuiCol_PopupBg] = ImVec4(0.14f, 0.14f, 0.15f, 0.98f);
-    c[ImGuiCol_Border] = ImVec4(0.24f, 0.24f, 0.27f, 0.85f);
+    // Neutral grey surfaces: every channel of a grey is identical, so the only
+    // colour in the theme is the accent.
+    c[ImGuiCol_Text] = ImVec4(0.92f, 0.92f, 0.92f, 1.00f);
+    c[ImGuiCol_TextDisabled] = ImVec4(0.52f, 0.52f, 0.52f, 1.00f);
+    c[ImGuiCol_WindowBg] = ImVec4(0.09f, 0.09f, 0.09f, 1.00f);
+    c[ImGuiCol_ChildBg] = ImVec4(0.075f, 0.075f, 0.075f, 1.00f);
+    c[ImGuiCol_PopupBg] = ImVec4(0.12f, 0.12f, 0.12f, 0.98f);
+    c[ImGuiCol_Border] = ImVec4(0.21f, 0.21f, 0.21f, 0.85f);
     c[ImGuiCol_BorderShadow] = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
-    c[ImGuiCol_FrameBg] = ImVec4(0.17f, 0.17f, 0.19f, 1.00f);
-    c[ImGuiCol_FrameBgHovered] = ImVec4(0.22f, 0.22f, 0.24f, 1.00f);
-    c[ImGuiCol_FrameBgActive] = ImVec4(0.26f, 0.26f, 0.29f, 1.00f);
-    c[ImGuiCol_TitleBg] = ImVec4(0.12f, 0.12f, 0.13f, 1.00f);
-    c[ImGuiCol_TitleBgActive] = ImVec4(0.14f, 0.14f, 0.16f, 1.00f);
-    c[ImGuiCol_TitleBgCollapsed] = ImVec4(0.12f, 0.12f, 0.13f, 1.00f);
-    c[ImGuiCol_MenuBarBg] = ImVec4(0.13f, 0.13f, 0.15f, 1.00f);
-    c[ImGuiCol_ScrollbarBg] = ImVec4(0.09f, 0.09f, 0.10f, 1.00f);
-    c[ImGuiCol_ScrollbarGrab] = ImVec4(0.30f, 0.30f, 0.33f, 1.00f);
-    c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.36f, 0.36f, 0.40f, 1.00f);
-    c[ImGuiCol_ScrollbarGrabActive] = ImVec4(0.42f, 0.42f, 0.46f, 1.00f);
+    c[ImGuiCol_FrameBg] = ImVec4(0.15f, 0.15f, 0.15f, 1.00f);
+    c[ImGuiCol_FrameBgHovered] = ImVec4(0.195f, 0.195f, 0.195f, 1.00f);
+    c[ImGuiCol_FrameBgActive] = ImVec4(0.24f, 0.24f, 0.24f, 1.00f);
+    c[ImGuiCol_TitleBg] = ImVec4(0.095f, 0.095f, 0.095f, 1.00f);
+    c[ImGuiCol_TitleBgActive] = ImVec4(0.12f, 0.12f, 0.12f, 1.00f);
+    c[ImGuiCol_TitleBgCollapsed] = ImVec4(0.095f, 0.095f, 0.095f, 1.00f);
+    c[ImGuiCol_MenuBarBg] = ImVec4(0.105f, 0.105f, 0.105f, 1.00f);
+    c[ImGuiCol_ScrollbarBg] = ImVec4(0.075f, 0.075f, 0.075f, 1.00f);
+    c[ImGuiCol_ScrollbarGrab] = ImVec4(0.28f, 0.28f, 0.28f, 1.00f);
+    c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.34f, 0.34f, 0.34f, 1.00f);
+    c[ImGuiCol_ScrollbarGrabActive] = ImVec4(0.40f, 0.40f, 0.40f, 1.00f);
     c[ImGuiCol_CheckMark] = ImVec4(0.32f, 0.55f, 0.95f, 1.00f);
     c[ImGuiCol_SliderGrab] = ImVec4(0.32f, 0.55f, 0.95f, 1.00f);
     c[ImGuiCol_SliderGrabActive] = ImVec4(0.42f, 0.64f, 1.00f, 1.00f);
-    c[ImGuiCol_Button] = ImVec4(0.20f, 0.20f, 0.23f, 1.00f);
-    c[ImGuiCol_ButtonHovered] = ImVec4(0.26f, 0.26f, 0.30f, 1.00f);
-    c[ImGuiCol_ButtonActive] = ImVec4(0.32f, 0.32f, 0.37f, 1.00f);
-    c[ImGuiCol_Header] = ImVec4(0.25f, 0.25f, 0.30f, 1.00f);
-    c[ImGuiCol_HeaderHovered] = ImVec4(0.30f, 0.30f, 0.35f, 1.00f);
-    c[ImGuiCol_HeaderActive] = ImVec4(0.34f, 0.34f, 0.40f, 1.00f);
-    c[ImGuiCol_Separator] = ImVec4(0.24f, 0.24f, 0.27f, 1.00f);
+    c[ImGuiCol_Button] = ImVec4(0.175f, 0.175f, 0.175f, 1.00f);
+    c[ImGuiCol_ButtonHovered] = ImVec4(0.22f, 0.22f, 0.22f, 1.00f);
+    c[ImGuiCol_ButtonActive] = ImVec4(0.27f, 0.27f, 0.27f, 1.00f);
+    c[ImGuiCol_Header] = ImVec4(0.22f, 0.22f, 0.22f, 1.00f);
+    c[ImGuiCol_HeaderHovered] = ImVec4(0.26f, 0.26f, 0.26f, 1.00f);
+    c[ImGuiCol_HeaderActive] = ImVec4(0.30f, 0.30f, 0.30f, 1.00f);
+    c[ImGuiCol_Separator] = ImVec4(0.21f, 0.21f, 0.21f, 1.00f);
     c[ImGuiCol_SeparatorHovered] = ImVec4(0.32f, 0.55f, 0.95f, 1.00f);
     c[ImGuiCol_SeparatorActive] = ImVec4(0.42f, 0.64f, 1.00f, 1.00f);
-    c[ImGuiCol_ResizeGrip] = ImVec4(0.30f, 0.30f, 0.33f, 0.60f);
+    c[ImGuiCol_ResizeGrip] = ImVec4(0.30f, 0.30f, 0.30f, 0.60f);
     c[ImGuiCol_ResizeGripHovered] = ImVec4(0.32f, 0.55f, 0.95f, 0.80f);
     c[ImGuiCol_ResizeGripActive] = ImVec4(0.42f, 0.64f, 1.00f, 0.90f);
-    c[ImGuiCol_TableHeaderBg] = ImVec4(0.16f, 0.16f, 0.18f, 1.00f);
-    c[ImGuiCol_TableBorderStrong] = ImVec4(0.24f, 0.24f, 0.27f, 1.00f);
-    c[ImGuiCol_TableBorderLight] = ImVec4(0.20f, 0.20f, 0.22f, 1.00f);
+    c[ImGuiCol_TableHeaderBg] = ImVec4(0.14f, 0.14f, 0.14f, 1.00f);
+    c[ImGuiCol_TableBorderStrong] = ImVec4(0.21f, 0.21f, 0.21f, 1.00f);
+    c[ImGuiCol_TableBorderLight] = ImVec4(0.185f, 0.185f, 0.185f, 1.00f);
     c[ImGuiCol_TableRowBg] = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
     c[ImGuiCol_TableRowBgAlt] = ImVec4(1.00f, 1.00f, 1.00f, 0.02f);
+    c[ImGuiCol_TextLink] = ImVec4(0.42f, 0.64f, 1.00f, 1.00f);
     c[ImGuiCol_TextSelectedBg] = ImVec4(0.32f, 0.55f, 0.95f, 0.35f);
     c[ImGuiCol_NavCursor] = ImVec4(0.32f, 0.55f, 0.95f, 1.00f);
     c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.00f, 0.00f, 0.00f, 0.45f);
@@ -114,12 +133,16 @@ void ui_apply_style() {
     style.ScrollbarRounding = 6.0f;
     style.GrabRounding = 5.0f;
     style.TabRounding = 5.0f;
+    // Hover highlights in menus and lists sit inside their row instead of
+    // filling it edge to edge.
+    style.MenuItemRounding = 4.0f;
+    style.SelectableRounding = 4.0f;
     style.WindowBorderSize = 1.0f;
     style.FrameBorderSize = 0.0f;
     style.PopupBorderSize = 1.0f;
-    style.WindowPadding = ImVec2(10.0f, 8.0f);
+    style.WindowPadding = ImVec2(12.0f, 10.0f);
     style.FramePadding = ImVec2(8.0f, 4.0f);
-    style.ItemSpacing = ImVec2(8.0f, 6.0f);
+    style.ItemSpacing = ImVec2(8.0f, 8.0f);
     style.ItemInnerSpacing = ImVec2(6.0f, 4.0f);
     style.CellPadding = ImVec2(6.0f, 4.0f);
 }
@@ -206,17 +229,54 @@ static bool toggle_item(char const* label, bool* value, bool locked) {
     return changed;
 }
 
+// A settings row with its label on the left and the control on the right, the
+// same shape as the pill toggles. ImGui's own Combo()/SliderInt() put the label
+// after the widget, which looks wrong in these menus.
+static float row_control_width() { return 150.0f; }
+
+static void begin_control_row(char const* label) {
+    ImGui::PushID(label);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine();
+    float width = row_control_width();
+    float offset = ImGui::GetContentRegionAvail().x - width;
+    if (offset > 0.0f) {
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + offset);
+    }
+}
+
+static void end_control_row() { ImGui::PopID(); }
+
+static bool combo_row(char const* label, int* current, char const* const* items, int count,
+                      bool locked) {
+    begin_control_row(label);
+    ImGui::SetNextItemWidth(row_control_width());
+    if (locked) {
+        ImGui::BeginDisabled();
+    }
+    bool changed = ImGui::Combo("##value", current, items, count);
+    if (locked) {
+        ImGui::EndDisabled();
+    }
+    end_control_row();
+    return changed;
+}
+
+static bool slider_row(char const* label, int* value, int minimum, int maximum,
+                       char const* format) {
+    begin_control_row(label);
+    ImGui::SetNextItemWidth(row_control_width());
+    bool changed = ImGui::SliderInt("##value", value, minimum, maximum, format);
+    end_control_row();
+    return changed;
+}
+
 static bool scale_item(u32* scale, bool locked) {
     static char const* const items[] = {"Fit desktop", "1x", "2x", "3x", "4x",
                                         "5x",          "6x", "7x", "8x"};
     int current = (int)*scale;
-    if (locked) {
-        ImGui::BeginDisabled();
-    }
-    bool changed = ImGui::Combo("Scale", &current, items, 9);
-    if (locked) {
-        ImGui::EndDisabled();
-    }
+    bool changed = combo_row("Scale", &current, items, 9, locked);
     if (changed) {
         *scale = (u32)current;
     }
@@ -225,7 +285,7 @@ static bool scale_item(u32* scale, bool locked) {
 
 static bool volume_item(u32* volume) {
     int value = (int)*volume;
-    bool changed = ImGui::SliderInt("Volume", &value, 0, 100, "%d%%");
+    bool changed = slider_row("Volume", &value, 0, 100, "%d%%");
     if (changed) {
         *volume = (u32)value;
     }
@@ -238,13 +298,7 @@ static bool region_item(ConsoleRegion* region, bool* region_set, bool locked) {
     if (*region_set) {
         current = 1 + (int)*region;
     }
-    if (locked) {
-        ImGui::BeginDisabled();
-    }
-    bool changed = ImGui::Combo("Region", &current, items, 4);
-    if (locked) {
-        ImGui::EndDisabled();
-    }
+    bool changed = combo_row("Region", &current, items, 4, locked);
     if (changed) {
         *region_set = current != 0;
         if (current > 0) {
@@ -262,13 +316,7 @@ static bool jit_item(JitMode* mode, bool locked) {
     } else if (*mode == JitMode::On) {
         current = 1;
     }
-    if (locked) {
-        ImGui::BeginDisabled();
-    }
-    bool changed = ImGui::Combo("JIT", &current, items, 3);
-    if (locked) {
-        ImGui::EndDisabled();
-    }
+    bool changed = combo_row("JIT", &current, items, 3, locked);
     if (changed) {
         *mode = current == 0 ? JitMode::Off : (current == 1 ? JitMode::On : JitMode::Auto);
     }
@@ -283,13 +331,7 @@ static bool fastmem_item(FastmemMode* mode, bool locked) {
     } else if (*mode == FastmemMode::On) {
         current = 1;
     }
-    if (locked) {
-        ImGui::BeginDisabled();
-    }
-    bool changed = ImGui::Combo("Fastmem", &current, items, 3);
-    if (locked) {
-        ImGui::EndDisabled();
-    }
+    bool changed = combo_row("Fastmem", &current, items, 3, locked);
     if (changed) {
         *mode =
             current == 0 ? FastmemMode::Off : (current == 1 ? FastmemMode::On : FastmemMode::Auto);
@@ -297,21 +339,61 @@ static bool fastmem_item(FastmemMode* mode, bool locked) {
     return changed;
 }
 
+static void about_key_row(char const* action, char const* keys) {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(action);
+    ImGui::TableNextColumn();
+    ImGui::TextDisabled("%s", keys);
+}
+
 static void draw_about(Ui* ui) {
     if (ui->about_open) {
         ImGui::OpenPopup("About psx");
         ui->about_open = false;
     }
-    if (!ImGui::BeginPopupModal("About psx", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    // No ImGui title bar: the heading is drawn at a larger size instead, which
+    // is the only way to size a popup title independently of its body.
+    if (!ImGui::BeginPopupModal("About psx", nullptr,
+                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         return;
     }
-    ImGui::TextUnformatted("psx - a PlayStation 1 emulator");
+
+    f32 base_size = ImGui::GetStyle().FontSizeBase;
+    ImGui::PushFont(g_semibold_font, base_size * 1.6f);
+    ImGui::TextUnformatted("psx");
+    ImGui::PopFont();
+    ImGui::TextDisabled("PlayStation 1 emulator");
+
+    ImGui::Spacing();
+    ImGui::SeparatorText("Controls");
+    if (ImGui::BeginTable("about-keys", 2, ImGuiTableFlags_SizingFixedFit)) {
+        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 150.0f);
+        ImGui::TableSetupColumn("Keys");
+        about_key_row("D-pad", "Arrow keys");
+        about_key_row("Cross / Square", "X / Z");
+        about_key_row("Circle / Triangle", "C / V");
+        about_key_row("Start / Select", "Return / Backspace");
+        about_key_row("L1 / R1", "Q / E");
+        about_key_row("L2 / R2", "1 / 3");
+        ImGui::EndTable();
+    }
+
+    ImGui::Spacing();
+    ImGui::SeparatorText("Media");
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 320.0f);
+    ImGui::TextUnformatted(
+        "Drop a disc image, a BIOS, or a PS-EXE onto the window, or pick one from the PSX menu.");
+    ImGui::PopTextWrapPos();
+
+    ImGui::Spacing();
     ImGui::Separator();
-    ImGui::TextUnformatted("Keys: arrows = d-pad, X/Z/C/V = cross/square/circle/triangle,");
-    ImGui::TextUnformatted("Return = start, Backspace = select, Q/E = L1/R1, 1/3 = L2/R2.");
-    ImGui::TextUnformatted("Drop a disc, BIOS, or .exe file on the window to load it.");
-    ImGui::Separator();
-    if (ImGui::Button("Close")) {
+    ImGui::TextLinkOpenURL("github.com/elias-ka/psx", "https://github.com/elias-ka/psx");
+
+    ImGui::Spacing();
+    float close_width = 90.0f;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - close_width);
+    if (ImGui::Button("Close", ImVec2(close_width, 0.0f))) {
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
@@ -388,6 +470,13 @@ void ui_frame(Ui* ui, UiModel const& model, UiCommand* command) {
     bool locked = model.settings_locked;
 
     if (ImGui::BeginMainMenuBar()) {
+        // The bar's labels use the semibold face. The push lives in the menu
+        // bar window, so it is popped there too.
+        bool title_font = g_semibold_font != nullptr;
+        if (title_font) {
+            ImGui::PushFont(g_semibold_font, 0.0f);
+        }
+
         if (ImGui::BeginMenu("PSX")) {
             if (model.state == AppState::Launcher) {
                 if (ImGui::MenuItem("Open Disc...")) {
@@ -497,11 +586,13 @@ void ui_frame(Ui* ui, UiModel const& model, UiCommand* command) {
         }
 
         if (ImGui::BeginMenu("Help")) {
-
             if (ImGui::MenuItem("About psx")) {
                 ui->about_open = true;
             }
             ImGui::EndMenu();
+        }
+        if (title_font) {
+            ImGui::PopFont();
         }
         ImGui::EndMainMenuBar();
     }
