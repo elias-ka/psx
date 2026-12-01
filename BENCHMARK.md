@@ -119,6 +119,12 @@ The tool runs the documented ALU workload with `--path all --cycles 20000000`,
 reports the median and min/max for each binary, and fails below a 1.10x median
 ratio by default. `--min-ratio` lowers or raises the gate for experiments.
 
+The specialized interpreter measured 87,805,952 cycles/s against a 79,356,449
+cycles/s baseline over 21 alternating pairs: **1.106x**, with candidate runs
+between 79,060,186 and 91,121,038 cycles/s. The same candidate ran the 3,000
+field Crash workload at 503.1 fields/s and a 629,595,465 cycles/s execution
+core, against 468.6 fields/s and 574,052,228 cycles/s for the baseline binary.
+
 ## Clean build timing
 
 Compile-time measurements use a clean Release build of the `psx` target from a

@@ -20,14 +20,14 @@
 - [x] 3.2 Move the common ALU, shift, logic, immediate, branch, and jump ops onto `BlockState` while keeping the general register file in `Cpu::gpr`; verify registers, HI/LO, PC, `written_mask`, and cycles match single-step execution
 - [x] 3.3 Keep COP0/COP1/COP2/COP3, multiply/divide, GTE, unaligned access, cache-flush, and device operations on the existing handlers with a state sync at each boundary; verify the corresponding differential cases pass
 - [x] 3.4 Add a differential sweep that runs every cached `BlockOp` through the specialized path and compares the full `Cpu` snapshot after each op; verify `psx_test` passes and the sweep covers load-delay read/write, `LWL`/`LWR` merge, `r0`, branch delay slot, taken branch, device store, and each exception class
-- [ ] 3.5 Build the Release targets and commit the local-state stage separately; verify the full `ctest -R psx`, the PeterLemon CPU manifest, and the GPU and SPU manifests pass with the JIT on and off
+- [x] 3.5 Build the Release targets and commit the local-state stage separately; verify the full `ctest -R psx`, the PeterLemon CPU manifest, and the GPU and SPU manifests pass with the JIT on and off
 
 ## 4. Measurement and documentation
 
-- [ ] 4.1 Run the paired benchmark for at least five alternating baseline/candidate runs; verify the median scheduled rate is at least 1.10x the baseline and record the absolute rates and min/max spread in `design.md` and `BENCHMARK.md`
-- [ ] 4.2 Rerun the three clean core builds; verify the median is at most 1.10x the recorded pre-change median and record the instantiation list in `design.md`
-- [ ] 4.3 Run the documented ALU and game benchmarks on the candidate; verify the scheduled rate still meets the 75M cycles/s floor and the JIT and precise tiers do not regress beyond the recorded spread
-- [ ] 4.4 Verify the recorded instantiation set contains only the six loads, three stores, and block-runner variants, with no template parameter over `BlockOp`; record the check in `design.md`
+- [x] 4.1 Run the paired benchmark for at least five alternating baseline/candidate runs; verify the median scheduled rate is at least 1.10x the baseline and record the absolute rates and min/max spread in `design.md` and `BENCHMARK.md`
+- [x] 4.2 Rerun the three clean core builds; verify the median is at most 1.10x the recorded pre-change median and record the instantiation list in `design.md`
+- [x] 4.3 Run the documented ALU and game benchmarks on the candidate; verify the scheduled rate still meets the 75M cycles/s floor and the JIT and precise tiers do not regress beyond the recorded spread
+- [x] 4.4 Verify the recorded instantiation set contains only the six loads, three stores, and block-runner variants, with no template parameter over `BlockOp`; record the check in `design.md`
 
 ## 5. Integration
 

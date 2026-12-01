@@ -118,6 +118,13 @@ functions over `BlockState` and `Cpu::gpr`. They preserve `written_mask`,
 `cpu_jit_step_op` remains the single-op entry used by the JIT and tests and
 routes to the same handlers.
 
+The runner, its local handler switch, and the state sync/finish helpers are
+force-inlined. Without that, MSVC kept `BlockState` in memory across the helper
+calls and the scheduled ALU rate fell from about 74M to 36M cycles/s. With
+force-inlining the same code reached about 88M, so inlining is a hard
+implementation constraint, not a tuning preference. The force-inline macro is
+local to `cpu.cpp` and does not affect any other translation unit.
+
 Alternative rejected: caching the whole `Cpu` in locals and copying it back at
 block end. The register file and device-visible fields are too large, and any
 helper would need a full copy. Alternative rejected: a function-pointer threaded
@@ -184,6 +191,38 @@ write, `LWL`/`LWR` merge after a pending load, `r0` writes, a branch delay slot,
 a taken branch, a device store that ends the block, and exceptions from load,
 store, syscall, break, overflow, and coprocessor-unusable paths. The GPU
 golden-image suite and the PeterLemon CPU manifest remain required.
+
+## Measured results
+
+Acceptance session on the reference machine, Release build, baseline and
+candidate binaries alternated with `tools/bench_interpreter_pairs.py`.
+
+Paired ALU measurement, 21 counted pairs plus two warmup pairs:
+
+| Binary | Median | Min | Max |
+| --- | ---: | ---: | ---: |
+| Pre-change baseline | 79,356,449 cycles/s | 69,271,413 | 82,721,053 |
+| Specialized interpreter | 87,805,952 cycles/s | 79,060,186 | 91,121,038 |
+
+The median ratio is **1.106x**, above the 1.10x floor, and both the candidate
+median and its minimum stay above the 75M cycles/s absolute floor.
+
+The game workload (`--path game --frames 3000 --press start@3600,cross@3720,
+cross@7600 --stats`) ran at 503.1 fields/s with a 629,595,465 cycles/s
+execution core, against 468.6 fields/s and 574,052,228 cycles/s for the same
+baseline binary. The block tier moved from 95.8M to 91.6M cycles/s on its small
+share, while JIT and precise-core throughput did not regress.
+
+Clean `psx` target builds measured 17,395 ms, 17,640 ms, and 17,426 ms after the
+change (median 17,426 ms), against 21,692 ms, 20,257 ms, and 20,230 ms before
+(median 20,257 ms). The candidate median is 0.86x the baseline median, inside
+the 1.10x build budget.
+
+The instantiation set is exactly `load_bus<1,true>`, `load_bus<1,false>`,
+`load_bus<2,true>`, `load_bus<2,false>`, `load_bus<4,true>`,
+`load_bus<4,false>`, `store_bus<1>`, `store_bus<2>`, and `store_bus<4>`.
+There is no template parameter over `BlockOp`, and the only other new
+instantiation is the force-inlined local runner, which is a plain function.
 
 ## Risks / Trade-offs
 

@@ -1373,6 +1373,12 @@ void cpu_jit_muldiv(Cpu* cpu, u32 rs, u32 rt, u32 kind) {
     }
 }
 
+#if defined(_MSC_VER)
+#define BLOCK_FORCEINLINE __forceinline
+#else
+#define BLOCK_FORCEINLINE inline __attribute__((always_inline))
+#endif
+
 // Hot architectural state for the specialized block runner. The general
 // registers stay in Cpu; these fields are the per-op bookkeeping that would
 // otherwise round-trip through memory for every instruction.
@@ -1391,7 +1397,7 @@ struct BlockState {
     bool branch_taken;
 };
 
-static void block_state_load(BlockState* state, Cpu const* cpu) {
+static BLOCK_FORCEINLINE void block_state_load(BlockState* state, Cpu const* cpu) {
     state->pc = cpu->pc;
     state->next_pc = cpu->next_pc;
     state->current_pc = cpu->current_pc;
@@ -1406,7 +1412,7 @@ static void block_state_load(BlockState* state, Cpu const* cpu) {
     state->branch_taken = cpu->branch_taken;
 }
 
-static void block_state_store(Cpu* cpu, BlockState const* state) {
+static BLOCK_FORCEINLINE void block_state_store(Cpu* cpu, BlockState const* state) {
     cpu->pc = state->pc;
     cpu->next_pc = state->next_pc;
     cpu->current_pc = state->current_pc;
@@ -1421,14 +1427,14 @@ static void block_state_store(Cpu* cpu, BlockState const* state) {
     cpu->branch_taken = state->branch_taken;
 }
 
-static inline void state_set_gpr(Cpu* cpu, BlockState* state, u32 index, u32 value) {
+static BLOCK_FORCEINLINE void state_set_gpr(Cpu* cpu, BlockState* state, u32 index, u32 value) {
     if (index != 0) {
         cpu->gpr[index] = value;
         state->written_mask |= 1u << index;
     }
 }
 
-static void state_branch(BlockState* state, u32 target, bool take) {
+static BLOCK_FORCEINLINE void state_branch(BlockState* state, u32 target, bool take) {
     state->delay_next = true;
     state->branch_taken = take;
     if (take) {
@@ -1436,46 +1442,14 @@ static void state_branch(BlockState* state, u32 target, bool take) {
     }
 }
 
-static bool block_op_is_local(u8 id) {
-    switch ((BlockOp)id) {
-    case BlockOp::Nop:
-    case BlockOp::Sll:
-    case BlockOp::Srl:
-    case BlockOp::Sra:
-    case BlockOp::Sllv:
-    case BlockOp::Srlv:
-    case BlockOp::Srav:
-    case BlockOp::Addu:
-    case BlockOp::Subu:
-    case BlockOp::And:
-    case BlockOp::Or:
-    case BlockOp::Xor:
-    case BlockOp::Nor:
-    case BlockOp::Slt:
-    case BlockOp::Sltu:
-    case BlockOp::Addiu:
-    case BlockOp::Slti:
-    case BlockOp::Sltiu:
-    case BlockOp::Andi:
-    case BlockOp::Ori:
-    case BlockOp::Xori:
-    case BlockOp::Lui:
-    case BlockOp::Jr:
-    case BlockOp::Jalr:
-    case BlockOp::J:
-    case BlockOp::Jal:
-    case BlockOp::Beq:
-    case BlockOp::Bne:
-    case BlockOp::Blez:
-    case BlockOp::Bgtz:
-    case BlockOp::Regimm:
-        return true;
-    default:
-        return false;
-    }
+static BLOCK_FORCEINLINE bool block_op_is_local(u8 id) {
+    // BlockOp ids 0..63. The mask is the local set: Nop, the register and
+    // immediate ALU ops, and the branch/jump ops handled by BlockState.
+    constexpr u64 LOCAL_LOW = 0x001FDFFFA003FEull;
+    return id < 64 && ((LOCAL_LOW >> id) & 1u) != 0;
 }
 
-static bool block_execute_local(Cpu* cpu, CachedOp const* op, BlockState* state) {
+static BLOCK_FORCEINLINE bool block_execute_local(Cpu* cpu, CachedOp const* op, BlockState* state) {
     switch ((BlockOp)op->id) {
     case BlockOp::Nop:
         break;
@@ -1637,8 +1611,8 @@ bool cpu_jit_step_op(Cpu* cpu, Bus* bus, CachedBlock const* block, u32 index) {
     return step_cached_op(cpu, bus, block, index);
 }
 
-static bool block_finish_local(Cpu* cpu, Bus* bus, BlockState* state, CachedOp const* op,
-                               PendingLoad previous) {
+static BLOCK_FORCEINLINE bool block_finish_local(Cpu* cpu, Bus* bus, BlockState* state,
+                                                 CachedOp const* op, PendingLoad previous) {
     if (!state->exception_taken && previous.valid &&
         (state->written_mask & (1u << previous.reg)) == 0) {
         state_set_gpr(cpu, state, previous.reg, previous.value);
