@@ -1373,6 +1373,222 @@ void cpu_jit_muldiv(Cpu* cpu, u32 rs, u32 rt, u32 kind) {
     }
 }
 
+// Hot architectural state for the specialized block runner. The general
+// registers stay in Cpu; these fields are the per-op bookkeeping that would
+// otherwise round-trip through memory for every instruction.
+struct BlockState {
+    u32 pc;
+    u32 next_pc;
+    u32 current_pc;
+    u32 cycles;
+    u64 cycles_total;
+    PendingLoad pending_load;
+    PendingLoad previous_load;
+    u32 written_mask;
+    bool in_delay_slot;
+    bool delay_next;
+    bool exception_taken;
+    bool branch_taken;
+};
+
+static void block_state_load(BlockState* state, Cpu const* cpu) {
+    state->pc = cpu->pc;
+    state->next_pc = cpu->next_pc;
+    state->current_pc = cpu->current_pc;
+    state->cycles = cpu->cycles;
+    state->cycles_total = cpu->cycles_total;
+    state->pending_load = cpu->pending_load;
+    state->previous_load = cpu->previous_load;
+    state->written_mask = cpu->written_mask;
+    state->in_delay_slot = cpu->in_delay_slot;
+    state->delay_next = cpu->delay_next;
+    state->exception_taken = cpu->exception_taken;
+    state->branch_taken = cpu->branch_taken;
+}
+
+static void block_state_store(Cpu* cpu, BlockState const* state) {
+    cpu->pc = state->pc;
+    cpu->next_pc = state->next_pc;
+    cpu->current_pc = state->current_pc;
+    cpu->cycles = state->cycles;
+    cpu->cycles_total = state->cycles_total;
+    cpu->pending_load = state->pending_load;
+    cpu->previous_load = state->previous_load;
+    cpu->written_mask = state->written_mask;
+    cpu->in_delay_slot = state->in_delay_slot;
+    cpu->delay_next = state->delay_next;
+    cpu->exception_taken = state->exception_taken;
+    cpu->branch_taken = state->branch_taken;
+}
+
+static inline void state_set_gpr(Cpu* cpu, BlockState* state, u32 index, u32 value) {
+    if (index != 0) {
+        cpu->gpr[index] = value;
+        state->written_mask |= 1u << index;
+    }
+}
+
+static void state_branch(BlockState* state, u32 target, bool take) {
+    state->delay_next = true;
+    state->branch_taken = take;
+    if (take) {
+        state->next_pc = target;
+    }
+}
+
+static bool block_op_is_local(u8 id) {
+    switch ((BlockOp)id) {
+    case BlockOp::Nop:
+    case BlockOp::Sll:
+    case BlockOp::Srl:
+    case BlockOp::Sra:
+    case BlockOp::Sllv:
+    case BlockOp::Srlv:
+    case BlockOp::Srav:
+    case BlockOp::Addu:
+    case BlockOp::Subu:
+    case BlockOp::And:
+    case BlockOp::Or:
+    case BlockOp::Xor:
+    case BlockOp::Nor:
+    case BlockOp::Slt:
+    case BlockOp::Sltu:
+    case BlockOp::Addiu:
+    case BlockOp::Slti:
+    case BlockOp::Sltiu:
+    case BlockOp::Andi:
+    case BlockOp::Ori:
+    case BlockOp::Xori:
+    case BlockOp::Lui:
+    case BlockOp::Jr:
+    case BlockOp::Jalr:
+    case BlockOp::J:
+    case BlockOp::Jal:
+    case BlockOp::Beq:
+    case BlockOp::Bne:
+    case BlockOp::Blez:
+    case BlockOp::Bgtz:
+    case BlockOp::Regimm:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool block_execute_local(Cpu* cpu, CachedOp const* op, BlockState* state) {
+    switch ((BlockOp)op->id) {
+    case BlockOp::Nop:
+        break;
+    case BlockOp::Sll:
+        state_set_gpr(cpu, state, op->rd, get_gpr(cpu, op->rt) << op->sa);
+        break;
+    case BlockOp::Srl:
+        state_set_gpr(cpu, state, op->rd, get_gpr(cpu, op->rt) >> op->sa);
+        break;
+    case BlockOp::Sra:
+        state_set_gpr(cpu, state, op->rd, (u32)((s32)get_gpr(cpu, op->rt) >> op->sa));
+        break;
+    case BlockOp::Sllv:
+        state_set_gpr(cpu, state, op->rd, get_gpr(cpu, op->rt) << (get_gpr(cpu, op->rs) & 31u));
+        break;
+    case BlockOp::Srlv:
+        state_set_gpr(cpu, state, op->rd, get_gpr(cpu, op->rt) >> (get_gpr(cpu, op->rs) & 31u));
+        break;
+    case BlockOp::Srav:
+        state_set_gpr(cpu, state, op->rd,
+                      (u32)((s32)get_gpr(cpu, op->rt) >> (get_gpr(cpu, op->rs) & 31u)));
+        break;
+    case BlockOp::Addu:
+        state_set_gpr(cpu, state, op->rd, get_gpr(cpu, op->rs) + get_gpr(cpu, op->rt));
+        break;
+    case BlockOp::Subu:
+        state_set_gpr(cpu, state, op->rd, get_gpr(cpu, op->rs) - get_gpr(cpu, op->rt));
+        break;
+    case BlockOp::And:
+        state_set_gpr(cpu, state, op->rd, get_gpr(cpu, op->rs) & get_gpr(cpu, op->rt));
+        break;
+    case BlockOp::Or:
+        state_set_gpr(cpu, state, op->rd, get_gpr(cpu, op->rs) | get_gpr(cpu, op->rt));
+        break;
+    case BlockOp::Xor:
+        state_set_gpr(cpu, state, op->rd, get_gpr(cpu, op->rs) ^ get_gpr(cpu, op->rt));
+        break;
+    case BlockOp::Nor:
+        state_set_gpr(cpu, state, op->rd, ~(get_gpr(cpu, op->rs) | get_gpr(cpu, op->rt)));
+        break;
+    case BlockOp::Slt:
+        state_set_gpr(cpu, state, op->rd,
+                      (s32)get_gpr(cpu, op->rs) < (s32)get_gpr(cpu, op->rt) ? 1u : 0u);
+        break;
+    case BlockOp::Sltu:
+        state_set_gpr(cpu, state, op->rd, get_gpr(cpu, op->rs) < get_gpr(cpu, op->rt) ? 1u : 0u);
+        break;
+    case BlockOp::Addiu:
+        state_set_gpr(cpu, state, op->rt, get_gpr(cpu, op->rs) + op->aux);
+        break;
+    case BlockOp::Slti:
+        state_set_gpr(cpu, state, op->rt,
+                      (s32)get_gpr(cpu, op->rs) < (s32)op->aux ? 1u : 0u);
+        break;
+    case BlockOp::Sltiu:
+        state_set_gpr(cpu, state, op->rt, get_gpr(cpu, op->rs) < op->aux ? 1u : 0u);
+        break;
+    case BlockOp::Andi:
+        state_set_gpr(cpu, state, op->rt, get_gpr(cpu, op->rs) & op->aux);
+        break;
+    case BlockOp::Ori:
+        state_set_gpr(cpu, state, op->rt, get_gpr(cpu, op->rs) | op->aux);
+        break;
+    case BlockOp::Xori:
+        state_set_gpr(cpu, state, op->rt, get_gpr(cpu, op->rs) ^ op->aux);
+        break;
+    case BlockOp::Lui:
+        state_set_gpr(cpu, state, op->rt, op->aux << 16);
+        break;
+    case BlockOp::Jr:
+        state_branch(state, get_gpr(cpu, op->rs), true);
+        break;
+    case BlockOp::Jalr: {
+        u32 target = get_gpr(cpu, op->rs);
+        state_set_gpr(cpu, state, op->rd, state->current_pc + 8);
+        state_branch(state, target, true);
+        break;
+    }
+    case BlockOp::J:
+        state_branch(state, op->aux, true);
+        break;
+    case BlockOp::Jal:
+        state_set_gpr(cpu, state, 31, state->current_pc + 8);
+        state_branch(state, op->aux, true);
+        break;
+    case BlockOp::Beq:
+        state_branch(state, op->aux, get_gpr(cpu, op->rs) == get_gpr(cpu, op->rt));
+        break;
+    case BlockOp::Bne:
+        state_branch(state, op->aux, get_gpr(cpu, op->rs) != get_gpr(cpu, op->rt));
+        break;
+    case BlockOp::Blez:
+        state_branch(state, op->aux, (s32)get_gpr(cpu, op->rs) <= 0);
+        break;
+    case BlockOp::Bgtz:
+        state_branch(state, op->aux, (s32)get_gpr(cpu, op->rs) > 0);
+        break;
+    case BlockOp::Regimm: {
+        u32 rs_value = get_gpr(cpu, op->rs);
+        bool bgez = (op->rt & 1u) != 0;
+        bool take = ((s32)rs_value < 0) ^ bgez;
+        if ((op->rt & 0x1Eu) == 0x10u) {
+            state_set_gpr(cpu, state, 31, state->current_pc + 8);
+        }
+        state_branch(state, op->aux, take);
+        break;
+    }
+    default:
+        return false;
+    }
+    return true;
+}
+
 // One op's architectural bookkeeping, shared by the block interpreter and the
 // phase-1 JIT backend. Returns true when the block must stop after the op.
 static bool step_cached_op(Cpu* cpu, Bus* bus, CachedBlock const* block, u32 index) {
@@ -1421,19 +1637,69 @@ bool cpu_jit_step_op(Cpu* cpu, Bus* bus, CachedBlock const* block, u32 index) {
     return step_cached_op(cpu, bus, block, index);
 }
 
+static bool block_finish_local(Cpu* cpu, Bus* bus, BlockState* state, CachedOp const* op,
+                               PendingLoad previous) {
+    if (!state->exception_taken && previous.valid &&
+        (state->written_mask & (1u << previous.reg)) == 0) {
+        state_set_gpr(cpu, state, previous.reg, previous.value);
+    }
+    state->previous_load.valid = false;
+
+    if (state->pending_load.valid) {
+        if (op->load_mode == BLOCK_LOAD_IMMEDIATE) {
+            state_set_gpr(cpu, state, state->pending_load.reg, state->pending_load.value);
+            state->pending_load.valid = false;
+        } else if (op->load_mode == BLOCK_LOAD_CANCEL) {
+            state->pending_load.valid = false;
+        }
+    }
+
+    state->cycles_total += state->cycles ? state->cycles : 1;
+    return state->exception_taken || bus->immediate;
+}
+
 u32 cpu_run_block(Cpu* cpu, Bus* bus, CachedBlock const* block) {
     u64 start = cpu->cycles_total;
+    BlockState state;
+    block_state_load(&state, cpu);
+
     for (u8 i = 0; i < block->count; i++) {
-        if (step_cached_op(cpu, bus, block, i)) {
-            break;
-        }
         CachedOp const* op = &block->ops[i];
-        if ((op->flags & BLOCK_OP_SIDE_EXIT) != 0 && cpu->branch_taken) {
+
+        if (block_op_is_local(op->id)) {
+            state.current_pc = block->pc + 4u * i;
+            state.exception_taken = false;
+            state.in_delay_slot = state.delay_next;
+            state.delay_next = false;
+            state.cycles = op->fetch_cycles;
+            PendingLoad previous = state.pending_load;
+            state.pending_load.valid = false;
+            state.previous_load = previous;
+            state.pc = state.next_pc;
+            state.next_pc = state.pc + 4;
+            state.written_mask = 0;
+
+            block_execute_local(cpu, op, &state);
+            if (block_finish_local(cpu, bus, &state, op, previous)) {
+                break;
+            }
+        } else {
+            // The existing handler switch performs its own per-op bookkeeping
+            // and must see the state left by the previous local op.
+            block_state_store(cpu, &state);
+            if (step_cached_op(cpu, bus, block, i)) {
+                block_state_load(&state, cpu);
+                break;
+            }
+            block_state_load(&state, cpu);
+        }
+
+        if ((op->flags & BLOCK_OP_SIDE_EXIT) != 0 && state.branch_taken) {
             u32 target = block->ops[i - 1].aux;
-            cpu->pc = target;
-            cpu->next_pc = target + 4;
-            cpu->delay_next = false;
-            cpu->in_delay_slot = false;
+            state.pc = target;
+            state.next_pc = target + 4;
+            state.delay_next = false;
+            state.in_delay_slot = false;
             break;
         }
     }
@@ -1441,6 +1707,7 @@ u32 cpu_run_block(Cpu* cpu, Bus* bus, CachedBlock const* block) {
     // The delay-slot bit describes the instruction just executed, not the next
     // fetch. A block always includes its branch's slot, so the next fetch is a
     // normal instruction and must not be forced onto the single-step path.
+    block_state_store(cpu, &state);
     cpu->in_delay_slot = false;
     return (u32)(cpu->cycles_total - start);
 }

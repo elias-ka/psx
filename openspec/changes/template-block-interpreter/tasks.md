@@ -12,14 +12,14 @@
 - [x] 2.1 Replace the interpreter's runtime load/store width-sign switch with the six load and three store instantiations, keeping the alignment, fault, cycle, and sign-extension behavior of `ps1_docs/cpu/cpuspecifications.md`; verify the block-versus-single-step differential tests and `psx_test_cpu` pass
 - [x] 2.2 Keep the `cpu_jit_load`/`cpu_jit_store` helper signatures and cold-caller behavior by dispatching once to the fixed instantiations; verify the JIT differential cases pass with fastmem on and off
 - [x] 2.3 Add differential cases for `LB`, `LBU`, `LH`, `LHU`, `LW`, `SB`, `SH`, and `SW` at aligned, misaligned, RAM, BIOS, scratchpad, and device addresses; verify `psx_test` passes and each case compares value, fault state, and cycles
-- [ ] 2.4 Build `psx`, `psx_bench`, and the test binaries in Release and commit the template stage separately; verify no warnings from the changed files and the commit contains no local-state changes
+- [x] 2.4 Build `psx`, `psx_bench`, and the test binaries in Release and commit the template stage separately; verify no warnings from the changed files and the commit contains no local-state changes
 
 ## 3. Local-state block runner
 
-- [ ] 3.1 Add the stack-local `BlockState` and the sync helper that writes PC, cycle, pending-load, and written-mask state to `Cpu`; verify the full block differential suite passes with the runner still calling the existing handler switch
-- [ ] 3.2 Move the common ALU, shift, logic, immediate, branch, and jump ops onto `BlockState` while keeping the general register file in `Cpu::gpr`; verify registers, HI/LO, PC, `written_mask`, and cycles match single-step execution
-- [ ] 3.3 Keep COP0/COP1/COP2/COP3, multiply/divide, GTE, unaligned access, cache-flush, and device operations on the existing handlers with a state sync at each boundary; verify the corresponding differential cases pass
-- [ ] 3.4 Add a differential sweep that runs every cached `BlockOp` through the specialized path and compares the full `Cpu` snapshot after each op; verify `psx_test` passes and the sweep covers load-delay read/write, `LWL`/`LWR` merge, `r0`, branch delay slot, taken branch, device store, and each exception class
+- [x] 3.1 Add the stack-local `BlockState` and the sync helper that writes PC, cycle, pending-load, and written-mask state to `Cpu`; verify the full block differential suite passes with the runner still calling the existing handler switch
+- [x] 3.2 Move the common ALU, shift, logic, immediate, branch, and jump ops onto `BlockState` while keeping the general register file in `Cpu::gpr`; verify registers, HI/LO, PC, `written_mask`, and cycles match single-step execution
+- [x] 3.3 Keep COP0/COP1/COP2/COP3, multiply/divide, GTE, unaligned access, cache-flush, and device operations on the existing handlers with a state sync at each boundary; verify the corresponding differential cases pass
+- [x] 3.4 Add a differential sweep that runs every cached `BlockOp` through the specialized path and compares the full `Cpu` snapshot after each op; verify `psx_test` passes and the sweep covers load-delay read/write, `LWL`/`LWR` merge, `r0`, branch delay slot, taken branch, device store, and each exception class
 - [ ] 3.5 Build the Release targets and commit the local-state stage separately; verify the full `ctest -R psx`, the PeterLemon CPU manifest, and the GPU and SPU manifests pass with the JIT on and off
 
 ## 4. Measurement and documentation

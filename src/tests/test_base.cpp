@@ -1036,6 +1036,14 @@ static u32 encode_i(u32 opcode, u32 rs, u32 rt, u32 imm) {
     return (opcode << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFFu);
 }
 
+static u32 encode_r(u32 rs, u32 rt, u32 rd, u32 sa, u32 funct) {
+    return (rs << 21) | (rt << 16) | (rd << 11) | (sa << 6) | funct;
+}
+
+static u32 encode_j(u32 opcode, u32 target) {
+    return (opcode << 26) | ((target >> 2) & 0x03FFFFFFu);
+}
+
 static void check_memory_case(bool condition, MemoryOpCase const& op, MemorySpaceCase const& space,
                               bool misaligned, char const* what) {
     if (!condition) {
@@ -1126,6 +1134,201 @@ static void test_block_memory_differential() {
                 bus_write32(bus, aligned, original);
             }
         }
+    }
+
+    arena_destroy(arena);
+}
+
+enum OpcodeKind : u8 {
+    OpcodeNormal,
+    OpcodeJump,
+    OpcodeJal,
+};
+
+enum OpcodeSetup : u8 {
+    SetupNone,
+    SetupAddOverflow,
+    SetupSubOverflow,
+    SetupDeviceBase,
+};
+
+struct OpcodeCase {
+    char const* name;
+    u32 inst;
+    OpcodeKind kind;
+    OpcodeSetup setup;
+};
+
+static void setup_opcode_cpu(Machine* machine, u32 pc, OpcodeSetup setup) {
+    reset_cpu_for_program(machine, pc);
+    for (u32 i = 1; i < 32; i++) {
+        machine->cpu.gpr[i] = 0x00000100u + i * 0x10u;
+    }
+    machine->cpu.gpr[8] = 7;
+    machine->cpu.gpr[9] = 0x00100000u;
+    machine->cpu.cop0[COP0_SR] = SR_CU0 | SR_CU1 | SR_CU2 | SR_CU3;
+    if (setup == SetupAddOverflow) {
+        machine->cpu.gpr[8] = 0x7FFFFFFFu;
+        machine->cpu.gpr[9] = 1;
+    } else if (setup == SetupSubOverflow) {
+        machine->cpu.gpr[8] = 0x80000000u;
+        machine->cpu.gpr[9] = 1;
+    } else if (setup == SetupDeviceBase) {
+        machine->cpu.gpr[9] = 0x1F801000u;
+    }
+    machine->bus.fault = false;
+}
+
+static void check_opcode_case(bool condition, char const* name, char const* what) {
+    if (!condition) {
+        std::println(stderr, "FAIL: {} ({})", name, what);
+        std::abort();
+    }
+}
+
+// Every cached BlockOp gets the same two-op prefix: the op under test and a
+// nop. Branches and jumps exercise their delay slot; faults stop the block after
+// one op. The full architectural snapshot, cycle count, and store value must
+// match single-step execution.
+static void test_block_opcode_differential() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+
+    OpcodeCase const cases[] = {
+        {"illegal", 0xFFFFFFFFu, OpcodeNormal, SetupNone},
+        {"nop", 0x00000000u, OpcodeNormal, SetupNone},
+        {"sll", encode_r(0, 9, 8, 2, 0x00), OpcodeNormal, SetupNone},
+        {"srl", encode_r(0, 9, 8, 2, 0x02), OpcodeNormal, SetupNone},
+        {"sra", encode_r(0, 9, 8, 2, 0x03), OpcodeNormal, SetupNone},
+        {"sllv", encode_r(9, 8, 10, 0, 0x04), OpcodeNormal, SetupNone},
+        {"srlv", encode_r(9, 8, 10, 0, 0x06), OpcodeNormal, SetupNone},
+        {"srav", encode_r(9, 8, 10, 0, 0x07), OpcodeNormal, SetupNone},
+        {"jr", encode_r(9, 0, 0, 0, 0x08), OpcodeNormal, SetupNone},
+        {"jalr", encode_r(9, 0, 31, 0, 0x09), OpcodeNormal, SetupNone},
+        {"syscall", encode_r(0, 0, 0, 0, 0x0C), OpcodeNormal, SetupNone},
+        {"break", encode_r(0, 0, 0, 0, 0x0D), OpcodeNormal, SetupNone},
+        {"mfhi", encode_r(0, 0, 8, 0, 0x10), OpcodeNormal, SetupNone},
+        {"mthi", encode_r(8, 0, 0, 0, 0x11), OpcodeNormal, SetupNone},
+        {"mflo", encode_r(0, 0, 8, 0, 0x12), OpcodeNormal, SetupNone},
+        {"mtlo", encode_r(8, 0, 0, 0, 0x13), OpcodeNormal, SetupNone},
+        {"mult", encode_r(8, 9, 0, 0, 0x18), OpcodeNormal, SetupNone},
+        {"multu", encode_r(8, 9, 0, 0, 0x19), OpcodeNormal, SetupNone},
+        {"div", encode_r(8, 9, 0, 0, 0x1A), OpcodeNormal, SetupNone},
+        {"divu", encode_r(8, 9, 0, 0, 0x1B), OpcodeNormal, SetupNone},
+        {"add", encode_r(8, 9, 10, 0, 0x20), OpcodeNormal, SetupNone},
+        {"addu", encode_r(8, 9, 10, 0, 0x21), OpcodeNormal, SetupNone},
+        {"addu-r0", encode_r(8, 9, 0, 0, 0x21), OpcodeNormal, SetupNone},
+        {"sub", encode_r(8, 9, 10, 0, 0x22), OpcodeNormal, SetupNone},
+        {"subu", encode_r(8, 9, 10, 0, 0x23), OpcodeNormal, SetupNone},
+        {"and", encode_r(8, 9, 10, 0, 0x24), OpcodeNormal, SetupNone},
+        {"or", encode_r(8, 9, 10, 0, 0x25), OpcodeNormal, SetupNone},
+        {"xor", encode_r(8, 9, 10, 0, 0x26), OpcodeNormal, SetupNone},
+        {"nor", encode_r(8, 9, 10, 0, 0x27), OpcodeNormal, SetupNone},
+        {"slt", encode_r(8, 9, 10, 0, 0x2A), OpcodeNormal, SetupNone},
+        {"sltu", encode_r(8, 9, 10, 0, 0x2B), OpcodeNormal, SetupNone},
+        {"regimm", encode_i(0x01, 8, 0x10, 1), OpcodeNormal, SetupNone},
+        {"j", 0, OpcodeJump, SetupNone},
+        {"jal", 0, OpcodeJal, SetupNone},
+        {"beq", encode_i(0x04, 8, 9, 1), OpcodeNormal, SetupNone},
+        {"bne", encode_i(0x05, 8, 9, 1), OpcodeNormal, SetupNone},
+        {"blez", encode_i(0x06, 8, 0, 1), OpcodeNormal, SetupNone},
+        {"bgtz", encode_i(0x07, 8, 0, 1), OpcodeNormal, SetupNone},
+        {"addi-overflow", encode_i(0x08, 8, 10, 1), OpcodeNormal, SetupAddOverflow},
+        {"addiu", encode_i(0x09, 8, 10, 1), OpcodeNormal, SetupNone},
+        {"slti", encode_i(0x0A, 8, 10, 1), OpcodeNormal, SetupNone},
+        {"sltiu", encode_i(0x0B, 8, 10, 1), OpcodeNormal, SetupNone},
+        {"andi", encode_i(0x0C, 8, 10, 0x0F), OpcodeNormal, SetupNone},
+        {"ori", encode_i(0x0D, 8, 10, 0x0F), OpcodeNormal, SetupNone},
+        {"xori", encode_i(0x0E, 8, 10, 0x0F), OpcodeNormal, SetupNone},
+        {"lui", encode_i(0x0F, 0, 8, 0x1234), OpcodeNormal, SetupNone},
+        {"cop0", 0x40086000u, OpcodeNormal, SetupNone},
+        {"cop1", 0x44080000u, OpcodeNormal, SetupNone},
+        {"cop2", 0x48080000u, OpcodeNormal, SetupNone},
+        {"cop3", 0x4C080000u, OpcodeNormal, SetupNone},
+        {"bc2", encode_i(0x12, 8, 0, 1), OpcodeNormal, SetupNone},
+        {"lb", encode_i(0x20, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"lh", encode_i(0x21, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"lwl", encode_i(0x22, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"lw", encode_i(0x23, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"lbu", encode_i(0x24, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"lhu", encode_i(0x25, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"lwr", encode_i(0x26, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"sb", encode_i(0x28, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"sh", encode_i(0x29, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"swl", encode_i(0x2A, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"sw", encode_i(0x2B, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"sw-device", encode_i(0x2B, 9, 8, 0xF0), OpcodeNormal, SetupDeviceBase},
+        {"swr", encode_i(0x2E, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"lwc0", encode_i(0x30, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"lwc1", encode_i(0x31, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"lwc2", encode_i(0x32, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"lwc3", encode_i(0x33, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"swc0", encode_i(0x38, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"swc1", encode_i(0x39, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"swc2", encode_i(0x3A, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"swc3", encode_i(0x3B, 9, 8, 0x80), OpcodeNormal, SetupNone},
+        {"add-overflow", encode_r(8, 9, 10, 0, 0x20), OpcodeNormal, SetupAddOverflow},
+        {"sub-overflow", encode_r(8, 9, 10, 0, 0x22), OpcodeNormal, SetupSubOverflow},
+    };
+
+    u32 case_index = 0;
+    for (OpcodeCase const& op : cases) {
+        u32 pc = 0x00120000u + case_index * 0x40u;
+        u32 target = pc + 0x200u;
+        case_index++;
+
+        u32 inst = op.inst;
+        if (op.kind == OpcodeJump) {
+            inst = encode_j(0x02, target);
+        } else if (op.kind == OpcodeJal) {
+            inst = encode_j(0x03, target);
+        }
+
+        for (u32 word = 0; word < 8; word++) {
+            bus_write32(bus, pc + word * 4, 0);
+        }
+        bus_write32(bus, pc, inst);
+
+        CachedBlock* block = code_cache_lookup(cache, bus, pc, nullptr, 0);
+        check(block != nullptr, "opcode differential block built");
+        CachedBlock partial = *block;
+        if (partial.count > 2) {
+            partial.count = 2;
+        }
+
+        bus_write32(bus, 0x00100080, 0xA1B2C3D4u);
+        setup_opcode_cpu(machine, pc, op.setup);
+        u32 block_cycles = cpu_run_block(&machine->cpu, bus, &partial);
+        Cpu block_cpu = machine->cpu;
+        bool block_fault = bus->fault;
+        bool block_immediate = bus->immediate;
+        u32 block_memory = bus_read32(bus, 0x00100080);
+
+        bus_write32(bus, 0x00100080, 0xA1B2C3D4u);
+        setup_opcode_cpu(machine, pc, op.setup);
+        u32 steps = block_cpu.current_pc == pc + 4u ? 2u : 1u;
+        for (u32 step = 0; step < steps; step++) {
+            cpu_step(&machine->cpu, bus);
+        }
+
+        check_opcode_case(cpu_state_same(&block_cpu, &machine->cpu), op.name, "state");
+        check_opcode_case(block_cycles == machine->cpu.cycles_total, op.name, "cycles");
+        check_opcode_case(block_cpu.cycles == machine->cpu.cycles, op.name, "step cycles");
+        // `written_mask` is per-instruction bookkeeping, not architectural
+        // state: the block path commits a load at the end of its immediate
+        // delay slot, while single-step commits it at the start of the next
+        // step, so the transient mask legitimately differs.
+        check_opcode_case(block_cpu.branch_taken == machine->cpu.branch_taken, op.name,
+                          "branch taken");
+        check_opcode_case(block_cpu.muldiv_ready == machine->cpu.muldiv_ready, op.name,
+                          "muldiv ready");
+        check_opcode_case(block_cpu.previous_load.valid == machine->cpu.previous_load.valid,
+                          op.name, "previous load valid");
+        check_opcode_case(block_fault == bus->fault, op.name, "fault");
+        check_opcode_case(block_immediate == bus->immediate, op.name, "immediate");
+        check_opcode_case(block_memory == bus_read32(bus, 0x00100080), op.name, "memory value");
     }
 
     arena_destroy(arena);
@@ -5575,6 +5778,7 @@ int main() {
     test_block_build();
     test_block_differential();
     test_block_memory_differential();
+    test_block_opcode_differential();
 #if PSX_ENABLE_JIT
     test_jit_branch_differential();
     test_jit_r0_differential();
