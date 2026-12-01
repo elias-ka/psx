@@ -1410,6 +1410,15 @@ u32 cpu_run_block(Cpu* cpu, Bus* bus, CachedBlock const* block) {
         if (step_cached_op(cpu, bus, block, i)) {
             break;
         }
+        CachedOp const* op = &block->ops[i];
+        if ((op->flags & BLOCK_OP_SIDE_EXIT) != 0 && cpu->branch_taken) {
+            u32 target = block->ops[i - 1].aux;
+            cpu->pc = target;
+            cpu->next_pc = target + 4;
+            cpu->delay_next = false;
+            cpu->in_delay_slot = false;
+            break;
+        }
     }
 
     // The delay-slot bit describes the instruction just executed, not the next

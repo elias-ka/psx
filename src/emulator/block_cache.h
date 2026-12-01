@@ -10,7 +10,7 @@ struct Bus;
 // fetch and decode are cached. ps1_docs/cpu/cpuspecifications.md
 enum : u32 {
     BLOCK_CACHE_BLOCKS = 16384,
-    BLOCK_MAX_OPS = 16,
+    BLOCK_MAX_OPS = 24,
     BLOCK_NO_SLOT = 0xFF,
     // Compile a block once it has run this many times. Cold exception and
     // one-shot paths stay on the interpreter.
@@ -95,6 +95,8 @@ enum : u8 {
     BLOCK_OP_STORE = 1u << 1,
     BLOCK_OP_LOADS = 1u << 2,
     BLOCK_OP_CAN_FAULT = 1u << 3,
+    // The op is a delay slot whose taken branch leaves the extended block.
+    BLOCK_OP_SIDE_EXIT = 1u << 4,
 };
 
 // How a load's result reaches its destination, decided from the successor.
@@ -134,7 +136,8 @@ struct CachedBlock {
     u32 map_generation;
     u8 count;
     u8 slot_index;
-    u8 pad[2];
+    u8 side_exit_count;
+    u8 trace; // built with the extended fall-through policy
     CachedOp ops[BLOCK_MAX_OPS];
     u32 words[BLOCK_MAX_OPS]; // paranoid verification and flush revalidation
 
@@ -171,6 +174,9 @@ struct CodeCache {
     u32 block_count;
     bool paranoid;
     bool enabled; // false runs the single-step path inside the scheduler
+    // Opt-in extended blocks: follow the fall-through of a safe conditional
+    // branch and turn the taken path into a side exit.
+    bool trace;
     // Debug/benchmark switch: keep compiled blocks but return to the runner at
     // every block boundary instead of chaining.
     bool no_chain;

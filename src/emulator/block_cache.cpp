@@ -542,6 +542,8 @@ static CachedBlock* code_cache_build(CodeCache* cache, Bus* bus, u32 pc, u32 con
     block->generation = bus->code_generation;
     block->map_generation = bus->map_generation;
     block->slot_index = BLOCK_NO_SLOT;
+    block->side_exit_count = 0;
+    block->trace = cache->trace ? 1 : 0;
     block->count = 0;
     block->jit_entry = nullptr;
     block->jit_chain_entry = nullptr;
@@ -608,10 +610,26 @@ static CachedBlock* code_cache_build(CodeCache* cache, Bus* bus, u32 pc, u32 con
         (void)slot_control;
         (void)slot_ends;
         slot.flags |= BLOCK_OP_DELAY_SLOT;
+
+        bool const trace_branch =
+            cache->trace && slot_inst == 0 && n + 1 < BLOCK_MAX_OPS &&
+            block->side_exit_count < 4 &&
+            (op.id == (u8)BlockOp::Beq || op.id == (u8)BlockOp::Bne ||
+             op.id == (u8)BlockOp::Blez || op.id == (u8)BlockOp::Bgtz) &&
+            op.aux != slot_addr + 4;
+        if (trace_branch) {
+            slot.flags |= BLOCK_OP_SIDE_EXIT;
+        }
+
         block->ops[n] = slot;
         block->words[n] = slot_inst;
-        block->slot_index = (u8)n;
         n++;
+        if (trace_branch) {
+            block->side_exit_count++;
+            addr = slot_addr + 4;
+            continue;
+        }
+        block->slot_index = (u8)(n - 1);
         break;
     }
 
@@ -659,6 +677,7 @@ void code_cache_init(CodeCache* cache, Arena* arena) {
     cache->block_count = BLOCK_CACHE_BLOCKS;
     cache->paranoid = false;
     cache->enabled = true;
+    cache->trace = false;
     cache->no_chain = false;
     cache->jit = nullptr;
     cache->jit_generation = 0;
@@ -688,7 +707,8 @@ CachedBlock* code_cache_lookup(CodeCache* cache, Bus* bus, u32 pc, u32 const* wa
     CHECK(bus);
 
     CachedBlock* block = &cache->blocks[(pc >> 2) & (BLOCK_CACHE_BLOCKS - 1)];
-    if (block->pc == pc && block->map_generation == bus->map_generation && block->count > 0) {
+    if (block->pc == pc && block->map_generation == bus->map_generation && block->count > 0 &&
+        block->trace == (cache->trace ? 1 : 0)) {
         bool stale = block->generation != bus->code_generation || cache->paranoid;
         if (!stale) {
             return block;

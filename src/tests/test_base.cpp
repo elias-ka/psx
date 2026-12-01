@@ -948,13 +948,15 @@ static void test_block_build() {
     check(block != nullptr && block->count == 1, "watch pc stops the block");
 
     u32 long_pc = 0x00100400;
-    for (u32 i = 0; i < 15; i++) {
+    for (u32 i = 0; i + 1 < BLOCK_MAX_OPS; i++) {
         bus_write32(bus, long_pc + i * 4, 0);
     }
-    bus_write32(bus, long_pc + 60, 0x10000001); // branch with no room for its slot
-    bus_write32(bus, long_pc + 64, 0);
+    u32 limit_branch = long_pc + (BLOCK_MAX_OPS - 1) * 4;
+    bus_write32(bus, limit_branch, 0x10000001); // branch with no room for its slot
+    bus_write32(bus, limit_branch + 4, 0);
     block = code_cache_lookup(cache, bus, long_pc, nullptr, 0);
-    check(block != nullptr && block->count == 15, "branch at the op limit is not included");
+    check(block != nullptr && block->count == BLOCK_MAX_OPS - 1,
+          "branch at the op limit is not included");
 
     u32 sr_pc = 0x00100480;
     bus_write32(bus, sr_pc + 0, 0x40886000); // mtc0 t0, SR

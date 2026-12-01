@@ -50,6 +50,7 @@ struct Options {
     FastmemMode fastmem = FastmemMode::Auto;
     bool profile = false;
     bool stats = false;
+    bool trace = false;
     bool paranoid = false;
     bool no_chain = false;
     bool trace_cd = false;
@@ -59,7 +60,7 @@ struct Options {
 static void usage(char const* program) {
     std::println("Usage: {} [--rom PATH] [--bios PATH] [--cd PATH] [--cycles N] [--frames N] "
                  "[--path precise|scheduled|both|nocache|jit|all|game] "
-                 "[--jit off|on|auto] [--fastmem off|on|auto] [--profile] [--stats]",
+                 "[--jit off|on|auto] [--fastmem off|on|auto] [--profile] [--stats] [--trace]",
                  program);
     std::println("  --rom PATH   self-contained PS-EXE workload");
     std::println("  --bios PATH  512 KiB BIOS image (game path boot)");
@@ -79,6 +80,7 @@ static void usage(char const* program) {
     std::println("  --tty        print guest BIOS TTY output");
     std::println("  --profile    report precise-path per-subsystem wall-time shares");
     std::println("  --stats      report JIT/block/precise/raster wall time and fetch-region cycles");
+    std::println("  --trace      use extended fall-through blocks with side exits");
 }
 
 static bool parse_options(int argc, char** argv, Options* options) {
@@ -166,6 +168,8 @@ static bool parse_options(int argc, char** argv, Options* options) {
             options->profile = true;
         } else if (arg == "--stats") {
             options->stats = true;
+        } else if (arg == "--trace") {
+            options->trace = true;
         } else if (arg == "--paranoid") {
             options->paranoid = true;
         } else if (arg == "--no-chain") {
@@ -503,6 +507,7 @@ static bool run_game(Options const& options, RunResult* out) {
     config.trace_cd = options.trace_cd;
     Machine* machine = machine_create(arena, config);
     machine->cache.enabled = true;
+    machine->cache.trace = options.trace;
     machine->cache.paranoid = options.paranoid;
     machine->cache.no_chain = options.no_chain;
     MachineProfile profile_data{};

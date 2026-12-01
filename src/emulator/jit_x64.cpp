@@ -396,12 +396,21 @@ static void cache_write(x86::Assembler& a, JitRegCache* cache, u32 guest, x86::G
     cache->last_use[slot] = ++cache->tick;
 }
 
+struct JitSideExit {
+    asmjit::Label label;
+    u32 target;
+    u32 current_pc;
+    JitRegCache cache;
+};
+
 struct JitEmitState {
     JitStub stubs[BLOCK_MAX_OPS];
+    JitSideExit side_exits[4];
     bool inlined[BLOCK_MAX_OPS];
     u32 future_reads[BLOCK_MAX_OPS];
     JitRegCache cache;
     u32 count;
+    u32 side_exit_count;
     u32 chain_offset;
 };
 
@@ -1259,6 +1268,7 @@ static void* cpu_jit_chain(Cpu* cpu, Bus* bus, CodeCache* cache, CachedBlock* cu
 void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
                 JitEmitState* emit, bool patch, JitContext const* jit) {
     emit->count = 0;
+    emit->side_exit_count = 0;
     emit->chain_offset = 0;
     u32 future = 0;
     for (u32 i = block->count; i-- > 0;) {
@@ -1361,6 +1371,18 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
                 a.test(x86::al, x86::al);
                 a.jnz(return_block);
             }
+        }
+
+        if ((op->flags & BLOCK_OP_SIDE_EXIT) != 0) {
+            DCHECK(emit->side_exit_count < (u32)countof(emit->side_exits));
+            asmjit::Label exit = a.new_label();
+            a.cmp(x86::byte_ptr(x86::rbx, offsetof(Cpu, branch_taken)), asmjit::imm(0));
+            a.jne(exit);
+            JitSideExit& side = emit->side_exits[emit->side_exit_count++];
+            side.label = exit;
+            side.target = block->ops[i - 1].aux;
+            side.current_pc = pc;
+            side.cache = emit->cache;
         }
     }
 
@@ -1467,6 +1489,24 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block,
     a.pop(x86::rbp);
     a.pop(x86::rbx);
     a.ret();
+
+    // Taken paths of extended conditional branches. The fall-through path
+    // stayed inline; a taken branch spills the register cache and returns to
+    // the scheduler at its target.
+    for (u32 i = 0; i < emit->side_exit_count; i++) {
+        JitSideExit& side = emit->side_exits[i];
+        a.bind(side.label);
+        JitRegCache saved = emit->cache;
+        emit->cache = side.cache;
+        cache_flush(a, &emit->cache);
+        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, current_pc)), asmjit::imm(side.current_pc));
+        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, pc)), asmjit::imm(side.target));
+        a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, next_pc)), asmjit::imm(side.target + 4));
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, delay_next)), asmjit::imm(0));
+        a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, in_delay_slot)), asmjit::imm(0));
+        a.jmp(return_block);
+        emit->cache = saved;
+    }
 
     // Out-of-line slow stubs. A fault handler patches the matching slot to
     // jump here; the stub completes the access through the shared helper and

@@ -129,6 +129,19 @@ claiming guest-visible equivalence. The 3x gate and the snapshot gate remain
 open; the next lever is an extended-block/trace compiler plus device-side
 work, not more micro-tuning of the current per-op JIT.
 
+### Trace experiment
+
+An opt-in `--trace` policy follows the not-taken fall-through of a
+`Beq`/`Bne`/`Blez`/`Bgtz` whose delay slot is a Nop and turns the taken path
+into a side exit. The block interpreter implements the same side exit; the JIT
+emits a taken-exit stub that spills the register cache and returns to the
+scheduler. On the 3,000-field Crash run, trace mode reduced compiled blocks
+from 15,366 to 11,550 but left the frame time unchanged: 2.33 ms/field with
+trace versus 2.33 ms/field without. The hot loop branches are taken, so the
+inline fall-through is the cold path. The trace path is therefore correct but
+not enabled by default. A useful next step would follow the taken edge with
+non-contiguous per-op PCs, which is a larger trace-IR change.
+
 ## Goals / Non-Goals
 
 **Goals:**
