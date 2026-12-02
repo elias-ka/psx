@@ -102,7 +102,6 @@ struct SpanParams {
     s64 dv;
     u16* tag_dst;
     u16 tag;
-    bool bilinear;
 };
 
 static inline s32 clamp_s32(s32 value, s32 lo, s32 hi) {
@@ -200,52 +199,6 @@ static inline u16 sample_texel(TextureInfo const& tex, s32 u, s32 v) {
     default:
         return sample_texel_depth<2>(tex, u, v);
     }
-}
-
-// Optional four-texel average. `u`/`v` are 16.16, so the integer part selects the
-// texel and the next byte is the blend weight. The sampled texel still owns the
-// transparency decision: a zero there leaves the pixel unwritten. A zero
-// neighbour is replaced by the sampled texel, so a cut-out edge does not darken
-// and no colour bleeds in from outside the sprite.
-static u16 sample_texel_bilinear(TextureInfo const& tex, s64 u, s64 v) {
-    s32 tu = (s32)(u >> 16);
-    s32 tv = (s32)(v >> 16);
-    u32 fu = (u32)((u >> 8) & 0xFF);
-    u32 fv = (u32)((v >> 8) & 0xFF);
-
-    u16 s00 = sample_texel(tex, tu, tv);
-    if (s00 == 0) {
-        return 0;
-    }
-    u16 s10 = sample_texel(tex, tu + 1, tv);
-    u16 s01 = sample_texel(tex, tu, tv + 1);
-    u16 s11 = sample_texel(tex, tu + 1, tv + 1);
-    if (s10 == 0) {
-        s10 = s00;
-    }
-    if (s01 == 0) {
-        s01 = s00;
-    }
-    if (s11 == 0) {
-        s11 = s00;
-    }
-
-    u32 const w00 = (256 - fu) * (256 - fv);
-    u32 const w10 = fu * (256 - fv);
-    u32 const w01 = (256 - fu) * fv;
-    u32 const w11 = fu * fv;
-
-    u32 r = (expand5(s00 & 0x1F) * w00 + expand5(s10 & 0x1F) * w10 + expand5(s01 & 0x1F) * w01 +
-             expand5(s11 & 0x1F) * w11) >>
-            16;
-    u32 g = (expand5((s00 >> 5) & 0x1F) * w00 + expand5((s10 >> 5) & 0x1F) * w10 +
-             expand5((s01 >> 5) & 0x1F) * w01 + expand5((s11 >> 5) & 0x1F) * w11) >>
-            16;
-    u32 b = (expand5((s00 >> 10) & 0x1F) * w00 + expand5((s10 >> 10) & 0x1F) * w10 +
-             expand5((s01 >> 10) & 0x1F) * w01 + expand5((s11 >> 10) & 0x1F) * w11) >>
-            16;
-    return (u16)(((r >> 3) & 0x1F) | (((g >> 3) & 0x1F) << 5) | (((b >> 3) & 0x1F) << 10) |
-                 (s00 & 0x8000));
 }
 
 static bool edge_within_limits(RasterVertexEx const& a, RasterVertexEx const& b) {
@@ -513,12 +466,12 @@ static void write_span_untextured(SpanParams const& p) {
     }
 }
 
-template <bool Bilinear, u32 Depth, bool Plain>
+template <u32 Depth, bool Plain>
 static void write_span_textured_t(SpanParams const& p) {
     // A four-bit CLUT is 16 entries. Loading it once per span keeps the
     // dependent pixel lookup in L1 instead of walking VRAM for every texel.
     u16 clut[16] = {};
-    if constexpr (!Bilinear && Depth == 0) {
+    if constexpr (Depth == 0) {
         iz base = (iz)(p.tex.clut_y & (RASTER_HEIGHT - 1)) * RASTER_WIDTH;
         for (u32 i = 0; i < 16; i++) {
             clut[i] = p.tex.vram[base + ((((u32)p.tex.clut_x + i) & (RASTER_WIDTH - 1)))];
@@ -532,9 +485,7 @@ static void write_span_textured_t(SpanParams const& p) {
     s64 v = p.v;
     for (s32 i = 0; i < p.count; i++) {
         u16 texel;
-        if constexpr (Bilinear) {
-            texel = sample_texel_bilinear(p.tex, u, v);
-        } else if constexpr (Depth == 0) {
+        if constexpr (Depth == 0) {
             texel = sample_texel_4bpp_cached(p.tex, clut, (s32)(u >> 16), (s32)(v >> 16));
         } else {
             texel = sample_texel_depth<Depth>(p.tex, (s32)(u >> 16), (s32)(v >> 16));
@@ -613,52 +564,26 @@ static void write_span_textured_t(SpanParams const& p) {
 
 static void write_span_textured(SpanParams const& p) {
     bool plain = !p.raw && !p.semi && !p.dither && !p.mask_check && !p.mask_set && !p.tag_dst;
-    if (p.bilinear) {
-        switch (p.tex.depth) {
-        case 0:
-            if (plain) {
-                write_span_textured_t<true, 0, true>(p);
-            } else {
-                write_span_textured_t<true, 0, false>(p);
-            }
-            break;
-        case 1:
-            if (plain) {
-                write_span_textured_t<true, 1, true>(p);
-            } else {
-                write_span_textured_t<true, 1, false>(p);
-            }
-            break;
-        default:
-            if (plain) {
-                write_span_textured_t<true, 2, true>(p);
-            } else {
-                write_span_textured_t<true, 2, false>(p);
-            }
-            break;
-        }
-        return;
-    }
     switch (p.tex.depth) {
     case 0:
         if (plain) {
-            write_span_textured_t<false, 0, true>(p);
+            write_span_textured_t<0, true>(p);
         } else {
-            write_span_textured_t<false, 0, false>(p);
+            write_span_textured_t<0, false>(p);
         }
         break;
     case 1:
         if (plain) {
-            write_span_textured_t<false, 1, true>(p);
+            write_span_textured_t<1, true>(p);
         } else {
-            write_span_textured_t<false, 1, false>(p);
+            write_span_textured_t<1, false>(p);
         }
         break;
     default:
         if (plain) {
-            write_span_textured_t<false, 2, true>(p);
+            write_span_textured_t<2, true>(p);
         } else {
-            write_span_textured_t<false, 2, false>(p);
+            write_span_textured_t<2, false>(p);
         }
         break;
     }
@@ -758,7 +683,6 @@ static void draw_triangle(u16* vram, RasterState const* state, RasterPrim const*
     span.raw = raw;
     span.tex = tex;
     span.tag = state->tag;
-    span.bilinear = state->bilinear;
 
     for (s32 y = y_begin; y <= y_end; y++) {
         if (!row_enabled(state, y)) {
@@ -823,7 +747,6 @@ static void draw_rect(u16* vram, RasterState const* state, RasterPrim const* pri
     span.raw = raw;
     span.tex = tex;
     span.tag = state->tag;
-    span.bilinear = state->bilinear;
     span.r = prim->verts[0].r;
     span.g = prim->verts[0].g;
     span.b = prim->verts[0].b;

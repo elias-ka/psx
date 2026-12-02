@@ -13,7 +13,7 @@ static bool parse_scale(char const* text, u32* out) {
 static void print_help(char const* program, bool app) {
     if (app) {
         std::println("Usage: {} [--no-audio] [--audio-stats] [--scale N] "
-                     "[--filter nearest|bilinear] [--precise] [--no-cache] [--paranoid] "
+                     "[--precise] [--no-cache] [--paranoid] "
                      "[--jit MODE] [--fastmem MODE] [--trace-cd] [--trace-gpu PATH] "
                      "[--tag-dump PATH] [--trace-field N] "
                      "[--trace-dev PATH] [--debug-server [ADDR:]PORT] "
@@ -27,7 +27,6 @@ static void print_help(char const* program, bool app) {
             "  --stats        show frame rate, ms/frame, and audio queue depth in the title");
         std::println("  --scale N      window scale: 0 = largest whole multiple that fits, "
                      "1-8 explicit (default 2)");
-        std::println("  --filter MODE  texture filtering: nearest (default) or bilinear");
     } else {
         std::println("Usage: {} [--precise] [--no-cache] [--paranoid] [--jit MODE] "
                      "[--fastmem MODE] [--trace-cd] [--trace-gpu PATH] [--tag-dump PATH] "
@@ -115,20 +114,6 @@ int options_parse(int argc, char** argv, FrontendKind frontend, Options* options
             }
         } else if (arg == "--trace-cd") {
             options->trace_cd = true;
-        } else if (app && arg == "--filter") {
-            if (i + 1 >= argc) {
-                std::println(stderr, "--filter requires a mode (nearest or bilinear)");
-                return -1;
-            }
-            std::string_view mode = argv[++i];
-            if (mode == "bilinear") {
-                options->bilinear_filter = true;
-            } else if (mode == "nearest") {
-                options->bilinear_filter = false;
-            } else {
-                std::println(stderr, "invalid --filter mode, expected nearest or bilinear");
-                return -1;
-            }
         } else if (arg == "--trace-gpu") {
             if (i + 1 >= argc) {
                 std::println(stderr, "--trace-gpu requires a path");

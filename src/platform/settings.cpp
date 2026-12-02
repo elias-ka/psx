@@ -151,9 +151,6 @@ static bool apply_value(Arena* arena, Options* options, RecentMedia* recent, Str
         if (key_is(key, "fullscreen")) {
             return parse_bool(value, &options->fullscreen);
         }
-        if (key_is(key, "bilinear")) {
-            return parse_bool(value, &options->bilinear_filter);
-        }
         if (key_is(key, "stats")) {
             return parse_bool(value, &options->stats);
         }
@@ -323,7 +320,6 @@ bool settings_save(Arena* arena, Str path, Options const& options, RecentMedia c
     text += "\n[video]\n";
     text += std::format("scale = {}\n", options.scale);
     text += std::format("fullscreen = {}\n", options.fullscreen ? 1 : 0);
-    text += std::format("bilinear = {}\n", options.bilinear_filter ? 1 : 0);
     text += std::format("stats = {}\n", options.stats ? 1 : 0);
 
     text += "\n[audio]\n";

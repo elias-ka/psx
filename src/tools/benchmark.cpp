@@ -33,6 +33,7 @@ enum class BenchPath {
     All,
     Game,
     Raster,
+    Transfers,
 };
 
 struct Options {
@@ -70,8 +71,8 @@ static void usage(char const* program) {
     std::println("  --report N   print a speed bucket every N fields");
     std::println("  --cycles N   emulated-cycle budget (default {})", 8'000'000);
     std::println("  --frames N   field budget for the game path");
-    std::println("  --path MODE  precise, scheduled, both, nocache, jit, all, game, or raster "
-                 "(default precise)");
+    std::println("  --path MODE  precise, scheduled, both, nocache, jit, all, game, raster, or "
+                 "transfers (default precise)");
     std::println("  --jit MODE   host code generation for the jit path: off, on, or auto");
     std::println("  --fastmem MODE  guest memory window: off, on, or auto");
     std::println("  --paranoid   verify cached block words on every entry");
@@ -159,10 +160,12 @@ static bool parse_options(int argc, char** argv, Options* options) {
                 options->path = BenchPath::Game;
             } else if (mode == "raster") {
                 options->path = BenchPath::Raster;
+            } else if (mode == "transfers") {
+                options->path = BenchPath::Transfers;
             } else {
                 std::println(stderr,
                              "invalid --path mode, expected precise, scheduled, both, nocache, "
-                             "jit, all, game, or raster");
+                             "jit, all, game, raster, or transfers");
                 return false;
             }
         } else if (arg == "--profile") {
@@ -231,6 +234,7 @@ struct RunResult {
     u64 fields;
     MachineProfile profile;
     ExecutionStats stats;
+    GpuStats gpu_stats;
 };
 
 static bool load_workload(Str rom, bool fastmem, Machine** out_machine, Arena** out_arena) {
@@ -295,6 +299,7 @@ static bool run_precise(Str rom, u64 budget, bool profile, bool stats, bool fast
     out->seconds = (f64)(end_ns - start_ns) / 1'000'000'000.0;
     out->profile = profile_data;
     out->stats = stats_data;
+    out->gpu_stats = machine->gpu.gpu_stats;
     return true;
 }
 
@@ -361,6 +366,7 @@ static bool run_scheduled(Str rom, u64 budget, bool use_cache, bool use_jit, Jit
 #endif
     out->profile = {};
     out->stats = stats_data;
+    out->gpu_stats = machine->gpu.gpu_stats;
     return true;
 }
 
@@ -630,6 +636,7 @@ static bool run_game(Options const& options, RunResult* out) {
 #endif
     out->profile = profile_data;
     out->stats = stats_data;
+    out->gpu_stats = machine->gpu.gpu_stats;
 
     if (options.shot.len > 0) {
         Arena* scratch = arena_create(8 << 20);
@@ -735,6 +742,222 @@ static void print_stats(ExecutionStats const& stats) {
     u64 core_cycles = stats.jit_cycles + stats.block_cycles + stats.precise_cycles;
     std::println("  execution core: {} cycles / {:.1f} ms = {:.0f} cycles/s", core_cycles,
                  ms(core_ticks), rate(core_cycles, core_ticks));
+}
+
+static void print_gpu_stats(GpuStats const& stats) {
+    std::println("gpu work:");
+    std::println("  command words {}  data words {}  primitives {}", stats.command_words,
+                 stats.data_words, stats.primitives);
+    std::println("  upload {} px  fill {} px  copy {} px  read {} px  display {} px",
+                 stats.upload_pixels, stats.fill_pixels, stats.copy_pixels, stats.read_pixels,
+                 stats.display_pixels);
+}
+
+static void print_run_stats(ExecutionStats const& stats, GpuStats const& gpu) {
+    print_stats(stats);
+    print_gpu_stats(gpu);
+}
+
+// Synthetic GPU device workload. It drives the public GP0/GPUREAD path so the
+// upload, fill, copy, and readback costs can be compared before and after the
+// host-path changes. The workload does not depend on a game or a GPU device.
+static bool run_transfers() {
+    Arena* arena = arena_create(16 << 20);
+    CHECK(arena);
+    DEFER({ arena_destroy(arena); });
+
+    u16* vram = push_array(arena, u16, GPU_VRAM_PIXELS);
+    Gpu* gpu = push_struct(arena, Gpu);
+    gpu_init(gpu, vram);
+
+    auto measure = [](u32 trials, auto&& work) {
+        f64 best = 1e9;
+        for (u32 trial = 0; trial < trials; trial++) {
+            u64 start = machine_profile_now_ns();
+            work();
+            f64 seconds = (f64)(machine_profile_now_ns() - start) / 1'000'000'000.0;
+            if (seconds < best) {
+                best = seconds;
+            }
+        }
+        return best;
+    };
+
+    constexpr u32 TRANSFER_WORDS = GPU_VRAM_PIXELS / 2;
+    constexpr u32 TRANSFER_PIXELS = GPU_VRAM_PIXELS;
+
+    auto start_upload = [](Gpu* g) {
+        gpu_write(g, 0, 0xA0000000u, 4);
+        gpu_write(g, 0, 0, 4);
+        gpu_write(g, 0, 0, 4);
+    };
+    auto fill_rect = [](Gpu* g, u32 x, u32 y, u32 w, u32 h) {
+        gpu_write(g, 0, 0x0200001Fu, 4);
+        gpu_write(g, 0, (y << 16) | x, 4);
+        gpu_write(g, 0, (h << 16) | w, 4);
+    };
+    auto copy_rect = [](Gpu* g, u32 sx, u32 sy, u32 dx, u32 dy, u32 w, u32 h) {
+        gpu_write(g, 0, 0x80000000u, 4);
+        gpu_write(g, 0, (sy << 16) | sx, 4);
+        gpu_write(g, 0, (dy << 16) | dx, 4);
+        gpu_write(g, 0, (h << 16) | w, 4);
+    };
+    auto start_read = [](Gpu* g) {
+        gpu_write(g, 0, 0xC0000000u, 4);
+        gpu_write(g, 0, 0, 4);
+        gpu_write(g, 0, 0, 4);
+    };
+
+    f64 seconds = measure(9, [&] {
+        start_upload(gpu);
+        for (u32 i = 0; i < TRANSFER_WORDS; i++) {
+            gpu_write(gpu, 0, 0x12345678u, 4);
+        }
+    });
+    std::println("transfer {:>16}: {:.3f} s  {:8.1f} Mwords/s  {:8.1f} Mpixels/s", "1 MB upload",
+                 seconds, (f64)TRANSFER_WORDS / seconds / 1'000'000.0,
+                 (f64)TRANSFER_PIXELS / seconds / 1'000'000.0);
+
+    auto start_upload_direct = [](Gpu* g) {
+        gpu_gp0_write(g, 0xA0000000u);
+        gpu_gp0_write(g, 0);
+        gpu_gp0_write(g, 0);
+    };
+    seconds = measure(9, [&] {
+        start_upload_direct(gpu);
+        for (u32 i = 0; i < TRANSFER_WORDS; i++) {
+            gpu_gp0_write(gpu, 0x12345678u);
+        }
+    });
+    std::println("transfer {:>16}: {:.3f} s  {:8.1f} Mwords/s  {:8.1f} Mpixels/s",
+                 "direct GP0 upload", seconds, (f64)TRANSFER_WORDS / seconds / 1'000'000.0,
+                 (f64)TRANSFER_PIXELS / seconds / 1'000'000.0);
+
+    seconds = measure(31, [&] {
+        fill_rect(gpu, 0, 0, 512, 256);
+        fill_rect(gpu, 512, 0, 512, 256);
+        fill_rect(gpu, 0, 256, 512, 256);
+        fill_rect(gpu, 512, 256, 512, 256);
+    });
+    std::println("transfer {:>16}: {:.3f} s  {:8.1f} Mpixels/s", "vram fill", seconds,
+                 (f64)TRANSFER_PIXELS / seconds / 1'000'000.0);
+
+    seconds = measure(101, [&] { copy_rect(gpu, 0, 0, 0, 256, 512, 256); });
+    std::println("transfer {:>16}: {:.3f} s  {:8.1f} Mpixels/s", "disjoint copy", seconds,
+                 (f64)(512 * 256) / seconds / 1'000'000.0);
+    bool copy_ok = gpu->vram[(iz)256 * GPU_VRAM_WIDTH] == gpu->vram[0] &&
+                   gpu->vram[(iz)256 * GPU_VRAM_WIDTH + 511] == gpu->vram[511] &&
+                   gpu->vram[(iz)511 * GPU_VRAM_WIDTH] == gpu->vram[(iz)255 * GPU_VRAM_WIDTH];
+
+    gpu_write(gpu, 0, 0xE6000001u, 4);
+    seconds = measure(101, [&] { copy_rect(gpu, 0, 256, 0, 0, 512, 256); });
+    gpu_write(gpu, 0, 0xE6000000u, 4);
+    std::println("transfer {:>16}: {:.3f} s  {:8.1f} Mpixels/s", "masked copy", seconds,
+                 (f64)(512 * 256) / seconds / 1'000'000.0);
+    bool mask_ok = (gpu->vram[0] & 0x8000) != 0 &&
+                   (gpu->vram[(iz)255 * GPU_VRAM_WIDTH + 511] & 0x8000) != 0;
+    std::println("transfer copy checks: {}  mask: {}", copy_ok ? "ok" : "FAIL",
+                 mask_ok ? "ok" : "FAIL");
+    if (!copy_ok || !mask_ok) {
+        return false;
+    }
+
+    u32 checksum = 0;
+    seconds = measure(15, [&] {
+        start_read(gpu);
+        for (u32 i = 0; i < TRANSFER_WORDS; i++) {
+            checksum += gpu_read(gpu, 0, 4);
+        }
+    });
+    std::println("transfer {:>16}: {:.3f} s  {:8.1f} Mwords/s  {:8.1f} Mpixels/s", "vram readback",
+                 seconds, (f64)TRANSFER_WORDS / seconds / 1'000'000.0,
+                 (f64)TRANSFER_PIXELS / seconds / 1'000'000.0);
+    std::println("transfer checksum: {:08x}", checksum);
+
+    // Odd-width upload: a 3x2 image puts the second halfword of the second word
+    // at the start of the next row, so it is held until the following word.
+    // The first check exercises the hold-and-flush path; the second ends the
+    // transfer with GP1(01) and checks that the held halfword is written.
+    auto upload_rect = [](Gpu* g, u32 x, u32 y, u32 w, u32 h) {
+        gpu_write(g, 0, 0xA0000000u, 4);
+        gpu_write(g, 0, (y << 16) | x, 4);
+        gpu_write(g, 0, (h << 16) | w, 4);
+    };
+    auto check_straddle = [](Gpu* g) {
+        u16 const* row0 = g->vram + (iz)16 * GPU_VRAM_WIDTH + 16;
+        u16 const* row1 = row0 + GPU_VRAM_WIDTH;
+        return row0[0] == 0x1111 && row0[1] == 0x2222 && row0[2] == 0x3333 &&
+               row1[0] == 0x4444 && row1[1] == 0x5555 && row1[2] == 0x6666;
+    };
+
+    upload_rect(gpu, 16, 16, 3, 2);
+    gpu_write(gpu, 0, 0x22221111u, 4);
+    gpu_write(gpu, 0, 0x44443333u, 4);
+    gpu_write(gpu, 0, 0x66665555u, 4);
+    bool straddle_ok = check_straddle(gpu);
+
+    upload_rect(gpu, 16, 20, 3, 2);
+    gpu_write(gpu, 0, 0x22221111u, 4);
+    gpu_write(gpu, 0, 0x44443333u, 4);
+    gpu_write(gpu, 4, 0x01000000u, 4); // GP1(01) ends the upload and flushes the hold
+    bool flush_ok = gpu->vram[(iz)21 * GPU_VRAM_WIDTH + 16] == 0x4444;
+    std::println("transfer upload straddle: {}  flush: {}", straddle_ok ? "ok" : "FAIL",
+                 flush_ok ? "ok" : "FAIL");
+    if (!straddle_ok || !flush_ok) {
+        return false;
+    }
+
+    // GPUSTAT is derived from live state now. Check the transitions the
+    // JaCzekanski gpustat test covers: idle, a pending command, an active
+    // upload, an active readback, and DMA direction 1/2/3 DREQ.
+    auto gpustat = [](Gpu* g) { return gpu_read(g, 4, 4); };
+    bool stat_ok = true;
+    u32 s = gpustat(gpu);
+    stat_ok = stat_ok && (s & (1u << 26)) != 0 && (s & (1u << 28)) != 0 &&
+              (s & (1u << 27)) == 0 && (s & (1u << 25)) == 0;
+
+    gpu_write(gpu, 0, 0xA0000000u, 4); // upload header, two parameters pending
+    s = gpustat(gpu);
+    stat_ok = stat_ok && (s & (1u << 26)) == 0 && (s & (1u << 28)) == 0;
+    gpu_write(gpu, 0, 0, 4);
+    gpu_write(gpu, 0, (1u << 16) | 1u, 4); // 1x1 upload, data pending
+    s = gpustat(gpu);
+    stat_ok = stat_ok && (s & (1u << 26)) == 0 && (s & (1u << 28)) != 0;
+    gpu_write(gpu, 4, 0x01000000u, 4); // GP1(01) aborts the upload
+    s = gpustat(gpu);
+    stat_ok = stat_ok && (s & (1u << 26)) != 0;
+
+    gpu_write(gpu, 0, 0xC0000000u, 4); // 1x1 readback
+    gpu_write(gpu, 0, 0, 4);
+    gpu_write(gpu, 0, (1u << 16) | 1u, 4);
+    s = gpustat(gpu);
+    stat_ok = stat_ok && (s & (1u << 27)) != 0 && (s & (1u << 26)) == 0;
+    gpu_write(gpu, 4, 0x04000003u, 4); // GPUREAD-to-CPU: DREQ mirrors RFFL
+    s = gpustat(gpu);
+    stat_ok = stat_ok && (s & (1u << 25)) != 0;
+    (void)gpu_read(gpu, 0, 4);
+    s = gpustat(gpu);
+    stat_ok = stat_ok && (s & (1u << 27)) == 0 && (s & (1u << 26)) != 0 &&
+              (s & (1u << 25)) == 0;
+
+    gpu_write(gpu, 4, 0x04000002u, 4); // CPU-to-GP0: DREQ mirrors WFEP
+    s = gpustat(gpu);
+    stat_ok = stat_ok && (s & (1u << 25)) != 0;
+    gpu_write(gpu, 0, 0xA0000000u, 4);
+    s = gpustat(gpu);
+    stat_ok = stat_ok && (s & (1u << 25)) == 0;
+    gpu_write(gpu, 4, 0x01000000u, 4);
+
+    gpu_write(gpu, 4, 0x04000001u, 4); // FIFO direction requests DMA continuously
+    s = gpustat(gpu);
+    stat_ok = stat_ok && (s & (1u << 25)) != 0;
+    gpu_write(gpu, 4, 0x04000000u, 4); // back to off
+
+    std::println("transfer gpustat: {}", stat_ok ? "ok" : "FAIL");
+    if (!stat_ok) {
+        return false;
+    }
+    return true;
 }
 
 // Synthetic rasterizer workload. It measures the span writers directly so a
@@ -846,6 +1069,10 @@ int main(int argc, char** argv) {
         return run_raster() ? 0 : 1;
     }
 
+    if (options.path == BenchPath::Transfers) {
+        return run_transfers() ? 0 : 1;
+    }
+
     if (options.path == BenchPath::Game) {
         if (options.frames == 0) {
             options.frames = 300;
@@ -865,7 +1092,7 @@ int main(int argc, char** argv) {
             print_profile(game.profile, game.seconds);
         }
         if (options.stats) {
-            print_stats(game.stats);
+            print_run_stats(game.stats, game.gpu_stats);
         }
         return 0;
     }
@@ -925,26 +1152,26 @@ int main(int argc, char** argv) {
             print_profile(precise.profile, precise.seconds);
         }
         if (options.stats) {
-            print_stats(precise.stats);
+            print_run_stats(precise.stats, precise.gpu_stats);
         }
     }
     if (run_nocache_path) {
         std::println("nocache:   {:.3f} s  {:.0f} cycles/s", nocache.seconds, rate(nocache));
         if (options.stats) {
-            print_stats(nocache.stats);
+            print_run_stats(nocache.stats, nocache.gpu_stats);
         }
     }
     if (run_scheduled_path) {
         std::println("scheduled: {:.3f} s  {:.0f} cycles/s", scheduled.seconds, rate(scheduled));
         if (options.stats) {
-            print_stats(scheduled.stats);
+            print_run_stats(scheduled.stats, scheduled.gpu_stats);
         }
     }
     if (run_jit_path) {
         std::println("jit:       {:.3f} s  {:.0f} cycles/s  ({} compiles, {} patches)", jit.seconds,
                      rate(jit), jit.compiles, jit.patches);
         if (options.stats) {
-            print_stats(jit.stats);
+            print_run_stats(jit.stats, jit.gpu_stats);
         }
     }
     if (options.path == BenchPath::Both) {

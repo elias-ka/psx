@@ -2,6 +2,7 @@
 
 #include "base.h"
 #include "execution_stats.h"
+#include "raster.h"
 #include "region.h"
 
 #include <cstdio>
@@ -35,6 +36,20 @@ enum class GpuResult : u8 {
     Fail,
 };
 
+// Host-side work counters for the GPU device path. They are plain adds on the
+// command and transfer boundaries, not per-pixel work, so they can stay enabled
+// on normal runs. The renderer change uses the same counters for its backend.
+struct GpuStats {
+    u64 command_words;
+    u64 data_words;
+    u64 primitives;
+    u64 upload_pixels;
+    u64 fill_pixels;
+    u64 copy_pixels;
+    u64 read_pixels;
+    u64 display_pixels;
+};
+
 struct Gpu {
     u16* vram;
     u32 status;
@@ -53,7 +68,9 @@ struct Gpu {
     u32 copy_w;
     u32 copy_h;
     u32 copy_pixels;
-    u32 copy_index;
+    u32 copy_cx;
+    u32 copy_cy;
+    u32 copy_remaining;
     // An odd-width row's first pixel is the high half of a word that also ends
     // the previous row; it is held until the next word or GP1(01).
     u16 copy_hold;
@@ -83,6 +100,11 @@ struct Gpu {
     s32 draw_offset_y;
     bool mask_set;
     bool mask_check;
+    // Cached rasterizer snapshot. The register-derived fields are rebuilt when
+    // `raster_state_dirty` is set; the scanline-dependent fields and the tag
+    // are refreshed on every access.
+    RasterState raster_state;
+    bool raster_state_dirty;
 
     // Display and DMA state. The display registers feed gpu_display_area;
     // the test harness also uses the start point to locate its reference image.
@@ -103,6 +125,9 @@ struct Gpu {
     u32 hblank_count;
     u32 vblank_count;
     u32 field_lines;
+    // Cached from the PAL/NTSC display mode; the per-step clock uses this
+    // instead of re-evaluating the mode on every instruction.
+    u32 line_half_cycles;
     bool long_field;
     bool vblank;
     // Set when the scanline wraps from the last line of a field to line 0.
@@ -130,12 +155,10 @@ struct Gpu {
     u32 read_y;
     u32 read_w;
     u32 read_h;
-    u32 read_index;
-
-    // Optional picture-enhancement settings. These are presentation choices, not
-    // emulated GPU state, so a soft reset must not clear them.
-    // `filter_bilinear` samples four texels per pixel instead of one.
-    bool filter_bilinear;
+    u32 read_count;
+    u32 read_cx;
+    u32 read_cy;
+    u32 read_remaining;
 
     // Optional command trace. Off by default; `pixel_tags` is one u16 per VRAM
     // pixel holding the ordinal of the command that last wrote it, so a suspect
@@ -151,6 +174,10 @@ struct Gpu {
 
     // Optional raster wall-time attribution. Null on normal runs.
     ExecutionStats* stats;
+
+    // Host-side command and transfer work, independent of wall time. Display
+    // row conversion takes a const Gpu, so the counters are mutable.
+    mutable GpuStats gpu_stats;
 };
 
 // Active display rectangle derived from the GP1 display registers.
@@ -171,6 +198,9 @@ void gpu_reset(Gpu* gpu);
 void gpu_apply_region(Gpu* gpu, ConsoleRegion region);
 u32 gpu_read(Gpu* gpu, u32 offset, u32 width);
 void gpu_write(Gpu* gpu, u32 offset, u32 value, u32 width);
+// Direct GP0 word entry for the DMA layer. It skips the bus register decode
+// and device trace hooks; callers must only use it when those hooks are off.
+void gpu_gp0_write(Gpu* gpu, u32 word);
 bool gpu_step(Gpu* gpu, u32 cpu_cycles);
 
 // CPU cycles until the next scanline boundary. Zero means the boundary is

@@ -2,7 +2,7 @@
 // Regenerate with: python tools/gen_debug_state.py
 
 static constexpr u32 DEBUG_STATE_SCHEMA_VERSION = 1;
-static constexpr u32 DEBUG_STATE_BUILD_TAG = 0x3F647242;
+static constexpr u32 DEBUG_STATE_BUILD_TAG = 0x2583BF8C;
 
 
 static DebugFieldDesc const debug_fields_Machine[] = {
@@ -58,6 +58,10 @@ static DebugFieldDesc const debug_fields_Bus[] = {
     {"ram", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(Bus, ram), sizeof(((Bus *)0)->ram), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"bios", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(Bus, bios), sizeof(((Bus *)0)->bios), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"scratch", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(Bus, scratch), sizeof(((Bus *)0)->scratch), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"window", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(Bus, window), sizeof(((Bus *)0)->window), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"fastmem_base", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(Bus, fastmem_base), sizeof(((Bus *)0)->fastmem_base), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"window_ram_span", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Bus, window_ram_span), sizeof(((Bus *)0)->window_ram_span), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"window_bios_span", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Bus, window_bios_span), sizeof(((Bus *)0)->window_bios_span), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"read_page", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(Bus, read_page), sizeof(((Bus *)0)->read_page), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"write_page", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(Bus, write_page), sizeof(((Bus *)0)->write_page), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"page_cycles", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(Bus, page_cycles), sizeof(((Bus *)0)->page_cycles), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
@@ -69,6 +73,7 @@ static DebugFieldDesc const debug_fields_Bus[] = {
     {"bios_mirror_enabled", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Bus, bios_mirror_enabled), sizeof(((Bus *)0)->bios_mirror_enabled), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"cache_control", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Bus, cache_control), sizeof(((Bus *)0)->cache_control), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"fault", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Bus, fault), sizeof(((Bus *)0)->fault), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"map_generation", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Bus, map_generation), sizeof(((Bus *)0)->map_generation), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"code_generation", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Bus, code_generation), sizeof(((Bus *)0)->code_generation), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"immediate", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Bus, immediate), sizeof(((Bus *)0)->immediate), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
 };
@@ -79,6 +84,14 @@ static DebugFieldDesc const debug_fields_CodeCache[] = {
     {"block_count", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(CodeCache, block_count), sizeof(((CodeCache *)0)->block_count), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"paranoid", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(CodeCache, paranoid), sizeof(((CodeCache *)0)->paranoid), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"enabled", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(CodeCache, enabled), sizeof(((CodeCache *)0)->enabled), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"trace", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(CodeCache, trace), sizeof(((CodeCache *)0)->trace), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"no_chain", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(CodeCache, no_chain), sizeof(((CodeCache *)0)->no_chain), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"jit", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(CodeCache, jit), sizeof(((CodeCache *)0)->jit), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"jit_generation", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(CodeCache, jit_generation), sizeof(((CodeCache *)0)->jit_generation), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"jit_map_generation", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(CodeCache, jit_map_generation), sizeof(((CodeCache *)0)->jit_map_generation), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"jit_watch_pc", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(CodeCache, jit_watch_pc), sizeof(((CodeCache *)0)->jit_watch_pc), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"jit_watch_count", DebugValueType::I64, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(CodeCache, jit_watch_count), sizeof(((CodeCache *)0)->jit_watch_count), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"stats", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(CodeCache, stats), sizeof(((CodeCache *)0)->stats), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
 };
 static DebugStructDesc const debug_struct_CodeCache = {"CodeCache", DebugSubsystem::Cache, debug_fields_CodeCache, (u32)countof(debug_fields_CodeCache), sizeof(CodeCache)};
 
@@ -161,6 +174,37 @@ static DebugFieldDesc const debug_fields_Gte[] = {
 };
 static DebugStructDesc const debug_struct_Gte = {"Gte", DebugSubsystem::Gte, debug_fields_Gte, (u32)countof(debug_fields_Gte), sizeof(Gte)};
 
+static DebugFieldDesc const debug_fields_GpuStats[] = {
+    {"command_words", DebugValueType::U64, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(GpuStats, command_words), sizeof(((GpuStats *)0)->command_words), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"data_words", DebugValueType::U64, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(GpuStats, data_words), sizeof(((GpuStats *)0)->data_words), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"primitives", DebugValueType::U64, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(GpuStats, primitives), sizeof(((GpuStats *)0)->primitives), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"upload_pixels", DebugValueType::U64, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(GpuStats, upload_pixels), sizeof(((GpuStats *)0)->upload_pixels), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"fill_pixels", DebugValueType::U64, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(GpuStats, fill_pixels), sizeof(((GpuStats *)0)->fill_pixels), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"copy_pixels", DebugValueType::U64, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(GpuStats, copy_pixels), sizeof(((GpuStats *)0)->copy_pixels), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"read_pixels", DebugValueType::U64, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(GpuStats, read_pixels), sizeof(((GpuStats *)0)->read_pixels), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"display_pixels", DebugValueType::U64, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(GpuStats, display_pixels), sizeof(((GpuStats *)0)->display_pixels), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+};
+static DebugStructDesc const debug_struct_GpuStats = {"GpuStats", DebugSubsystem::Count, debug_fields_GpuStats, (u32)countof(debug_fields_GpuStats), sizeof(GpuStats)};
+
+static DebugFieldDesc const debug_fields_RasterState[] = {
+    {"tpage", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(RasterState, tpage), sizeof(((RasterState *)0)->tpage), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"tex_window", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(RasterState, tex_window), sizeof(((RasterState *)0)->tex_window), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"offset_x", DebugValueType::I32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(RasterState, offset_x), sizeof(((RasterState *)0)->offset_x), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"offset_y", DebugValueType::I32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(RasterState, offset_y), sizeof(((RasterState *)0)->offset_y), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"area_left", DebugValueType::I32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(RasterState, area_left), sizeof(((RasterState *)0)->area_left), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"area_top", DebugValueType::I32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(RasterState, area_top), sizeof(((RasterState *)0)->area_top), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"area_right", DebugValueType::I32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(RasterState, area_right), sizeof(((RasterState *)0)->area_right), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"area_bottom", DebugValueType::I32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(RasterState, area_bottom), sizeof(((RasterState *)0)->area_bottom), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"mask_set", DebugValueType::U8, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(RasterState, mask_set), sizeof(((RasterState *)0)->mask_set), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"mask_check", DebugValueType::U8, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(RasterState, mask_check), sizeof(((RasterState *)0)->mask_check), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"dfe", DebugValueType::U8, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(RasterState, dfe), sizeof(((RasterState *)0)->dfe), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"interlace", DebugValueType::U8, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(RasterState, interlace), sizeof(((RasterState *)0)->interlace), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"field_bit", DebugValueType::U8, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(RasterState, field_bit), sizeof(((RasterState *)0)->field_bit), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"tags", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(RasterState, tags), sizeof(((RasterState *)0)->tags), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"tag", DebugValueType::U16, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(RasterState, tag), sizeof(((RasterState *)0)->tag), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+};
+static DebugStructDesc const debug_struct_RasterState = {"RasterState", DebugSubsystem::Count, debug_fields_RasterState, (u32)countof(debug_fields_RasterState), sizeof(RasterState)};
+
 static DebugFieldDesc const debug_fields_Gpu[] = {
     {"vram", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(Gpu, vram), sizeof(((Gpu *)0)->vram), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"status", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::GpuStatus, nullptr, offsetof(Gpu, status), sizeof(((Gpu *)0)->status), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
@@ -174,7 +218,9 @@ static DebugFieldDesc const debug_fields_Gpu[] = {
     {"copy_w", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, copy_w), sizeof(((Gpu *)0)->copy_w), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"copy_h", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, copy_h), sizeof(((Gpu *)0)->copy_h), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"copy_pixels", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, copy_pixels), sizeof(((Gpu *)0)->copy_pixels), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
-    {"copy_index", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, copy_index), sizeof(((Gpu *)0)->copy_index), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"copy_cx", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, copy_cx), sizeof(((Gpu *)0)->copy_cx), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"copy_cy", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, copy_cy), sizeof(((Gpu *)0)->copy_cy), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"copy_remaining", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, copy_remaining), sizeof(((Gpu *)0)->copy_remaining), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"copy_hold", DebugValueType::U16, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, copy_hold), sizeof(((Gpu *)0)->copy_hold), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"copy_hold_x", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, copy_hold_x), sizeof(((Gpu *)0)->copy_hold_x), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"copy_hold_y", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, copy_hold_y), sizeof(((Gpu *)0)->copy_hold_y), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
@@ -198,6 +244,8 @@ static DebugFieldDesc const debug_fields_Gpu[] = {
     {"draw_offset_y", DebugValueType::I32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, draw_offset_y), sizeof(((Gpu *)0)->draw_offset_y), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"mask_set", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, mask_set), sizeof(((Gpu *)0)->mask_set), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"mask_check", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, mask_check), sizeof(((Gpu *)0)->mask_check), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"raster_state", DebugValueType::Struct, DebugFieldKind::Struct, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, raster_state), sizeof(((Gpu *)0)->raster_state), 1, 0, {0, 0}, &debug_struct_RasterState, DebugSubsystem::Count},
+    {"raster_state_dirty", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, raster_state_dirty), sizeof(((Gpu *)0)->raster_state_dirty), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"display_start_x", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, display_start_x), sizeof(((Gpu *)0)->display_start_x), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"display_start_y", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, display_start_y), sizeof(((Gpu *)0)->display_start_y), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"display_h_start", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, display_h_start), sizeof(((Gpu *)0)->display_h_start), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
@@ -212,6 +260,7 @@ static DebugFieldDesc const debug_fields_Gpu[] = {
     {"hblank_count", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, hblank_count), sizeof(((Gpu *)0)->hblank_count), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"vblank_count", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, vblank_count), sizeof(((Gpu *)0)->vblank_count), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"field_lines", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, field_lines), sizeof(((Gpu *)0)->field_lines), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"line_half_cycles", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, line_half_cycles), sizeof(((Gpu *)0)->line_half_cycles), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"long_field", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, long_field), sizeof(((Gpu *)0)->long_field), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"vblank", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, vblank), sizeof(((Gpu *)0)->vblank), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"frame_ready", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, frame_ready), sizeof(((Gpu *)0)->frame_ready), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
@@ -227,8 +276,10 @@ static DebugFieldDesc const debug_fields_Gpu[] = {
     {"read_y", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, read_y), sizeof(((Gpu *)0)->read_y), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"read_w", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, read_w), sizeof(((Gpu *)0)->read_w), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"read_h", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, read_h), sizeof(((Gpu *)0)->read_h), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
-    {"read_index", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, read_index), sizeof(((Gpu *)0)->read_index), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
-    {"filter_bilinear", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Host, DebugDecoder::None, nullptr, offsetof(Gpu, filter_bilinear), sizeof(((Gpu *)0)->filter_bilinear), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"read_count", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, read_count), sizeof(((Gpu *)0)->read_count), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"read_cx", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, read_cx), sizeof(((Gpu *)0)->read_cx), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"read_cy", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, read_cy), sizeof(((Gpu *)0)->read_cy), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"read_remaining", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, read_remaining), sizeof(((Gpu *)0)->read_remaining), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"trace_file", DebugValueType::File, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "file handle", offsetof(Gpu, trace_file), sizeof(((Gpu *)0)->trace_file), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"pixel_tags", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(Gpu, pixel_tags), sizeof(((Gpu *)0)->pixel_tags), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"tag_snapshot", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(Gpu, tag_snapshot), sizeof(((Gpu *)0)->tag_snapshot), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
@@ -236,6 +287,8 @@ static DebugFieldDesc const debug_fields_Gpu[] = {
     {"prim_ordinal", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Gpu, prim_ordinal), sizeof(((Gpu *)0)->prim_ordinal), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"field_index", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Gpu, field_index), sizeof(((Gpu *)0)->field_index), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"trace_field", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Gpu, trace_field), sizeof(((Gpu *)0)->trace_field), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"stats", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(Gpu, stats), sizeof(((Gpu *)0)->stats), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"gpu_stats", DebugValueType::Struct, DebugFieldKind::Struct, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, gpu_stats), sizeof(((Gpu *)0)->gpu_stats), 1, 0, {0, 0}, &debug_struct_GpuStats, DebugSubsystem::Count},
 };
 static DebugStructDesc const debug_struct_Gpu = {"Gpu", DebugSubsystem::Gpu, debug_fields_Gpu, (u32)countof(debug_fields_Gpu), sizeof(Gpu)};
 
@@ -547,6 +600,8 @@ static DebugStructDesc const *const debug_all_structs[] = {
     &debug_struct_GteVertex,
     &debug_struct_GteColor,
     &debug_struct_Gpu,
+    &debug_struct_GpuStats,
+    &debug_struct_RasterState,
     &debug_struct_Timers,
     &debug_struct_TimerChannel,
     &debug_struct_Dma,

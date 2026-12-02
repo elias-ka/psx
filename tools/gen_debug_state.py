@@ -42,6 +42,8 @@ TYPES = [
     "GteVertex",
     "GteColor",
     "Gpu",
+    "GpuStats",
+    "RasterState",
     "Timers",
     "TimerChannel",
     "Dma",

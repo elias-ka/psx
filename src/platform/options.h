@@ -29,10 +29,6 @@ struct Options {
     bool fullscreen = false;
     u32 volume = 100; // percent
     bool trace_cd = false;
-    // Texture filtering is a presentation choice, not emulated GPU behavior.
-    // Four-tap filtering inside the rasterizer costs about a third of the frame
-    // and filters before blending, so nearest is the default.
-    bool bilinear_filter = false;
     Str trace_gpu;
     Str trace_dev;
     Str tag_dump;

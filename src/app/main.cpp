@@ -340,11 +340,6 @@ static void app_apply_live_settings(App* app) {
     frontend_set_fullscreen(app->frontend, app->options.fullscreen);
     frontend_set_volume(app->frontend, app->options.no_audio ? 0 : app->options.volume);
     frontend_stats_enable(app->frontend, app->options.stats);
-    if (app->launch.machine) {
-        // The rasterizer reads this on the worker; publish it atomically.
-        std::atomic_ref<bool>(app->launch.machine->gpu.filter_bilinear)
-            .store(app->options.bilinear_filter, std::memory_order_relaxed);
-    }
 }
 
 // Copies the settings the menus can edit into the snapshot that psx.ini
@@ -355,7 +350,6 @@ static void app_sync_saved_options(App* app) {
     Options const& from = app->options;
     to.scale = from.scale;
     to.fullscreen = from.fullscreen;
-    to.bilinear_filter = from.bilinear_filter;
     to.stats = from.stats;
     to.no_audio = from.no_audio;
     to.volume = from.volume;

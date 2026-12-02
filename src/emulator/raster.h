@@ -26,8 +26,6 @@ struct RasterState {
     // unless tracing is enabled, so the rasterizer pays one branch per pixel.
     u16* tags;
     u16 tag;
-    // Presentation choice: sample four texels per pixel instead of one.
-    bool bilinear;
 };
 
 enum class PrimKind : u8 {

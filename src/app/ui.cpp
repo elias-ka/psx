@@ -533,8 +533,6 @@ void ui_frame(Ui* ui, UiModel const& model, UiCommand* command) {
                 command->settings_changed |= scale_item(&options->scale, false);
                 command->settings_changed |= toggle_item("Fullscreen", &options->fullscreen, false);
                 command->settings_changed |=
-                    toggle_item("Bilinear filtering", &options->bilinear_filter, false);
-                command->settings_changed |=
                     toggle_item("Frame stats in title", &options->stats, false);
                 ImGui::EndMenu();
             }

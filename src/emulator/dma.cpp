@@ -231,6 +231,12 @@ static void dma_ram_write_word(Machine* machine, u32 address, u32 value) {
 }
 
 static bool dma_gpu_write_word(Machine* machine, u32 word) {
+    // A GP0 write cannot fault and needs no register decode. When neither trace
+    // hook is attached, feed the word straight to the command decoder.
+    if (machine->debug_trace == nullptr && machine->trace_dev == nullptr) {
+        gpu_gp0_write(&machine->gpu, word);
+        return true;
+    }
     bus_write32(&machine->bus, DMA_GP0_ADDRESS, word);
     return !machine->bus.fault;
 }
