@@ -12,7 +12,6 @@
 #endif
 #include "log.h"
 #include "rsp.h"
-#include "runner.h"
 
 #include <cstdio>
 #include <cstdlib>

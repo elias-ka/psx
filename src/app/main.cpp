@@ -10,9 +10,6 @@
 #include "settings.h"
 #include "ui.h"
 
-#include <atomic>
-#include <print>
-
 // The windowed application is a small state machine over one window:
 //
 //   Launcher --boot--> Running <--resume-- Paused

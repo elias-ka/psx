@@ -1,7 +1,5 @@
 #include "mdec.h"
 
-#include <cmath>
-
 namespace {
 
 // Zigzag scan order and its inverse. ps1_docs/cpu/mdec/

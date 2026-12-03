@@ -11,7 +11,6 @@
 #include "jit.h"
 #endif
 
-#include <cstdlib>
 #include <print>
 
 inline constexpr iz PETER_MANIFEST_ENTRIES = 64;

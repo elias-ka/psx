@@ -1,5 +1,4 @@
 #include "base.h"
-#include "color.h"
 #include "gpu.h"
 #include "jit_mode.h"
 #include "machine.h"
@@ -20,7 +19,6 @@
 #include "stb_image_write.h"
 
 #include <cstdio>
-#include <cstdlib>
 #include <print>
 #include <string_view>
 

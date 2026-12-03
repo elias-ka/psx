@@ -9,6 +9,7 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <print>
 
 enum class RegKind : u8 {
     Gpr,

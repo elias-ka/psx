@@ -4,7 +4,6 @@
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
-#include <cstdio>
 #include <windows.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
