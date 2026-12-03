@@ -163,10 +163,10 @@ directories, build only `psx`, `psx_cli`, and the test targets, and add
 - **Linux baseline moves forward** → Building on `ubuntu-26.04` requires glibc
   from 26.04. Documented in the release notes; a container build is the escape
   hatch if older distributions matter.
-- **SDL3 X11 headers change between releases** → The workflow installs the X11
-  and ALSA `-dev` packages explicitly instead of relying on the image, and
-  configures with `SDL_WAYLAND=OFF` to keep the dependency set small and
-  deterministic.
+- **SDL3 X11/Wayland headers change between releases** → The workflow installs
+  the X11, Wayland, and ALSA `-dev` packages explicitly instead of relying on
+  the image. Both SDL video backends stay enabled, so the same archive runs in
+  an X11 session and in a Wayland session.
 - **Third-party action supply chain** → `ilammy/msvc-dev-cmd` is pinned to a
   commit SHA; no other third-party action is used beyond `actions/*`.
 - **Runner image drift** → Runner labels are pinned; the workflow logs compiler

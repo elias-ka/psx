@@ -26,6 +26,11 @@ emulator, and the bundled `fonts/` directory the shell looks for.
 - **WHEN** the Linux archive is unpacked on a 64-bit Linux desktop
 - **THEN** `./psx` opens the launcher window
 
+#### Scenario: The Linux archive runs under Wayland
+
+- **WHEN** the unpacked `psx` is started in a Wayland session with `SDL_VIDEO_DRIVER=wayland`
+- **THEN** the window opens through the Wayland backend instead of requiring an X11 server
+
 #### Scenario: The headless emulator starts from the same directory
 
 - **WHEN** the unpacked `psx_cli` is given `--help`

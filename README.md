@@ -75,8 +75,8 @@ psx-0.1.0-windows-x64/
 
 The Windows binaries are built with the static MSVC CRT and need no Visual C++
 redistributable. The Linux archive (tar.gz) carries `psx` and `psx_cli`
-instead and is built on Ubuntu 26.04, so it needs a distribution with an equal
-or newer glibc.
+instead, runs under X11 and Wayland, and is built on Ubuntu 26.04, so it needs
+a distribution with an equal or newer glibc.
 
 ## Packaging locally
 

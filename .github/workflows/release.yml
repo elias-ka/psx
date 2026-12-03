@@ -1,0 +1,209 @@
+name: Release
+
+# A version tag builds the portable archives and publishes them. A manual run
+# builds and tests the same archives without creating a release.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            platform: windows
+            configure: x64-windows
+            build: x64-windows-rel
+          - name: linux-x64
+            os: ubuntu-26.04
+            platform: linux
+            configure: x64-linux
+            build: x64-linux-rel
+    steps:
+      - name: Record the start time
+        run: echo "PSX_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Check out the sources
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Resolve the release version
+        run: |
+          version=dev
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          echo "PSX_VERSION=${version}" >> "$GITHUB_ENV"
+
+      - name: Cache the package sources
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.cache/cpm
+          key: cpm-${{ runner.os }}-${{ hashFiles('externals/CMakeLists.txt') }}
+
+      - name: Enter the MSVC developer environment
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $root = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $root) { throw "no Visual Studio C++ toolset on the runner" }
+          $vcvars = Join-Path $root "VC\Auxiliary\Build\vcvars64.bat"
+          if (-not (Test-Path $vcvars)) { throw "missing $vcvars" }
+          $lines = cmd /c "`"$vcvars`" >nul 2>&1 && set"
+          foreach ($line in $lines) {
+            if ($line -match '^([^=]+)=(.*)$') {
+              [System.IO.File]::AppendAllText($env:GITHUB_ENV, "$line`n")
+            }
+          }
+
+      - name: Install the SDL3 build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev \
+            libxfixes-dev libxss-dev \
+            wayland-protocols libwayland-dev libdecor-0-dev libxkbcommon-dev \
+            libasound2-dev libpulse-dev libudev-dev
+
+      - name: Configure
+        run: |
+          cmake --preset "${{ matrix.configure }}" -DPSX_VERSION="$PSX_VERSION"
+          cmake --version
+          clang++ --version 2>/dev/null | head -n 1 || true
+          clang --version 2>/dev/null | head -n 1 || true
+
+      - name: Build the emulator and the tests
+        run: >
+          cmake --build --preset "${{ matrix.build }}"
+          --target psx_cli psx psx_test psx_test_cpu psx_test_peterlemon psx_test_gpu psx_test_spu
+
+      - name: Run the test suite
+        run: ctest --test-dir "out/build/${{ matrix.configure }}" -R psx --output-on-failure
+
+      - name: Stage and compress the archive
+        run: |
+          stage="psx-${PSX_VERSION}-${{ matrix.platform }}-x64"
+          cmake --install "out/build/${{ matrix.configure }}" --prefix "$stage" --component psx-release
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
+            archive="${stage}.zip"
+            cmake -E tar cf "$archive" --format=zip "$stage"
+          else
+            archive="${stage}.tar.gz"
+            cmake -E tar czf "$archive" --format=gnutar "$stage"
+          fi
+          echo "PSX_ARCHIVE=${archive}" >> "$GITHUB_ENV"
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ env.PSX_ARCHIVE }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Summarize the build
+        run: |
+          elapsed=$(( $(date +%s) - PSX_START_EPOCH ))
+          {
+            echo "### ${{ matrix.name }}"
+            echo ""
+            echo "- version: \`${PSX_VERSION}\`"
+            echo "- elapsed: ${elapsed}s"
+            echo "- archive: \`${PSX_ARCHIVE}\`"
+            echo ""
+            echo '```'
+            ls -l "$PSX_ARCHIVE"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Publish the release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download the archives
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Refuse to overwrite a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME already exists; cut a new tag" >&2
+            exit 1
+          fi
+
+      - name: Write the checksums
+        run: |
+          cd artifacts
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --draft \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes
+
+      - name: Add the platform notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --json body -q .body > notes.md
+          cat >> notes.md <<'EOF'
+
+          ---
+
+          ### Platform notes
+
+          - **Windows x64**: portable zip, no Visual C++ redistributable required.
+          - **Linux x64**: tar.gz built on Ubuntu 26.04; runs under X11 and Wayland, and needs Ubuntu 26.04 or a distribution with an equal or newer glibc.
+          - Verify a download with `sha256sum -c SHA256SUMS.txt` (`Get-FileHash` on Windows).
+          - A PlayStation BIOS image is not included; supply a 512 KiB image of your own.
+          EOF
+          gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+
+      - name: Upload the archives and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" artifacts/*
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false
