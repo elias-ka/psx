@@ -18,7 +18,7 @@ namespace {
 
 // One logger per channel, indexed by Channel. The logger's name is the channel
 // name, which the pattern prints as `%n`, and its level is that channel's level.
-std::shared_ptr<spdlog::logger> g_loggers[(iz)Channel::Count];
+std::shared_ptr<spdlog::logger> g_loggers[std::to_underlying(Channel::Count)];
 
 // Every sink is shared by all channel loggers, so a record written through any
 // channel reaches the same destinations.
@@ -26,14 +26,14 @@ std::vector<std::shared_ptr<spdlog::sinks::sink>> g_sinks;
 
 // The values mirror spdlog's enum exactly, which the static assert pins.
 spdlog::level::level_enum to_spdlog(Level level) {
-    static_assert((iz)Level::Trace == (iz)spdlog::level::trace);
-    static_assert((iz)Level::Warning == (iz)spdlog::level::warn);
-    static_assert((iz)Level::Error == (iz)spdlog::level::err);
-    static_assert((iz)Level::Off == (iz)spdlog::level::off);
-    return static_cast<spdlog::level::level_enum>(level);
+    static_assert(std::to_underlying(Level::Trace) == std::to_underlying(spdlog::level::trace));
+    static_assert(std::to_underlying(Level::Warning) == std::to_underlying(spdlog::level::warn));
+    static_assert(std::to_underlying(Level::Error) == std::to_underlying(spdlog::level::err));
+    static_assert(std::to_underlying(Level::Off) == std::to_underlying(spdlog::level::off));
+    return static_cast<spdlog::level::level_enum>(std::to_underlying(level));
 }
 
-char const* const CHANNEL_NAMES[(iz)Channel::Count] = {
+char const* const CHANNEL_NAMES[std::to_underlying(Channel::Count)] = {
     "core", "cpu",  "bus", "dma",  "gpu",    "spu",        "cdrom",   "disc", "mdec", "gte",
     "sio0", "sio1", "pad", "card", "timers", "interrupts", "machine", "jit",  "host", "shell",
 };
@@ -44,8 +44,8 @@ char const* const LEVEL_NAMES[] = {"trace", "debug", "info", "warning", "error",
 char const* const PATTERN = "[%n] %^<%l>%$ %s:%# %!: %v";
 
 spdlog::logger* channel_logger(Channel channel) {
-    iz index = (iz)channel;
-    if (index < 0 || index >= (iz)Channel::Count) {
+    u32 index = std::to_underlying(channel);
+    if (index >= std::to_underlying(Channel::Count)) {
         return nullptr;
     }
     return g_loggers[index].get();
@@ -54,14 +54,14 @@ spdlog::logger* channel_logger(Channel channel) {
 } // namespace
 
 char const* channel_name(Channel channel) {
-    iz index = (iz)channel;
-    if (index < 0 || index >= (iz)Channel::Count) {
+    u32 index = std::to_underlying(channel);
+    if (index >= std::to_underlying(Channel::Count)) {
         return "unknown";
     }
     return CHANNEL_NAMES[index];
 }
 
-char const* level_name(Level level) { return LEVEL_NAMES[(iz)level]; }
+char const* level_name(Level level) { return LEVEL_NAMES[std::to_underlying(level)]; }
 
 void init(Level level) {
     if (g_loggers[0]) {
@@ -73,7 +73,7 @@ void init(Level level) {
     auto console = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
     g_sinks.push_back(console);
 
-    for (iz i = 0; i < (iz)Channel::Count; i++) {
+    for (u32 i = 0; i < std::to_underlying(Channel::Count); i++) {
         auto logger =
             std::make_shared<spdlog::logger>(CHANNEL_NAMES[i], g_sinks.begin(), g_sinks.end());
         logger->set_pattern(PATTERN);

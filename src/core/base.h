@@ -78,22 +78,22 @@ inline void mem_set(void* dst, u8 value, iz len) {
 
 inline void mem_zero(void* dst, iz len) { mem_set(dst, 0, len); }
 
-inline bool is_pow2(uz x) { return x != 0 && (x & (x - 1)) == 0; }
+constexpr bool is_pow2(uz x) { return x != 0 && (x & (x - 1)) == 0; }
 
-inline iz align_up(iz value, iz align) {
+constexpr iz align_up(iz value, iz align) {
     DCHECK(value >= 0);
     DCHECK(align > 0 && is_pow2((uz)align));
     return (iz)(((uz)value + (uz)align - 1) & ~((uz)align - 1));
 }
 
-inline iz align_down(iz value, iz align) {
+constexpr iz align_down(iz value, iz align) {
     DCHECK(value >= 0);
     DCHECK(align > 0 && is_pow2((uz)align));
     return (iz)((uz)value & ~((uz)align - 1));
 }
 
 // Round up to any positive alignment, not just powers of two.
-inline iz align_up_to(iz value, iz align) {
+constexpr iz align_up_to(iz value, iz align) {
     DCHECK(value >= 0);
     DCHECK(align > 0);
     iz remainder = value % align;
@@ -101,7 +101,8 @@ inline iz align_up_to(iz value, iz align) {
 }
 
 // Byte-lane mask for a little-endian register access of `width` bytes.
-inline u32 width_mask(u32 width) {
+constexpr u32 width_mask(u32 width) {
+    DCHECK(width == 1 || width == 2 || width == 4);
     switch (width) {
     case 1:
         return 0xFFu;
@@ -329,13 +330,13 @@ inline Str str_from_cstr(char const* s) {
     return {s, (iz)std::strlen(s)};
 }
 
-inline Str str_take_head(Str s, iz n) {
+constexpr Str str_take_head(Str s, iz n) {
     DCHECK(n >= 0 && n <= s.len);
     s.len = n;
     return s;
 }
 
-inline Str str_cut_head(Str s, iz n) {
+constexpr Str str_cut_head(Str s, iz n) {
     DCHECK(n >= 0 && n <= s.len);
     if (n) {
         s.data += n;
@@ -344,11 +345,11 @@ inline Str str_cut_head(Str s, iz n) {
     return s;
 }
 
-inline Str str_take_tail(Str s, iz n) { return str_cut_head(s, s.len - n); }
+constexpr Str str_take_tail(Str s, iz n) { return str_cut_head(s, s.len - n); }
 
-inline Str str_cut_tail(Str s, iz n) { return str_take_head(s, s.len - n); }
+constexpr Str str_cut_tail(Str s, iz n) { return str_take_head(s, s.len - n); }
 
-inline bool str_is_empty(Str s) { return s.len == 0; }
+constexpr bool str_is_empty(Str s) { return s.len == 0; }
 
 inline s32 str_compare(Str a, Str b) {
     iz len = a.len < b.len ? a.len : b.len;
@@ -361,7 +362,7 @@ inline s32 str_compare(Str a, Str b) {
     return a.len < b.len ? -1 : a.len > b.len;
 }
 
-inline bool str_equal_fold(Str a, Str b) {
+constexpr bool str_equal_fold(Str a, Str b) {
     if (a.len != b.len) {
         return false;
     }
@@ -407,7 +408,7 @@ inline iz str_find(Str s, Str needle) {
 
 inline bool str_contains(Str s, Str needle) { return str_find(s, needle) >= 0; }
 
-inline Cut str_cut(Str s, u8 c) {
+constexpr Cut str_cut(Str s, u8 c) {
     iz i = 0;
     for (; i < s.len && (u8)s[i] != c; i++) {
     }
@@ -418,23 +419,23 @@ inline Cut str_cut(Str s, u8 c) {
     return r;
 }
 
-inline bool str_is_space(u8 c) {
+constexpr bool str_is_space(u8 c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
 }
 
-inline Str str_trim_left(Str s) {
+constexpr Str str_trim_left(Str s) {
     for (; s.len && str_is_space((u8)s.data[0]); s.data++, s.len--) {
     }
     return s;
 }
 
-inline Str str_trim_right(Str s) {
+constexpr Str str_trim_right(Str s) {
     for (; s.len && str_is_space((u8)s.data[s.len - 1]); s.len--) {
     }
     return s;
 }
 
-inline Str str_trim(Str s) { return str_trim_left(str_trim_right(s)); }
+constexpr Str str_trim(Str s) { return str_trim_left(str_trim_right(s)); }
 
 inline Str str_clone(Arena* a, Str s) {
     if (!s.len) {
@@ -468,7 +469,7 @@ inline Str str_join(Arena* a, Str dir, Str name) {
 }
 
 // File stem: the last path component without its final extension.
-inline Str path_stem(Str path) {
+constexpr Str path_stem(Str path) {
     if (path.len <= 0) {
         return {};
     }

@@ -35,6 +35,21 @@ static void check_mode(bool condition, bool fastmem, char const* message) {
 }
 
 static void test_str() {
+    // The pure foundation helpers stay usable in constant expressions.
+    static_assert(is_pow2(64));
+    static_assert(align_up(5, 4) == 8);
+    static_assert(align_down(5, 4) == 4);
+    static_assert(align_up_to(5, 3) == 6);
+    static_assert(width_mask(2) == 0xFFFFu);
+    static_assert(str_is_empty(""));
+    static_assert(str_trim("  x  ").len == 1);
+    static_assert(str_equal_fold("AbC", "abc"));
+    static_assert(str_cut("a=b", '=').ok);
+    static_assert(str_cut("a=b", '=').head.len == 1);
+    static_assert(str_cut("a=b", '=').tail.len == 1);
+    static_assert(path_stem("a/b.txt").len == 1);
+    static_assert(path_stem("a/b.txt").data[0] == 'b');
+
     Str s = "hello world";
     check(s.len == 11, "literal length");
     check(s == "hello world", "equality");
