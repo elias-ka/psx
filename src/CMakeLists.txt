@@ -378,3 +378,19 @@ foreach(psx_target
         target_precompile_headers(${psx_target} REUSE_FROM psx_core)
     endif()
 endforeach()
+
+# Release packaging. Everything the portable archive contains is installed
+# under one component; test runners, the benchmark, the debug client, and
+# third-party install rules are deliberately outside it, so `cmake --install
+# --component psx-release` produces exactly the release file set.
+install(TARGETS psx_cli RUNTIME DESTINATION . COMPONENT psx-release)
+if(PSX_BUILD_SDL)
+    install(TARGETS psx RUNTIME DESTINATION . COMPONENT psx-release)
+endif()
+install(DIRECTORY "${CMAKE_SOURCE_DIR}/externals/fonts/"
+        DESTINATION fonts COMPONENT psx-release
+        FILES_MATCHING PATTERN "*.ttf")
+install(FILES "${CMAKE_SOURCE_DIR}/README.md"
+        DESTINATION . COMPONENT psx-release)
+install(DIRECTORY "${CMAKE_SOURCE_DIR}/LICENSES/"
+        DESTINATION LICENSES COMPONENT psx-release)

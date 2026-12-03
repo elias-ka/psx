@@ -17,11 +17,11 @@
 
 ## 4. Portable package
 
-- [ ] 4.1 Write `README.md` covering build commands, running the launcher and CLI, the "supplies their own BIOS" requirement with the expected 512 KiB size, and the package layout.
-- [ ] 4.2 Add `LICENSES/` with the texts for SDL3, Dear ImGui, spdlog, asmjit, stb, and the Inter font (reuse `externals/fonts/OFL.txt`). Verify: every component listed in the release-package spec has a file, and the OSI/upstream names match the vendored sources.
-- [ ] 4.3 Add `install()` rules for `psx`, `psx_cli`, `fonts/`, `README.md`, and `LICENSES/`. Verify: `cmake --install out/build/x64-windows --prefix <temp> --config Release` produces exactly those paths and no test, benchmark, debug-client, PDB, `psx.ini`, or log file.
-- [ ] 4.4 Set `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` in the `x64-windows` preset. Verify: `dumpbin /DEPENDENTS out/build/x64-windows/bin/psx.exe` lists neither `VCRUNTIME140.dll` nor `MSVCP140.dll`, and `psx.exe` still starts.
-- [ ] 4.5 Document the local packaging command in `README.md` (`cmake --install` into a staging directory, then archive it) and confirm the documented command reproduces the same file list as 4.3.
+- [x] 4.1 Write `README.md` covering build commands, running the launcher and CLI, the "supplies their own BIOS" requirement with the expected 512 KiB size, and the package layout.
+- [x] 4.2 Add `LICENSES/` with the texts for SDL3, Dear ImGui, spdlog, asmjit, stb, and the Inter font (reuse `externals/fonts/OFL.txt`). Verify: every component listed in the release-package spec has a file, and the OSI/upstream names match the vendored sources.
+- [x] 4.3 Add `install()` rules for `psx`, `psx_cli`, `fonts/`, `README.md`, and `LICENSES/`. Verify: `cmake --install out/build/x64-windows --prefix <temp> --component psx-release` produces exactly those paths and no test, benchmark, debug-client, PDB, `psx.ini`, or log file.
+- [x] 4.4 Set `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` in the `x64-windows` preset. Verify: `dumpbin /DEPENDENTS out/build/x64-windows/bin/psx.exe` lists neither `VCRUNTIME140.dll` nor `MSVCP140.dll`, and `psx.exe` still starts.
+- [x] 4.5 Document the local packaging command in `README.md` (`cmake --install` into a staging directory, then archive it) and confirm the documented command reproduces the same file list as 4.3.
 
 ## 5. Release workflow: build
 

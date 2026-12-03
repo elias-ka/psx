@@ -28,7 +28,8 @@
         "CMAKE_C_COMPILER": "cl.exe",
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_CXX_FLAGS_RELEASE": "/O2 /Ob2 /DNDEBUG",
-        "CMAKE_C_FLAGS_RELEASE": "/O2 /Ob2 /DNDEBUG"
+        "CMAKE_C_FLAGS_RELEASE": "/O2 /Ob2 /DNDEBUG",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded"
       },
       "condition": {
         "type": "equals",
