@@ -70,6 +70,7 @@ psx-0.1.0-windows-x64/
   fonts/Inter-Regular.ttf
   fonts/Inter-SemiBold.ttf
   README.md
+  UNLICENSE
   LICENSES/
 ```
 
@@ -97,6 +98,11 @@ cmake -E tar cf ../../psx-0.1.0-windows-x64.zip --format=zip psx-0.1.0-windows-x
 
 The install rules decide what ships; tests, the benchmark, the debug client,
 `psx.ini`, and build intermediates are never installed.
+
+## License
+
+psx is released into the public domain under the [Unlicense](UNLICENSE).
+Third-party code and fonts keep their own licenses.
 
 ## Third-party code
 

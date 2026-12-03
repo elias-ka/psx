@@ -82,6 +82,7 @@ Add install rules for the release surface only:
 install(TARGETS psx psx_cli RUNTIME DESTINATION .)
 install(DIRECTORY externals/fonts/ DESTINATION fonts FILES_MATCHING PATTERN "*.ttf")
 install(FILES README.md DESTINATION .)
+install(FILES UNLICENSE DESTINATION .)
 install(DIRECTORY LICENSES/ DESTINATION LICENSES)
 ```
 

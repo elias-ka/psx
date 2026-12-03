@@ -392,5 +392,7 @@ install(DIRECTORY "${CMAKE_SOURCE_DIR}/externals/fonts/"
         FILES_MATCHING PATTERN "*.ttf")
 install(FILES "${CMAKE_SOURCE_DIR}/README.md"
         DESTINATION . COMPONENT psx-release)
+install(FILES "${CMAKE_SOURCE_DIR}/UNLICENSE"
+        DESTINATION . COMPONENT psx-release)
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/LICENSES/"
         DESTINATION LICENSES COMPONENT psx-release)

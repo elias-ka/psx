@@ -22,6 +22,7 @@
 - [x] 4.3 Add `install()` rules for `psx`, `psx_cli`, `fonts/`, `README.md`, and `LICENSES/`. Verify: `cmake --install out/build/x64-windows --prefix <temp> --component psx-release` produces exactly those paths and no test, benchmark, debug-client, PDB, `psx.ini`, or log file.
 - [x] 4.4 Set `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` in the `x64-windows` preset. Verify: `dumpbin /DEPENDENTS out/build/x64-windows/bin/psx.exe` lists neither `VCRUNTIME140.dll` nor `MSVCP140.dll`, and `psx.exe` still starts.
 - [x] 4.5 Document the local packaging command in `README.md` (`cmake --install` into a staging directory, then archive it) and confirm the documented command reproduces the same file list as 4.3.
+- [x] 4.6 Add `UNLICENSE` at the repository root, install it beside the README, and reference it from `README.md`. Verify: the install stage contains `UNLICENSE` and the archive listing shows it next to `README.md`.
 
 ## 5. Release workflow: build
 

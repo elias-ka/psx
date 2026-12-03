@@ -72,6 +72,16 @@ it redistributes: SDL3, Dear ImGui, spdlog, asmjit, stb, and the Inter font.
 - **WHEN** the archive is unpacked
 - **THEN** a license notice directory is present and names every redistributed third-party component
 
+### Requirement: The archive carries the project license
+
+The archive SHALL include the project's `UNLICENSE` beside the README, separate
+from the third-party notices.
+
+#### Scenario: The project license ships
+
+- **WHEN** the archive is unpacked
+- **THEN** `UNLICENSE` is present and states that the project is released into the public domain
+
 ### Requirement: Release archives are named for their version and platform
 
 A release archive SHALL be named `psx-<version>-<platform>-<arch>` with the

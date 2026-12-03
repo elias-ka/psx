@@ -25,7 +25,8 @@ irreproducible, and only the author can produce one.
   version in the window title (`psx <version>` in the launcher,
   `psx <version> | <game>` while a game runs).
 - Add a repository `README.md` (build, run, and the "bring your own BIOS"
-  requirement) and ship third-party license notices inside each archive.
+  requirement), release the project under the Unlicense, and ship both the
+  project license and the third-party notices inside each archive.
 
 **BREAKING**: none. The archives are new; the binaries keep their names and
 arguments, and `--version` is additive.
@@ -53,8 +54,8 @@ arguments, and `--version` is additive.
 
 ## Impact
 
-- New: `.github/workflows/release.yml`, `README.md`, and the third-party
-  license notices shipped in the archives.
+- New: `.github/workflows/release.yml`, `README.md`, `UNLICENSE`, and the
+  third-party license notices shipped in the archives.
 - Modified: `CMakeLists.txt` (project version, release CRT selection, install
   rules), `CMakePresets.json` (a packaging/build preset the workflow can call),
   `src/CMakeLists.txt` (generated version header and install targets),
@@ -64,5 +65,4 @@ arguments, and `--version` is additive.
   `ps1_docs/` subsystem. This change is host tooling and packaging only, so no
   hardware reference page applies.
 - Out of scope: macOS and ARM64 artifacts, MSI/MSIX/NSIS installers, code
-  signing, auto-update, nightly builds, and choosing a license for the project
-  itself (the archive carries third-party notices only).
+  signing, auto-update, and nightly builds.
