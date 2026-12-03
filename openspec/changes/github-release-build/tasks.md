@@ -27,10 +27,10 @@
 ## 5. Release workflow: build
 
 - [x] 5.1 Add `.github/workflows/release.yml` with `v*` tag and `workflow_dispatch` triggers, `contents: read` on the build job, and a `release` concurrency group that does not cancel in progress.
-- [ ] 5.2 Implement the Windows job: checkout with submodules, pinned `ilammy/msvc-dev-cmd`, `cmake --preset x64-windows`, build `psx_cli psx psx_test psx_test_cpu psx_test_peterlemon psx_test_gpu psx_test_spu`, then `ctest -R psx`. Verify: a dispatched run builds and the PeterLemon and GPU suites execute while BIOS suites are absent from the test list.
-- [ ] 5.3 Implement the Linux job on `ubuntu-26.04`: install the X11, Wayland, and ALSA build headers, configure with the `x64-linux` preset, run the same build and test targets with `x64-linux-rel`. Verify: a dispatched run configures SDL3 with both the X11 and Wayland backends without missing headers and the suite passes.
+- [x] 5.2 Implement the Windows job: checkout with submodules, pinned `ilammy/msvc-dev-cmd`, `cmake --preset x64-windows`, build `psx_cli psx psx_test psx_test_cpu psx_test_peterlemon psx_test_gpu psx_test_spu`, then `ctest -R psx`. Verify: a dispatched run builds and the PeterLemon and GPU suites execute while BIOS suites are absent from the test list.
+- [x] 5.3 Implement the Linux job on `ubuntu-26.04`: install the X11, Wayland, and ALSA build headers, configure with the `x64-linux` preset, run the same build and test targets with `x64-linux-rel`. Verify: a dispatched run configures SDL3 with both the X11 and Wayland backends without missing headers and the suite passes.
 - [ ] 5.4 Cache `<workspace>/.cache/cpm` keyed on runner OS plus `hashFiles('externals/CMakeLists.txt')`. Verify: the second dispatched run reports a cache hit and does not clone the packages.
-- [ ] 5.5 Stage each platform with `cmake --install` into `psx-<version>-<platform>-x64`, archive with `cmake -E tar`, and upload with `actions/upload-artifact`. Verify: a dispatched run exposes two archives whose contents match 4.3.
+- [x] 5.5 Stage each platform with `cmake --install` into `psx-<version>-<platform>-x64`, archive with `cmake -E tar`, and upload with `actions/upload-artifact`. Verify: a dispatched run exposes two archives whose contents match 4.3.
 
 ## 6. Release workflow: publish
 
