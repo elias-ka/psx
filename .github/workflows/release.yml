@@ -160,6 +160,9 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+          # Our Windows artifact is itself a zip; without this the action
+          # would extract it and the checksum step would see a directory.
+          skip-decompress: true
 
       - name: Refuse to overwrite a release
         env:
