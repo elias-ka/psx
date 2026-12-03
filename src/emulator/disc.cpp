@@ -448,8 +448,9 @@ bool disc_parse_cue(Disc* disc, Str text, Str directory, DiscRegion default_regi
     return true;
 }
 
-// A disc serial such as SCUS-94900 is an ID, not a game name. The ISO volume
-// identifier often holds one, while the CUE/image file stem holds the name.
+// A disc serial such as SCUS-94900, or a packed boot name such as RAYEU145F,
+// is an ID, not a game name. The ISO volume identifier often holds one, while
+// the CUE/image file stem holds the name.
 static bool disc_title_is_serial(Str title) {
     title = str_trim(title);
     iz i = 0;
@@ -458,7 +459,7 @@ static bool disc_title_is_serial(Str title) {
         i++;
         letters++;
     }
-    if (letters != 4) {
+    if (letters < 4 || letters > 5) {
         return false;
     }
     if (i < title.len && (title.data[i] == '-' || title.data[i] == '_')) {
@@ -469,7 +470,13 @@ static bool disc_title_is_serial(Str title) {
         i++;
         digits++;
     }
-    return i == title.len && digits == 5;
+    if (digits < 3 || digits > 5) {
+        return false;
+    }
+    if (i < title.len && title.data[i] >= 'A' && title.data[i] <= 'Z') {
+        i++;
+    }
+    return i == title.len;
 }
 
 // Reads the ISO9660 primary volume identifier into `buffer`.
