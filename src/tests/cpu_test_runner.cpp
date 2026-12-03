@@ -65,9 +65,10 @@ static bool run_entry(TestHarness* harness, TestEntry const* entry, Str manifest
 }
 
 int main(int argc, char** argv) {
-    CommonOptions options{};
-    options.manifest = "roms/tests/cpu_tests.txt";
-    options.budget = SIDELOAD_BOOT_BUDGET;
+    CommonOptions options{
+        .manifest = "roms/tests/cpu_tests.txt",
+        .budget = SIDELOAD_BOOT_BUDGET,
+    };
     JitMode jit = JitMode::Off;
 
     for (int i = 1; i < argc; i++) {
@@ -138,9 +139,10 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    MachineConfig config{};
-    config.bios = (u8 const*)bios_data.data;
-    config.bios_len = bios_data.len;
+    MachineConfig config{
+        .bios = (u8 const*)bios_data.data,
+        .bios_len = bios_data.len,
+    };
     Machine* machine = machine_create(persistent, config);
 
     if (jit != JitMode::Off) {
@@ -174,10 +176,11 @@ int main(int argc, char** argv) {
 
     Str manifest_base = path_dir(str_from_cstr(options.manifest));
 
-    TestHarness harness{};
-    harness.arena = persistent;
-    harness.machine = machine;
-    harness.cycle_budget = options.budget;
+    TestHarness harness{
+        .arena = persistent,
+        .machine = machine,
+        .cycle_budget = options.budget,
+    };
 
     iz ran = 0;
     iz passed = 0;

@@ -90,11 +90,12 @@ static bool gpu_manifest_load(GpuManifest* manifest, Str data) {
             return false;
         }
 
-        GpuTestEntry entry{};
-        entry.name = fields[0];
-        entry.exe_path = fields[1];
-        entry.reference_path = fields[2];
-        entry.coverage = false;
+        GpuTestEntry entry{
+            .name = fields[0],
+            .exe_path = fields[1],
+            .reference_path = fields[2],
+            .coverage = false,
+        };
         if (count == 4) {
             if (fields[3] == "coverage") {
                 entry.coverage = true;
@@ -197,11 +198,12 @@ static bool test_selected(Options const* options, Str name) {
 // channel with >>3 recovers the framebuffer value, regardless of whether the
 // generator used <<3 or (<<3)|(>>2) for the expansion.
 static void derive_image(Gpu const* gpu, u32 width, u32 height, u8* rgba) {
-    GpuDisplayArea area{};
-    area.x = gpu->display_start_x;
-    area.y = gpu->display_start_y;
-    area.enabled = true;
-    area.bpp24 = (gpu->display_mode & 0x10) != 0;
+    GpuDisplayArea area{
+        .x = gpu->display_start_x,
+        .y = gpu->display_start_y,
+        .enabled = true,
+        .bpp24 = (gpu->display_mode & 0x10) != 0,
+    };
 
     for (u32 y = 0; y < height; y++) {
         for (u32 x = 0; x < width; x++) {

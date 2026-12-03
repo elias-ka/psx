@@ -132,9 +132,10 @@ bool audio_manifest_load(AudioManifest* manifest, Str data) {
             return false;
         }
 
-        AudioTest entry{};
-        entry.name = fields[0];
-        entry.exe_path = fields[1];
+        AudioTest entry{
+            .name = fields[0],
+            .exe_path = fields[1],
+        };
         if (!parse_u32(fields[2], &entry.frames)) {
             return false;
         }
@@ -430,18 +431,21 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    Capture capture{};
-    capture.capacity = CAPTURE_SAMPLES;
-    capture.samples = push_array(persistent, s16, capture.capacity);
+    Capture capture{
+        .samples = push_array(persistent, s16, CAPTURE_SAMPLES),
+        .capacity = CAPTURE_SAMPLES,
+    };
 
-    SpuAudioSink sink{};
-    sink.push = capture_push;
-    sink.ctx = &capture;
+    SpuAudioSink sink{
+        .push = capture_push,
+        .ctx = &capture,
+    };
 
-    MachineConfig config{};
-    config.bios = (u8 const*)bios_data.data;
-    config.bios_len = bios_data.len;
-    config.audio_sink = &sink;
+    MachineConfig config{
+        .bios = (u8 const*)bios_data.data,
+        .bios_len = bios_data.len,
+        .audio_sink = &sink,
+    };
     Machine* machine = machine_create(persistent, config);
 
     if (options.jit != JitMode::Off) {
@@ -473,10 +477,11 @@ int main(int argc, char** argv) {
     }
     Str manifest_base = path_dir(str_from_cstr(options.manifest));
 
-    TestHarness harness{};
-    harness.arena = persistent;
-    harness.machine = machine;
-    harness.cycle_budget = options.budget;
+    TestHarness harness{
+        .arena = persistent,
+        .machine = machine,
+        .cycle_budget = options.budget,
+    };
 
     iz ran = 0;
     iz passed = 0;

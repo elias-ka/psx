@@ -436,12 +436,13 @@ static void app_apply_commands(App* app) {
 // Runs on the main thread between ImGui::NewFrame and ImGui::Render.
 static void window_draw_ui(void* ctx) {
     App* app = (App*)ctx;
-    UiModel model{};
-    model.state = app->state;
-    model.media = app->media;
-    model.options = &app->options;
-    model.recent = &app->recent;
-    model.settings_locked = app->state != AppState::Launcher;
+    UiModel model{
+        .state = app->state,
+        .media = app->media,
+        .options = &app->options,
+        .recent = &app->recent,
+        .settings_locked = app->state != AppState::Launcher,
+    };
     ui_frame(app->ui, model, &app->commands);
 }
 
@@ -489,18 +490,42 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    App app{};
-    app.arena = arena;
-    app.options = options;
-    app.saved_options = saved_options;
-    app.recent = recent;
-    app.settings_path = settings_path;
-    app.state = AppState::Launcher;
-    app.audio_stats = options.audio_stats;
-    app.media.bios = str_clone(arena, options.bios);
-    app.media.disc = str_clone(arena, options.cd);
-    app.media.exe = str_clone(arena, options.exe);
-    app.media.status = warnings;
+    App app{
+        .arena = arena,
+        .options = options,
+        .saved_options = saved_options,
+        .launch_host = {
+            .pad_input = app_pad_input,
+            .pad_input_ctx = &app,
+            .audio_sink = options.no_audio ? nullptr : &app.sink,
+        },
+        .host = {
+            .ctx = &app,
+            .should_continue = app_should_continue,
+            .stop_on_frame = true,
+            .now_ns = app_now_ns,
+            .pace = app_pace,
+            .audio_wanted = app_audio_wanted,
+            .after_field = app_after_field,
+        },
+        .state = AppState::Launcher,
+        .media = {
+            .bios = str_clone(arena, options.bios),
+            .disc = str_clone(arena, options.cd),
+            .exe = str_clone(arena, options.exe),
+            .status = warnings,
+        },
+        .recent = recent,
+        .settings_path = settings_path,
+        .dialogs = {
+            {&app, MediaKind::Bios},
+            {&app, MediaKind::Disc},
+            {&app, MediaKind::Executable},
+            {&app, MediaKind::Card0},
+            {&app, MediaKind::Card1},
+        },
+        .audio_stats = options.audio_stats,
+    };
 
     // A command-line medium is exclusive: `--cd` drops a remembered executable
     // and `--exe` drops a remembered disc, so one boot source is chosen.
@@ -510,23 +535,6 @@ int main(int argc, char** argv) {
         app.media.disc = {};
     }
 
-    app.dialogs[0] = {&app, MediaKind::Bios};
-    app.dialogs[1] = {&app, MediaKind::Disc};
-    app.dialogs[2] = {&app, MediaKind::Executable};
-    app.dialogs[3] = {&app, MediaKind::Card0};
-    app.dialogs[4] = {&app, MediaKind::Card1};
-
-    app.launch_host.pad_input = app_pad_input;
-    app.launch_host.pad_input_ctx = &app;
-    app.launch_host.audio_sink = options.no_audio ? nullptr : &app.sink;
-
-    app.host.ctx = &app;
-    app.host.should_continue = app_should_continue;
-    app.host.stop_on_frame = true;
-    app.host.now_ns = app_now_ns;
-    app.host.pace = app_pace;
-    app.host.audio_wanted = app_audio_wanted;
-    app.host.after_field = app_after_field;
     app.frontend = frontend_create(arena, options.scale, Str{}, app.launch_host.audio_sink);
     if (!app.frontend) {
         return 1;

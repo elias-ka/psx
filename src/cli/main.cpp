@@ -48,20 +48,22 @@ int main(int argc, char** argv) {
     }
     DEFER({ launch_finish(&launch); });
 
-    SessionConfig config{};
-    config.machine = launch.machine;
-    config.debug = launch.debug;
-    config.exe_data = launch.exe_data;
-    config.sideload_pending = launch.sideload_pending;
-    config.precise = options.precise;
-    config.break_at_entry = options.break_at_entry;
-    config.tag_dump_path = options.tag_dump;
-    config.tag_dump_field = options.trace_field;
-
     // The scheduled run stops at the BIOS TTY call sites, so the poller sees
     // every write without single-stepping the whole boot.
-    config.host.should_continue = null_should_continue;
-    config.host.flush_chunks = true;
+    SessionConfig config{
+        .machine = launch.machine,
+        .debug = launch.debug,
+        .host = {
+            .should_continue = null_should_continue,
+            .flush_chunks = true,
+        },
+        .exe_data = launch.exe_data,
+        .sideload_pending = launch.sideload_pending,
+        .precise = options.precise,
+        .break_at_entry = options.break_at_entry,
+        .tag_dump_path = options.tag_dump,
+        .tag_dump_field = options.trace_field,
+    };
 
     SessionResult result = session_run(config);
     return result.ok ? 0 : 1;

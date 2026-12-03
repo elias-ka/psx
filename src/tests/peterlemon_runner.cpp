@@ -44,9 +44,10 @@ static bool parse_manifest(Str data, PeterManifest* manifest) {
             return false;
         }
 
-        PeterEntry entry{};
-        entry.name = fields[0];
-        entry.path = fields[1];
+        PeterEntry entry{
+            .name = fields[0],
+            .path = fields[1],
+        };
         if (!entry.name.len || !entry.path.len) {
             return false;
         }
@@ -97,9 +98,10 @@ static bool run_entry(Str base, PeterEntry const& entry, Machine* machine, u32 b
 }
 
 int main(int argc, char** argv) {
-    CommonOptions options{};
-    options.manifest = "roms/tests/peterlemon_cpu_tests.txt";
-    options.budget = 2'000'000;
+    CommonOptions options{
+        .manifest = "roms/tests/peterlemon_cpu_tests.txt",
+        .budget = 2'000'000,
+    };
     JitMode jit = JitMode::Off;
 
     for (int i = 1; i < argc; i++) {

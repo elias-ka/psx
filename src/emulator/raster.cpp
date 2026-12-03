@@ -125,17 +125,18 @@ static u32 effective_tpage(RasterState const* state, RasterPrim const* prim) {
 }
 
 static TextureInfo make_texture(u16 const* vram, u32 tpage, u16 clut, u32 tex_window) {
-    TextureInfo tex{};
-    tex.vram = vram;
-    tex.page_x = (s32)((tpage & 0xF) * 64);
-    tex.page_y = (s32)(((tpage >> 4) & 1) * 256);
-    tex.depth = (tpage >> 7) & 3;
-    tex.clut_x = (s32)((clut & 0x3F) * 16);
-    tex.clut_y = (s32)((clut >> 6) & 0x1FF);
-    tex.mask_x = (s32)(tex_window & 0x1F);
-    tex.mask_y = (s32)((tex_window >> 5) & 0x1F);
-    tex.offset_x = (s32)((tex_window >> 10) & 0x1F);
-    tex.offset_y = (s32)((tex_window >> 15) & 0x1F);
+    TextureInfo tex{
+        .vram = vram,
+        .page_x = (s32)((tpage & 0xF) * 64),
+        .page_y = (s32)(((tpage >> 4) & 1) * 256),
+        .clut_x = (s32)((clut & 0x3F) * 16),
+        .clut_y = (s32)((clut >> 6) & 0x1FF),
+        .mask_x = (s32)(tex_window & 0x1F),
+        .mask_y = (s32)((tex_window >> 5) & 0x1F),
+        .offset_x = (s32)((tex_window >> 10) & 0x1F),
+        .offset_y = (s32)((tex_window >> 15) & 0x1F),
+        .depth = (tpage >> 7) & 3,
+    };
     // The window runs in 8-pixel units. Fold the mask/offset pair once per
     // primitive instead of recomputing it for every texel.
     tex.mask_u = ~((u32)tex.mask_x * 8u);
@@ -673,16 +674,17 @@ static void draw_triangle(u16* vram, RasterState const* state, RasterPrim const*
         return;
     }
 
-    SpanParams span{};
-    span.flat = !gouraud;
-    span.dither = dither;
-    span.semi = semi;
-    span.mask_set = state->mask_set != 0;
-    span.mask_check = state->mask_check != 0;
-    span.semi_mode = semi_mode;
-    span.raw = raw;
-    span.tex = tex;
-    span.tag = state->tag;
+    SpanParams span{
+        .flat = !gouraud,
+        .dither = dither,
+        .semi = semi,
+        .mask_set = state->mask_set != 0,
+        .mask_check = state->mask_check != 0,
+        .semi_mode = semi_mode,
+        .tex = tex,
+        .raw = raw,
+        .tag = state->tag,
+    };
 
     for (s32 y = y_begin; y <= y_end; y++) {
         if (!row_enabled(state, y)) {
@@ -737,22 +739,23 @@ static void draw_rect(u16* vram, RasterState const* state, RasterPrim const* pri
         tex = make_texture(vram, tpage, prim->clut, state->tex_window);
     }
 
-    SpanParams span{};
-    span.flat = true;
-    span.dither = false;
-    span.semi = semi;
-    span.mask_set = state->mask_set != 0;
-    span.mask_check = state->mask_check != 0;
-    span.semi_mode = semi_mode;
-    span.raw = raw;
-    span.tex = tex;
-    span.tag = state->tag;
-    span.r = prim->verts[0].r;
-    span.g = prim->verts[0].g;
-    span.b = prim->verts[0].b;
-    span.dr = 0;
-    span.dg = 0;
-    span.db = 0;
+    SpanParams span{
+        .flat = true,
+        .dither = false,
+        .semi = semi,
+        .mask_set = state->mask_set != 0,
+        .mask_check = state->mask_check != 0,
+        .semi_mode = semi_mode,
+        .r = prim->verts[0].r,
+        .g = prim->verts[0].g,
+        .b = prim->verts[0].b,
+        .dr = 0,
+        .dg = 0,
+        .db = 0,
+        .tex = tex,
+        .raw = raw,
+        .tag = state->tag,
+    };
 
     for (s32 y = top; y < bottom; y++) {
         if (!row_enabled(state, y)) {

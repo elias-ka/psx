@@ -1186,11 +1186,12 @@ GpuDisplayArea gpu_display_area(Gpu const* gpu) {
     // Video clocks per pixel for the four HDS resolutions.
     static constexpr u32 CLOCKS_PER_PIXEL[4] = {10, 8, 5, 4};
 
-    GpuDisplayArea area{};
-    area.x = gpu->display_start_x & (GPU_VRAM_WIDTH - 1);
-    area.y = gpu->display_start_y & (GPU_VRAM_HEIGHT - 1);
-    area.enabled = gpu->display_enabled;
-    area.bpp24 = (gpu->display_mode & 0x10) != 0;
+    GpuDisplayArea area{
+        .x = gpu->display_start_x & (GPU_VRAM_WIDTH - 1),
+        .y = gpu->display_start_y & (GPU_VRAM_HEIGHT - 1),
+        .enabled = gpu->display_enabled,
+        .bpp24 = (gpu->display_mode & 0x10) != 0,
+    };
 
     // width = (((X2 - X1) / clocks_per_pixel) + 2) AND NOT 3
     u32 x1 = gpu->display_h_start;

@@ -311,10 +311,11 @@ void frontend_open_file_dialog(Frontend* frontend, FrontendFileFilter const* fil
 }
 
 static void frontend_audio_open(Frontend* frontend, SpuAudioSink* sink) {
-    SDL_AudioSpec spec{};
-    spec.format = SDL_AUDIO_S16;
-    spec.channels = FRONTEND_AUDIO_CHANNELS;
-    spec.freq = (int)FRONTEND_AUDIO_RATE;
+    SDL_AudioSpec spec{
+        .format = SDL_AUDIO_S16,
+        .channels = FRONTEND_AUDIO_CHANNELS,
+        .freq = (int)FRONTEND_AUDIO_RATE,
+    };
 
     frontend->audio =
         SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);

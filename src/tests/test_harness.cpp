@@ -33,11 +33,12 @@ bool manifest_load(TestManifest* manifest, Str manifest_data) {
             return false;
         }
 
-        TestEntry entry{};
-        entry.name = fields[0];
-        entry.exe_path = fields[1];
-        entry.log_path = fields[2];
-        entry.completion_marker = count >= 4 ? fields[3] : HARNESS_DEFAULT_MARKER;
+        TestEntry entry{
+            .name = fields[0],
+            .exe_path = fields[1],
+            .log_path = fields[2],
+            .completion_marker = count >= 4 ? fields[3] : HARNESS_DEFAULT_MARKER,
+        };
         if (!entry.name.len || !entry.exe_path.len || !entry.log_path.len ||
             !entry.completion_marker.len) {
             return false;

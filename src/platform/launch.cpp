@@ -84,21 +84,19 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
     }
     std::println("console region: {}", region_name(region));
 
-    MachineConfig config{};
-    config.bios = (u8 const*)bios_data.data;
-    config.bios_len = bios_data.len;
-    config.pad_input = host.pad_input;
-    config.pad_input_ctx = host.pad_input_ctx;
-    config.disc = launch->disc.present ? &launch->disc : nullptr;
-    config.region = region;
-    config.audio_sink = host.audio_sink;
-    config.trace_cd = options.trace_cd;
-    config.card_path[0] = options.card0;
-    config.card_path[1] = options.card1;
-    if (options.card1.len > 0) {
-        config.card_present[1] = true;
-    }
-    config.fastmem = options.fastmem != FastmemMode::Off;
+    MachineConfig config{
+        .bios = (u8 const*)bios_data.data,
+        .bios_len = bios_data.len,
+        .pad_input = host.pad_input,
+        .pad_input_ctx = host.pad_input_ctx,
+        .disc = launch->disc.present ? &launch->disc : nullptr,
+        .region = region,
+        .audio_sink = host.audio_sink,
+        .trace_cd = options.trace_cd,
+        .card_present = {true, options.card1.len > 0},
+        .card_path = {options.card0, options.card1},
+        .fastmem = options.fastmem != FastmemMode::Off,
+    };
     Machine* machine = machine_create(persistent, config);
     launch->machine = machine;
     if (options.fastmem == FastmemMode::On && machine->bus.fastmem_base == nullptr) {
@@ -123,11 +121,12 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
 #endif
 
     if (options.debug_server.len > 0) {
-        DebugServerConfig debug_config{};
-        debug_config.address = options.debug_server;
-        debug_config.wait = options.debug_wait;
-        debug_config.break_at_entry = options.break_at_entry;
-        debug_config.json = options.debug_json;
+        DebugServerConfig debug_config{
+            .address = options.debug_server,
+            .wait = options.debug_wait,
+            .break_at_entry = options.break_at_entry,
+            .json = options.debug_json,
+        };
         launch->debug = debug_server_create(persistent, machine, debug_config);
         if (!debug_server_start(launch->debug)) {
             return launch_fail(launch, "could not start the debug server");

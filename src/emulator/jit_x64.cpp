@@ -26,8 +26,9 @@ namespace x86 = asmjit::x86;
 asmjit::JitRuntime& jit_runtime() {
     // Keep a writable alias for the fastmem change's patch slots.
     static asmjit::JitAllocator::CreateParams params = [] {
-        asmjit::JitAllocator::CreateParams value{};
-        value.options = asmjit::JitAllocatorOptions::kUseDualMapping;
+        asmjit::JitAllocator::CreateParams value{
+            .options = asmjit::JitAllocatorOptions::kUseDualMapping,
+        };
         return value;
     }();
     static asmjit::JitRuntime runtime(&params);

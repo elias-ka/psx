@@ -209,8 +209,9 @@ static void test_path_stem() {
 static void test_machine_fastmem_fallback() {
     Arena* arena = arena_create(64 << 20);
 
-    MachineConfig config{};
-    config.fastmem = false;
+    MachineConfig config{
+        .fastmem = false,
+    };
     Machine* fallback = machine_create(arena, config);
     check(fallback->bus.fastmem_base == nullptr, "fastmem off has no window");
     bus_write32(&fallback->bus, 0x00100000, 0x12345678);
@@ -275,8 +276,9 @@ static void test_guest_window_layout() {
 static void test_bus_fastmem_surface() {
     Arena* arena = arena_create(64 << 20);
 
-    MachineConfig off_config{};
-    off_config.fastmem = false;
+    MachineConfig off_config{
+        .fastmem = false,
+    };
     Machine* fallback = machine_create(arena, off_config);
     check(bus_fastmem_base(&fallback->bus) == nullptr, "fallback has no fastmem base");
     check(!bus_can_fastmem(&fallback->bus, 0x00100000u, 4, false),
@@ -371,9 +373,10 @@ static void test_fastmem_coherence() {
     Arena* other_arena = arena_create(64 << 20);
 
     u32 bios_word = 0x12345678u;
-    MachineConfig config{};
-    config.bios = (u8 const*)&bios_word;
-    config.bios_len = (iz)sizeof(bios_word);
+    MachineConfig config{
+        .bios = (u8 const*)&bios_word,
+        .bios_len = (iz)sizeof(bios_word),
+    };
     Machine* machine = machine_create(arena, config);
     Machine* other = machine_create(other_arena, MachineConfig{});
     Bus* bus = &machine->bus;
@@ -426,10 +429,11 @@ static void test_fastmem_coherence() {
 static void test_memory_map_mode(bool fastmem) {
     Arena* arena = arena_create(64 << 20);
     u32 bios_word = 0x12345678u;
-    MachineConfig config{};
-    config.fastmem = fastmem;
-    config.bios = (u8 const*)&bios_word;
-    config.bios_len = (iz)sizeof(bios_word);
+    MachineConfig config{
+        .bios = (u8 const*)&bios_word,
+        .bios_len = (iz)sizeof(bios_word),
+        .fastmem = fastmem,
+    };
     Machine* machine = machine_create(arena, config);
     Bus* bus = &machine->bus;
 
@@ -777,12 +781,14 @@ static void count_audio_frames(void* ctx, s16 const*, u32 frame_count) {
 static void test_machine_host_clock() {
     Arena* arena = arena_create(64 << 20);
     AudioFrameCounter counter{};
-    SpuAudioSink sink{};
-    sink.push = count_audio_frames;
-    sink.ctx = &counter;
+    SpuAudioSink sink{
+        .push = count_audio_frames,
+        .ctx = &counter,
+    };
 
-    MachineConfig config{};
-    config.audio_sink = &sink;
+    MachineConfig config{
+        .audio_sink = &sink,
+    };
     Machine* machine = machine_create(arena, config);
     setup_nop_loop(machine, 0x00100000);
 
@@ -1704,10 +1710,11 @@ static void test_jit_fastmem_patch() {
 static void test_jit_fastmem_single_step(bool fastmem) {
     Arena* arena = arena_create(64 << 20);
     u32 bios_word = 0xDEADBEEFu;
-    MachineConfig config{};
-    config.fastmem = fastmem;
-    config.bios = (u8 const*)&bios_word;
-    config.bios_len = (iz)sizeof(bios_word);
+    MachineConfig config{
+        .bios = (u8 const*)&bios_word,
+        .bios_len = (iz)sizeof(bios_word),
+        .fastmem = fastmem,
+    };
     Machine* machine = machine_create(arena, config);
     Bus* bus = &machine->bus;
     CodeCache* cache = &machine->cache;
@@ -1766,9 +1773,10 @@ static void test_jit_fastmem_single_step() {
 static void test_jit_memory_differential() {
     Arena* arena = arena_create(64 << 20);
     u32 bios_word = 0xDEADBEEFu;
-    MachineConfig config{};
-    config.bios = (u8 const*)&bios_word;
-    config.bios_len = (iz)sizeof(bios_word);
+    MachineConfig config{
+        .bios = (u8 const*)&bios_word,
+        .bios_len = (iz)sizeof(bios_word),
+    };
     Machine* machine = machine_create(arena, config);
     Bus* bus = &machine->bus;
     CodeCache* cache = &machine->cache;
@@ -2119,8 +2127,9 @@ static void test_jit_muldiv_differential() {
 
 static void test_bios_block_differential() {
     Arena* arena = arena_create(64 << 20);
-    MachineConfig config{};
-    config.fastmem = false;
+    MachineConfig config{
+        .fastmem = false,
+    };
     Machine* machine = machine_create(arena, config);
     Bus* bus = &machine->bus;
     CodeCache* cache = &machine->cache;
@@ -3027,10 +3036,12 @@ static void test_region_from_bios() {
 
 static void test_cdrom_registers() {
     Arena* arena = arena_create(64 << 20);
-    Disc disc{};
-    disc.present = true;
-    MachineConfig config{};
-    config.disc = &disc;
+    Disc disc{
+        .present = true,
+    };
+    MachineConfig config{
+        .disc = &disc,
+    };
     Machine* machine = machine_create(arena, config);
 
     bus_write8(&machine->bus, 0x1F801800, 1);
@@ -3099,10 +3110,12 @@ static void cdrom_promote(Machine* machine);
 
 static void test_cdrom_causes() {
     Arena* arena = arena_create(64 << 20);
-    Disc disc{};
-    disc.present = true;
-    MachineConfig config{};
-    config.disc = &disc;
+    Disc disc{
+        .present = true,
+    };
+    MachineConfig config{
+        .disc = &disc,
+    };
     Machine* machine = machine_create(arena, config);
     u32 const irq2 = 1u << INTERRUPTS_IRQ_CDROM;
 
@@ -3189,10 +3202,12 @@ static void cdrom_promote(Machine* machine) { cdrom_step(&machine->cdrom, CDROM_
 
 static void test_cdrom_pickup_delay() {
     Arena* arena = arena_create(64 << 20);
-    Disc disc{};
-    disc.present = true;
-    MachineConfig config{};
-    config.disc = &disc;
+    Disc disc{
+        .present = true,
+    };
+    MachineConfig config{
+        .disc = &disc,
+    };
     Machine* machine = machine_create(arena, config);
 
     bus_write8(&machine->bus, 0x1F801800, 0);
@@ -3208,10 +3223,12 @@ static void test_cdrom_pickup_delay() {
 
 static void test_cdrom_commands() {
     Arena* arena = arena_create(64 << 20);
-    Disc disc{};
-    disc.present = true;
-    MachineConfig config{};
-    config.disc = &disc;
+    Disc disc{
+        .present = true,
+    };
+    MachineConfig config{
+        .disc = &disc,
+    };
     Machine* machine = machine_create(arena, config);
 
     cdrom_send_command(machine, CDROM_CMD_NOP);
@@ -3328,8 +3345,9 @@ static void test_cdrom_seek_location() {
     disc.tracks[0].end_lba = 200;
     disc.lead_out_lba = 200;
 
-    MachineConfig config{};
-    config.disc = &disc;
+    MachineConfig config{
+        .disc = &disc,
+    };
     Machine* machine = machine_create(arena, config);
 
     cdrom_send_setloc(machine, 0x00, 0x02, 0x16);
@@ -3449,8 +3467,9 @@ static void test_cdrom_toc() {
     disc.tracks[13].end_lba = 200;
     disc.lead_out_lba = 200;
 
-    MachineConfig config{};
-    config.disc = &disc;
+    MachineConfig config{
+        .disc = &disc,
+    };
     Machine* machine = machine_create(arena, config);
 
     cdrom_send_command(machine, CDROM_CMD_GETTN);
@@ -3501,10 +3520,12 @@ static void test_cdrom_toc() {
 
 static void test_cdrom_drive_state() {
     Arena* arena = arena_create(64 << 20);
-    Disc disc{};
-    disc.present = true;
-    MachineConfig config{};
-    config.disc = &disc;
+    Disc disc{
+        .present = true,
+    };
+    MachineConfig config{
+        .disc = &disc,
+    };
     Machine* machine = machine_create(arena, config);
 
     cdrom_send_command(machine, CDROM_CMD_INIT);
@@ -3611,8 +3632,9 @@ static void test_cdrom_command_edges() {
     disc.tracks[1].end_lba = 300;
     disc.lead_out_lba = 300;
 
-    MachineConfig config{};
-    config.disc = &disc;
+    MachineConfig config{
+        .disc = &disc,
+    };
     Machine* machine = machine_create(arena, config);
 
     // With the motor off, MotorOn starts the drive and completes.
@@ -3812,12 +3834,14 @@ static void test_cdrom_command_edges() {
 
 static void test_cdrom_getid() {
     Arena* arena = arena_create(64 << 20);
-    Disc disc{};
-    disc.present = true;
-    disc.region = DiscRegion::America;
-    MachineConfig config{};
-    config.disc = &disc;
-    config.region = ConsoleRegion::America;
+    Disc disc{
+        .region = DiscRegion::America,
+        .present = true,
+    };
+    MachineConfig config{
+        .disc = &disc,
+        .region = ConsoleRegion::America,
+    };
     Machine* machine = machine_create(arena, config);
 
     cdrom_send_command(machine, CDROM_CMD_GETID);
@@ -3880,8 +3904,9 @@ static void test_cdrom_read() {
     disc.tracks[0].end_lba = 200;
     disc.lead_out_lba = 200;
 
-    MachineConfig config{};
-    config.disc = &disc;
+    MachineConfig config{
+        .disc = &disc,
+    };
     Machine* machine = machine_create(arena, config);
     Cdrom* cdrom = &machine->cdrom;
 
@@ -3972,10 +3997,12 @@ static void test_cdrom_read() {
 
 static void test_cdrom_data_window() {
     Arena* arena = arena_create(64 << 20);
-    Disc disc{};
-    disc.present = true;
-    MachineConfig config{};
-    config.disc = &disc;
+    Disc disc{
+        .present = true,
+    };
+    MachineConfig config{
+        .disc = &disc,
+    };
     Machine* machine = machine_create(arena, config);
     Cdrom* cdrom = &machine->cdrom;
 
@@ -4051,8 +4078,9 @@ static void test_cdrom_xa_filter() {
     disc.tracks[0].end_lba = sector_count;
     disc.lead_out_lba = sector_count;
 
-    MachineConfig config{};
-    config.disc = &disc;
+    MachineConfig config{
+        .disc = &disc,
+    };
     Machine* machine = machine_create(arena, config);
     Cdrom* cdrom = &machine->cdrom;
 
@@ -4146,10 +4174,12 @@ static void test_cdrom_xa_filter() {
 
 static void test_cdrom_dma() {
     Arena* arena = arena_create(64 << 20);
-    Disc disc{};
-    disc.present = true;
-    MachineConfig config{};
-    config.disc = &disc;
+    Disc disc{
+        .present = true,
+    };
+    MachineConfig config{
+        .disc = &disc,
+    };
     Machine* machine = machine_create(arena, config);
     Cdrom* cdrom = &machine->cdrom;
 
@@ -4259,8 +4289,9 @@ static void test_cdrom_xa_decode() {
     disc.tracks[0].end_lba = 8;
     disc.lead_out_lba = 8;
 
-    MachineConfig config{};
-    config.disc = &disc;
+    MachineConfig config{
+        .disc = &disc,
+    };
     Machine* machine = machine_create(arena, config);
 
     cdrom_send_param(machine, 0x40); // XA-ADPCM on
@@ -4325,8 +4356,9 @@ static void test_cdda_playback() {
     disc.lead_out_lba = 12;
     disc.region = DiscRegion::America;
 
-    MachineConfig config{};
-    config.disc = &disc;
+    MachineConfig config{
+        .disc = &disc,
+    };
     Machine* machine = machine_create(arena, config);
 
     cdrom_send_command(machine, CDROM_CMD_SETMODE);
@@ -4429,8 +4461,9 @@ static void test_cdrom_play_report() {
     disc.tracks[0].file_index = 0;
     disc.lead_out_lba = 3;
 
-    MachineConfig config{};
-    config.disc = &disc;
+    MachineConfig config{
+        .disc = &disc,
+    };
     Machine* machine = machine_create(arena, config);
 
     cdrom_send_command(machine, CDROM_CMD_SETMODE);
@@ -4471,11 +4504,13 @@ static void test_cdrom_play_report() {
 static void test_spu_cd_audio() {
     Arena* arena = arena_create(64 << 20);
     CdSink capture{};
-    SpuAudioSink sink{};
-    sink.push = cd_sink_push;
-    sink.ctx = &capture;
-    MachineConfig config{};
-    config.audio_sink = &sink;
+    SpuAudioSink sink{
+        .push = cd_sink_push,
+        .ctx = &capture,
+    };
+    MachineConfig config{
+        .audio_sink = &sink,
+    };
     Machine* machine = machine_create(arena, config);
 
     CdFake fake{0x1000, 0x2000};
@@ -4595,8 +4630,9 @@ static void test_memory_card_image() {
     std::remove(path);
 
     Arena* arena = arena_create(64 << 20);
-    MachineConfig config{};
-    config.card_path[0] = str_from_cstr(path);
+    MachineConfig config{
+        .card_path = {str_from_cstr(path)},
+    };
     Machine* first = machine_create(arena, config);
     u8* card = first->sio0.port[0].card.data;
     check(card != nullptr, "card port 1 is populated");
@@ -4678,9 +4714,10 @@ static void card_read_packet(MemoryCard* card, u16 address, u8* out) {
 
 static void test_memory_card_protocol() {
     Arena* arena = arena_create(1 << 20);
-    MemoryCard card{};
-    card.data = push_array(arena, u8, MEMORY_CARD_SIZE);
-    card.flag = 0x08;
+    MemoryCard card{
+        .data = push_array(arena, u8, MEMORY_CARD_SIZE),
+        .flag = 0x08,
+    };
     memory_card_format(card.data);
     memory_card_reset_protocol(&card);
 

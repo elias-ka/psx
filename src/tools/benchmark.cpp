@@ -246,8 +246,9 @@ static bool load_workload(Str rom, bool fastmem, Machine** out_machine, Arena** 
             arena_destroy(arena);
     });
 
-    MachineConfig config{};
-    config.fastmem = fastmem;
+    MachineConfig config{
+        .fastmem = fastmem,
+    };
     Machine* machine = machine_create(arena, config);
     Str data;
     if (!file_read(arena, rom, &data)) {
@@ -508,15 +509,16 @@ static bool run_game(Options const& options, RunResult* out) {
         return false;
     }
 
-    MachineConfig config{};
-    config.bios = (u8 const*)bios_data.data;
-    config.bios_len = bios_data.len;
-    config.disc = disc_loaded ? &disc : nullptr;
-    config.region = disc_loaded ? disc.region : ConsoleRegion::America;
-    config.fastmem = options.fastmem != FastmemMode::Off;
-    config.pad_input = game_pad_input;
-    config.pad_input_ctx = &input;
-    config.trace_cd = options.trace_cd;
+    MachineConfig config{
+        .bios = (u8 const*)bios_data.data,
+        .bios_len = bios_data.len,
+        .pad_input = game_pad_input,
+        .pad_input_ctx = &input,
+        .disc = disc_loaded ? &disc : nullptr,
+        .region = disc_loaded ? disc.region : ConsoleRegion::America,
+        .trace_cd = options.trace_cd,
+        .fastmem = options.fastmem != FastmemMode::Off,
+    };
     Machine* machine = machine_create(arena, config);
     machine->cache.enabled = true;
     machine->cache.trace = options.trace;
@@ -993,17 +995,19 @@ static bool run_raster() {
         }
     }
 
-    RasterState state{};
-    state.area_right = 319;
-    state.area_bottom = 239;
+    RasterState state{
+        .area_right = 319,
+        .area_bottom = 239,
+    };
 
     auto make_triangle = [](u16 flags, u16 tpage, u16 clut, u8 shade) {
-        RasterPrim prim{};
-        prim.kind = PrimKind::Triangle;
-        prim.flags = flags;
-        prim.count = 3;
-        prim.tpage = tpage;
-        prim.clut = clut;
+        RasterPrim prim{
+            .kind = PrimKind::Triangle,
+            .flags = flags,
+            .count = 3,
+            .clut = clut,
+            .tpage = tpage,
+        };
         prim.verts[0] = {0, 0, shade, shade, shade, 0, 0};
         prim.verts[1] = {255, 0, shade, shade, shade, 255, 0};
         prim.verts[2] = {0, 255, shade, shade, shade, 0, 255};
@@ -1038,11 +1042,12 @@ static bool run_raster() {
                      (f64)ITERATIONS / seconds / 1'000'000.0, pixels / seconds / 1'000'000.0);
     }
 
-    RasterPrim fill{};
-    fill.kind = PrimKind::Rect;
-    fill.count = 1;
-    fill.size_x = 320;
-    fill.size_y = 240;
+    RasterPrim fill{
+        .kind = PrimKind::Rect,
+        .count = 1,
+        .size_x = 320,
+        .size_y = 240,
+    };
     fill.verts[0] = {0, 0, 200, 40, 90, 0, 0};
     u64 start = machine_profile_now_ns();
     for (u32 i = 0; i < ITERATIONS; i++) {
