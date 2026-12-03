@@ -88,8 +88,8 @@ void write(Channel channel, Level level, SourceLoc loc, std::format_string<Args.
         return;
     }
     char buffer[1024];
-    auto result = std::format_to_n(buffer, sizeof(buffer) - 1, fmt, std::forward<Args>(args)...);
-    write(channel, level, loc, Str{buffer, (iz)result.size});
+    auto result = std::format_to_n(buffer, sizeof(buffer), fmt, std::forward<Args>(args)...);
+    write(channel, level, loc, Str{buffer, (iz)(result.out - buffer)});
 }
 
 } // namespace log

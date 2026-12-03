@@ -5840,6 +5840,19 @@ static void test_log() {
     }
     check(ends == 200, "every concurrent record is one line");
 
+    // A record larger than the format buffer keeps only the truncated bytes.
+    std::remove(TEST_LOG_PATH);
+    psx::log::init(psx::log::Level::Info);
+    check(psx::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 0), "truncation sink opens");
+    {
+        char long_message[4096];
+        mem_set(long_message, 'A', (iz)sizeof(long_message));
+        LOG_INFO(Host, "{}", std::string_view{long_message, sizeof(long_message)});
+    }
+    psx::log::shutdown();
+    text = read_test_log(arena);
+    check(text.len > 0 && text.len < 1200, "long record truncates at the buffer");
+
     std::remove(TEST_LOG_PATH);
 }
 
