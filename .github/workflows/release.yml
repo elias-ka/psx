@@ -149,6 +149,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
     steps:
       - name: Download the archives
         uses: actions/download-artifact@v7
