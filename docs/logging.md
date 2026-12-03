@@ -9,9 +9,12 @@ no spdlog header; only `log.cpp` and `log_file_sink.*` see the library.
 psx::log::init(psx::log::Level::Info);
 DEFER({ psx::log::shutdown(); });
 
-LOG_INFO(psx::log::Channel::Cdrom, "mounted disc: {}", path);
-LOG_DEBUG(psx::log::Channel::Gpu, "draw {}", tag);
+LOG_INFO(Cdrom, "mounted disc: {}", path);
+LOG_DEBUG(Gpu, "draw {}", tag);
 ```
+
+The first macro argument is the bare channel enumerator; `LOG_GENERIC(level,
+channel, ...)` expands it to `psx::log::Channel::<channel>`.
 
 Each record carries the level, the channel, the source file, line, and function,
 and the message:

@@ -5769,9 +5769,9 @@ static void test_log() {
     check(psx::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 0), "file sink opens");
 
     u32 line = (u32)__LINE__ + 1;
-    LOG_INFO(psx::log::Channel::Gpu, "source check {}", 7);
-    LOG_DEBUG(psx::log::Channel::Gpu, "filtered debug");
-    LOG_TRACE(psx::log::Channel::Cpu, "filtered trace");
+    LOG_INFO(Gpu, "source check {}", 7);
+    LOG_DEBUG(Gpu, "filtered debug");
+    LOG_TRACE(Cpu, "filtered trace");
     psx::log::shutdown();
 
     Str text = read_test_log(arena);
@@ -5788,8 +5788,8 @@ static void test_log() {
     psx::log::init(psx::log::Level::Warning);
     psx::log::set_level(psx::log::Channel::Cdrom, psx::log::Level::Trace);
     check(psx::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 0), "file sink reopens");
-    LOG_TRACE(psx::log::Channel::Cdrom, "cdrom raised");
-    LOG_TRACE(psx::log::Channel::Gpu, "gpu stays quiet");
+    LOG_TRACE(Cdrom, "cdrom raised");
+    LOG_TRACE(Gpu, "gpu stays quiet");
     psx::log::shutdown();
     text = read_test_log(arena);
     check(str_contains(text, "cdrom raised"), "raised channel writes");
@@ -5800,7 +5800,7 @@ static void test_log() {
     psx::log::init(psx::log::Level::Info);
     check(psx::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 400), "capped sink opens");
     for (u32 i = 0; i < 60; i++) {
-        LOG_INFO(psx::log::Channel::Core, "cap record id={:04}", i);
+        LOG_INFO(Core, "cap record id={:04}", i);
     }
     psx::log::shutdown();
     text = read_test_log(arena);
@@ -5820,12 +5820,12 @@ static void test_log() {
     check(psx::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 0), "thread sink opens");
     std::thread first([]() {
         for (u32 i = 0; i < 100; i++) {
-            LOG_INFO(psx::log::Channel::Machine, "thread a {}=end", i);
+            LOG_INFO(Machine, "thread a {}=end", i);
         }
     });
     std::thread second([]() {
         for (u32 i = 0; i < 100; i++) {
-            LOG_INFO(psx::log::Channel::Machine, "thread b {}=end", i);
+            LOG_INFO(Machine, "thread b {}=end", i);
         }
     });
     first.join();

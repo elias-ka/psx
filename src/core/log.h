@@ -8,7 +8,7 @@
 // One logging entry point for every target. The public header deliberately
 // includes no spdlog header: only log.cpp and log_file_sink.* see the library.
 //
-//   LOG_INFO(psx::log::Channel::Cdrom, "mounted disc: {}", path);
+//   LOG_INFO(Cdrom, "mounted disc: {}", path);
 //
 // The level check happens before formatting, so a filtered record costs one
 // table lookup and formats nothing.
@@ -95,21 +95,14 @@ void write(Channel channel, Level level, SourceLoc loc, std::format_string<Args.
 } // namespace log
 } // namespace psx
 
-#define LOG_TRACE(channel, ...)                                                                    \
-    ::psx::log::write((channel), ::psx::log::Level::Trace,                                         \
+// `channel` is the bare enumerator name: LOG_ERROR(Cpu, "...") writes to
+// psx::log::Channel::Cpu.
+#define LOG_GENERIC(level, channel, ...)                                                           \
+    ::psx::log::write(::psx::log::Channel::channel, ::psx::log::Level::level,                      \
                       ::psx::log::SourceLoc{__FILE__, __LINE__, __func__}, __VA_ARGS__)
-#define LOG_DEBUG(channel, ...)                                                                    \
-    ::psx::log::write((channel), ::psx::log::Level::Debug,                                         \
-                      ::psx::log::SourceLoc{__FILE__, __LINE__, __func__}, __VA_ARGS__)
-#define LOG_INFO(channel, ...)                                                                     \
-    ::psx::log::write((channel), ::psx::log::Level::Info,                                          \
-                      ::psx::log::SourceLoc{__FILE__, __LINE__, __func__}, __VA_ARGS__)
-#define LOG_WARNING(channel, ...)                                                                  \
-    ::psx::log::write((channel), ::psx::log::Level::Warning,                                       \
-                      ::psx::log::SourceLoc{__FILE__, __LINE__, __func__}, __VA_ARGS__)
-#define LOG_ERROR(channel, ...)                                                                    \
-    ::psx::log::write((channel), ::psx::log::Level::Error,                                         \
-                      ::psx::log::SourceLoc{__FILE__, __LINE__, __func__}, __VA_ARGS__)
-#define LOG_CRITICAL(channel, ...)                                                                 \
-    ::psx::log::write((channel), ::psx::log::Level::Critical,                                      \
-                      ::psx::log::SourceLoc{__FILE__, __LINE__, __func__}, __VA_ARGS__)
+#define LOG_TRACE(channel, ...) LOG_GENERIC(Trace, channel, __VA_ARGS__)
+#define LOG_DEBUG(channel, ...) LOG_GENERIC(Debug, channel, __VA_ARGS__)
+#define LOG_INFO(channel, ...) LOG_GENERIC(Info, channel, __VA_ARGS__)
+#define LOG_WARNING(channel, ...) LOG_GENERIC(Warning, channel, __VA_ARGS__)
+#define LOG_ERROR(channel, ...) LOG_GENERIC(Error, channel, __VA_ARGS__)
+#define LOG_CRITICAL(channel, ...) LOG_GENERIC(Critical, channel, __VA_ARGS__)
