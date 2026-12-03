@@ -159,6 +159,11 @@ time exceeds the budget, the levers in order are: cache the submodule
 directories, build only `psx`, `psx_cli`, and the test targets, and add
 `sccache`. A task records the first real run's timings.
 
+Measured on the first real release runs (Windows Server 2025 and Ubuntu 26.04
+hosted runners, dependency cache warm): about 5 minutes for the Windows job,
+3 minutes for the Linux job, and 11 seconds to publish. That is well inside
+the budget, so none of the levers above are needed yet.
+
 ## Risks / Trade-offs
 
 - **Linux baseline moves forward** → Building on `ubuntu-26.04` requires glibc

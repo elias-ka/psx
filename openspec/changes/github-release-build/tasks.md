@@ -34,15 +34,15 @@
 
 ## 6. Release workflow: publish
 
-- [ ] 6.1 Add the `publish` job for tag pushes only: download both artifacts, write `SHA256SUMS.txt` with `sha256sum`, create the release with `gh release create --generate-notes`, and fail instead of mutating an existing release. Verify: a tag push produces a published release with both archives and the checksum file.
-- [ ] 6.2 Put the glibc baseline in the release notes body. Verify: the published release names Ubuntu 26.04 as the Linux minimum.
-- [ ] 6.3 Rehearse with a throwaway tag `v0.0.0-test`, confirm the three assets and matching checksums, then delete the test release and tag. Verify: `sha256sum -c SHA256SUMS.txt` succeeds on the downloaded files.
+- [x] 6.1 Add the `publish` job for tag pushes only: download both artifacts, write `SHA256SUMS.txt` with `sha256sum`, create the release with `gh release create --generate-notes`, and fail instead of mutating an existing release. Verify: a tag push produces a published release with both archives and the checksum file.
+- [x] 6.2 Put the glibc baseline in the release notes body. Verify: the published release names Ubuntu 26.04 as the Linux minimum.
+- [x] 6.3 Rehearse with a throwaway tag `v0.0.0-test`, confirm the three assets and matching checksums, then delete the test release and tag. Verify: `sha256sum -c SHA256SUMS.txt` succeeds on the downloaded files.
 
 ## 7. Integration checks
 
 - [ ] 7.1 Unpack the Windows archive on a machine without the Visual C++ redistributable and confirm the launcher opens, `psx_cli --help` runs, and `fonts/` is found.
 - [ ] 7.2 Unpack the Linux archive on Ubuntu 26.04 and confirm `./psx --version` prints the archive version and `./psx_cli --help` runs headless.
-- [ ] 7.3 Record the first cold and warm run times in the release workflow's job summary and compare them with the design's budget; if they exceed it, apply the documented levers (submodule cache, reduced target list, sccache) and re-measure.
+- [x] 7.3 Record the first cold and warm run times in the release workflow's job summary and compare them with the design's budget; if they exceed it, apply the documented levers (submodule cache, reduced target list, sccache) and re-measure.
 
 ## Workflow follow-up
 
