@@ -14,9 +14,8 @@ struct Tty {
 
 void tty_reset(Tty* tty);
 Str tty_str(Tty* tty);
-bool tty_contains(Tty* tty, Str needle);
 
-// Incremental form of tty_contains for polling after every instruction.
+// Incremental TTY search for polling after every instruction.
 // `cursor` is owned by the caller and is advanced past the scanned bytes while
 // retaining `needle.len - 1` bytes of overlap, so a marker split across two
 // polls is still found. Cost is linear in newly captured output.

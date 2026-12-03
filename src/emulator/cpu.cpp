@@ -1295,24 +1295,6 @@ bool cpu_jit_store(Cpu* cpu, Bus* bus, u32 addr, u32 size_sign, u32 value) {
     return store_mem(cpu, bus, addr, size_sign & 7u, value);
 }
 
-bool cpu_jit_read_aligned_word(Cpu* cpu, Bus* bus, u32 addr, u32* word) {
-    DCHECK(cpu);
-    DCHECK(bus);
-    DCHECK(word);
-    return read_aligned_word(cpu, bus, addr, word);
-}
-
-void cpu_jit_raise_exception(Cpu* cpu, u32 code, u32 badvaddr, u32 ce) {
-    DCHECK(cpu);
-    take_exception(cpu, code, badvaddr, ce);
-}
-
-void cpu_jit_check_interrupt(Cpu* cpu, Bus* bus) {
-    DCHECK(cpu);
-    DCHECK(bus);
-    check_interrupt(cpu, bus);
-}
-
 bool cpu_jit_gte(Cpu* cpu, u32 command, u32 pc) {
     DCHECK(cpu);
     if (!cop_enabled(cpu, 2)) {

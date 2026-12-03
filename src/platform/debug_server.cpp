@@ -1203,16 +1203,6 @@ void debug_server_arm_ram_entry(DebugServer* server) {
     server->ram_entry_armed = true;
 }
 
-bool debug_server_break_at_entry(DebugServer const* server) {
-    CHECK(server);
-    return server->break_at_entry;
-}
-
-u32 debug_server_port(DebugServer const* server) {
-    CHECK(server);
-    return server->bound_port;
-}
-
 bool debug_server_has_client(DebugServer const* server) {
     CHECK(server);
     return server->client != OS_SOCKET_INVALID;

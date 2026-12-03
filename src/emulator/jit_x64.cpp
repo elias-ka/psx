@@ -178,18 +178,6 @@ bool can_inline(BlockOp op) {
     }
 }
 
-void store_gpr(x86::Assembler& a, u32 reg) {
-    if (reg != 0) {
-        a.mov(x86::dword_ptr(x86::rbx, reg * 4), x86::eax);
-    }
-}
-
-void store_imm_gpr(x86::Assembler& a, u32 reg, u32 value) {
-    if (reg != 0) {
-        a.mov(x86::dword_ptr(x86::rbx, reg * 4), asmjit::imm(value));
-    }
-}
-
 // The interpreter's per-op bookkeeping, reduced to the fetch cost. Branch ops
 // write `next_pc`; the rest of the pc/exception state is restored once at the
 // block boundary. Keeping six bookkeeping stores out of every op is what makes

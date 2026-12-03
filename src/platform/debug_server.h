@@ -26,8 +26,6 @@ void debug_server_arm_entry(DebugServer* server, u32 entry);
 // Disc boots have no host-visible PS-EXE header; stop at the first instruction
 // executed in main RAM after the BIOS shell hands over.
 void debug_server_arm_ram_entry(DebugServer* server);
-bool debug_server_break_at_entry(DebugServer const* server);
-u32 debug_server_port(DebugServer const* server);
 bool debug_server_has_client(DebugServer const* server);
 
 // Non-blocking poll for a run with nothing attached: accepts a pending client

@@ -191,17 +191,6 @@ static inline u16 sample_texel_depth(TextureInfo const& tex, s32 u, s32 v) {
     }
 }
 
-static inline u16 sample_texel(TextureInfo const& tex, s32 u, s32 v) {
-    switch (tex.depth) {
-    case 0:
-        return sample_texel_depth<0>(tex, u, v);
-    case 1:
-        return sample_texel_depth<1>(tex, u, v);
-    default:
-        return sample_texel_depth<2>(tex, u, v);
-    }
-}
-
 static bool edge_within_limits(RasterVertexEx const& a, RasterVertexEx const& b) {
     s32 dx = b.x - a.x;
     s32 dy = b.y - a.y;

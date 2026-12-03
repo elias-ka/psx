@@ -57,9 +57,6 @@ struct SourceLoc {
     char const* function;
 };
 
-char const* channel_name(Channel channel);
-char const* level_name(Level level);
-
 // Installs the coloured console sink and sets every channel to `level`.
 void init(Level level = Level::Info);
 

@@ -454,16 +454,6 @@ bool bus_fetch_is_cacheable(Bus const* bus, u32 addr) {
     return bus_fetch_is_ram(bus, addr) || bus_fetch_is_bios(bus, addr);
 }
 
-bool bus_fetch_is_block(Bus const* bus, u32 addr) {
-    DCHECK(bus);
-    if ((addr & 3u) != 0) {
-        return false;
-    }
-    u8* page = bus->read_page[addr >> BUS_PAGE_SHIFT];
-    return page_in_region(page, bus->ram, BUS_RAM_SIZE) ||
-           page_in_region(page, bus->bios, BUS_BIOS_SIZE);
-}
-
 u8* bus_fastmem_base(Bus const* bus) {
     DCHECK(bus);
     return bus->fastmem_base;

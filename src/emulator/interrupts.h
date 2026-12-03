@@ -31,5 +31,4 @@ void interrupts_reset(Interrupts* interrupts);
 u32 interrupts_read(Interrupts* interrupts, u32 offset, u32 width);
 void interrupts_write(Interrupts* interrupts, u32 offset, u32 value, u32 width);
 void interrupts_raise(Interrupts* interrupts, u32 source);
-void interrupts_clear(Interrupts* interrupts, u32 source);
 void interrupts_update_cpu(Interrupts* interrupts, Cpu* cpu);

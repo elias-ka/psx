@@ -17,8 +17,6 @@ static void tty_putc(Tty* tty, char c) {
 
 Str tty_str(Tty* tty) { return {(char const*)tty->data, tty->len}; }
 
-bool tty_contains(Tty* tty, Str needle) { return str_contains(tty_str(tty), needle); }
-
 bool tty_contains_from(Tty* tty, Str needle, iz* cursor) {
     CHECK(tty);
     CHECK(cursor);

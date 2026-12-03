@@ -38,8 +38,6 @@ char const* const CHANNEL_NAMES[std::to_underlying(Channel::Count)] = {
     "sio0", "sio1", "pad", "card", "timers", "interrupts", "machine", "jit",  "host", "shell",
 };
 
-char const* const LEVEL_NAMES[] = {"trace", "debug", "info", "warning", "error", "critical", "off"};
-
 // `[channel] <level> file:line function: message`, with colour on the level.
 char const* const PATTERN = "[%n] %^<%l>%$ %s:%# %!: %v";
 
@@ -52,16 +50,6 @@ spdlog::logger* channel_logger(Channel channel) {
 }
 
 } // namespace
-
-char const* channel_name(Channel channel) {
-    u32 index = std::to_underlying(channel);
-    if (index >= std::to_underlying(Channel::Count)) {
-        return "unknown";
-    }
-    return CHANNEL_NAMES[index];
-}
-
-char const* level_name(Level level) { return LEVEL_NAMES[std::to_underlying(level)]; }
 
 void init(Level level) {
     if (g_loggers[0]) {
