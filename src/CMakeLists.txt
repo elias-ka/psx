@@ -153,6 +153,7 @@ add_library(psx_host STATIC
 )
 target_include_directories(psx_host PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/platform"
+    "${CMAKE_BINARY_DIR}/generated"
 )
 target_include_directories(psx_host PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
 target_link_libraries(psx_host PUBLIC psx_core)
@@ -239,10 +240,12 @@ if(BUILD_TESTING)
     add_test(NAME psx_cli_manifest_missing COMMAND psx_test_cpu --manifest)
     add_test(NAME psx_cli_unknown COMMAND psx_test_cpu --bogus)
     add_test(NAME psx_cli_help COMMAND psx_cli --help)
+    add_test(NAME psx_cli_version COMMAND psx_cli --version)
     add_test(NAME psx_cli_rejects_window_option COMMAND psx_cli --scale 2)
     if(PSX_BUILD_SDL)
         add_test(NAME psx_app_scale_range COMMAND psx --scale 9)
         add_test(NAME psx_app_help COMMAND psx --help)
+        add_test(NAME psx_app_version COMMAND psx --version)
         set_tests_properties(psx_app_scale_range PROPERTIES WILL_FAIL TRUE)
     endif()
     set_tests_properties(psx_cli_budget_trailing psx_cli_budget_negative

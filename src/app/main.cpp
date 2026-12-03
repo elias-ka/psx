@@ -444,6 +444,13 @@ static void window_draw_ui(void* ctx) {
 }
 
 int main(int argc, char** argv) {
+    // The version is answered before the arena and the settings file exist, so
+    // asking a packaged binary what it is leaves the directory untouched.
+    if (options_version_requested(argc, argv)) {
+        options_print_version(FrontendKind::App);
+        return 0;
+    }
+
     Arena* arena = arena_create(32 << 20);
     DEFER({ arena_destroy(arena); });
 

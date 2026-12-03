@@ -5,6 +5,8 @@
 #include "gpu.h"
 #include "pad.h"
 
+#include "psx/version.h"
+
 #include <SDL3/SDL.h>
 
 #include <imgui.h>
@@ -447,11 +449,18 @@ static void frontend_ui_shutdown(Frontend* frontend) {
     frontend->imgui = false;
 }
 
+// The title names the build first: `psx <version>` in the launcher and
+// `psx <version> | <game>` while a game runs. The stats readout appends to
+// whichever one is current.
+static Str compose_title(Arena* arena, Str title) {
+    return title.len > 0 ? str_concat(arena, str_from_cstr("psx " PSX_VERSION " | "), title)
+                         : str_from_cstr("psx " PSX_VERSION);
+}
+
 Frontend* frontend_create(Arena* arena, u32 scale, Str title, SpuAudioSink* sink) {
     CHECK(arena);
 
-    Str window_title =
-        title.len > 0 ? str_concat(arena, str_from_cstr("psx | "), title) : str_from_cstr("psx");
+    Str window_title = compose_title(arena, title);
     char* window_title_c = str_to_cstr(arena, window_title);
 
     Frontend* frontend = push_struct(arena, Frontend);
@@ -612,8 +621,7 @@ void frontend_set_title(Frontend* frontend, Str title) {
     if (!frontend) {
         return;
     }
-    Str window_title = title.len > 0 ? str_concat(frontend->arena, str_from_cstr("psx | "), title)
-                                     : str_from_cstr("psx");
+    Str window_title = compose_title(frontend->arena, title);
     frontend->base_title = window_title;
     char* text = str_to_cstr(frontend->arena, window_title);
     SDL_SetWindowTitle(frontend->window, text);

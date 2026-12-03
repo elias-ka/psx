@@ -46,3 +46,10 @@ enum class FrontendKind {
 
 // Returns 1 when help was printed, -1 on error, and 0 to continue.
 int options_parse(int argc, char** argv, FrontendKind frontend, Options* options);
+
+// True when the command line asks for the version. Frontends check this before
+// reading the settings file so `--version` has no side effects.
+bool options_version_requested(int argc, char** argv);
+
+// Prints "<program> <version>" for the frontend that asked.
+void options_print_version(FrontendKind frontend);

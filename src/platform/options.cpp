@@ -1,6 +1,7 @@
 #include "options.h"
 
 #include "parse.h"
+#include "psx/version.h"
 
 #include <cstdio>
 #include <print>
@@ -8,6 +9,21 @@
 
 static bool parse_scale(char const* text, u32* out) {
     return parse_u32_range(str_from_cstr(text), 0, 8, out);
+}
+
+bool options_version_requested(int argc, char** argv) {
+    for (int i = 1; i < argc; i++) {
+        std::string_view arg = argv[i];
+        if (arg == "--version" || arg == "-V") {
+            return true;
+        }
+    }
+    return false;
+}
+
+void options_print_version(FrontendKind frontend) {
+    char const* program = frontend == FrontendKind::App ? "psx" : "psx_cli";
+    std::println("{} {}", program, PSX_VERSION);
 }
 
 static void print_help(char const* program, bool app) {
@@ -19,7 +35,7 @@ static void print_help(char const* program, bool app) {
                      "[--trace-dev PATH] [--debug-server [ADDR:]PORT] "
                      "[--debug-json [ADDR:]PORT] [--debug-wait] [--break-at-entry] "
                      "[--cd PATH] [--card0 PATH] [--card1 PATH] [--exe PATH] "
-                     "[--region MODE] [BIOS path]",
+                     "[--version] [--region MODE] [BIOS path]",
                      program);
         std::println("  --no-audio     run without opening an audio device");
         std::println("  --audio-stats  print host audio queue health when the window closes");
@@ -34,7 +50,7 @@ static void print_help(char const* program, bool app) {
                      "[--trace-dev PATH] [--debug-server [ADDR:]PORT] "
                      "[--debug-json [ADDR:]PORT] [--debug-wait] [--break-at-entry] "
                      "[--cd PATH] [--card0 PATH] [--card1 PATH] [--exe PATH] "
-                     "[--region MODE] [BIOS path]",
+                     "[--version] [--region MODE] [BIOS path]",
                      program);
     }
     std::println("  --precise      single-step instead of the scheduled block path");
@@ -57,6 +73,7 @@ static void print_help(char const* program, bool app) {
     std::println("  --break-at-entry  stop at the loaded PS-EXE/disc entry");
     std::println("  --exe PATH     load a PS-EXE instead of the shell (boots the BIOS first when a "
                  "BIOS path is given)");
+    std::println("  --version      print the version and exit");
 }
 
 // Returns 1 when help was printed, -1 on error, and 0 to continue.
@@ -66,6 +83,10 @@ int options_parse(int argc, char** argv, FrontendKind frontend, Options* options
         std::string_view arg = argv[i];
         if (arg == "--help" || arg == "-h") {
             print_help(argv[0], app);
+            return 1;
+        }
+        if (arg == "--version" || arg == "-V") {
+            options_print_version(frontend);
             return 1;
         }
         if (arg == "--no-audio" && app) {

@@ -19,6 +19,11 @@ static Str prompt_bios_path(char* buffer, iz capacity) {
 static bool null_should_continue(void*) { return true; }
 
 int main(int argc, char** argv) {
+    if (options_version_requested(argc, argv)) {
+        options_print_version(FrontendKind::Cli);
+        return 0;
+    }
+
     psx::log::init(psx::log::Level::Info);
     DEFER({ psx::log::shutdown(); });
     LOG_INFO(Host, "psx_cli started");

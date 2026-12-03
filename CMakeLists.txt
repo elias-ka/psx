@@ -1,6 +1,21 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(psx LANGUAGES C CXX)
+project(psx VERSION 0.1.0 LANGUAGES C CXX)
+
+# The version a binary reports. A release build passes the tag in as
+# PSX_VERSION ("v0.1.0" or "0.1.0"); a plain tree reports the development
+# version and never claims a release it is not.
+set(PSX_VERSION "" CACHE STRING "Release version; empty builds report a development version")
+if(PSX_VERSION STREQUAL "")
+  set(PSX_VERSION_STRING "${PROJECT_VERSION}-dev")
+else()
+  string(REGEX REPLACE "^v" "" PSX_VERSION_STRING "${PSX_VERSION}")
+  if(NOT PSX_VERSION_STRING MATCHES "^[0-9A-Za-z.+-]+$")
+    message(FATAL_ERROR "PSX_VERSION '${PSX_VERSION}' has unsupported characters")
+  endif()
+endif()
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/generated/psx")
+configure_file(src/version.h.in "${CMAKE_BINARY_DIR}/generated/psx/version.h" @ONLY)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
   message(
