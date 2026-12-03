@@ -200,9 +200,11 @@ void arena_clear(Arena* a);
 //
 // The macros start object lifetimes explicitly: a custom allocator returning
 // void* is not one of the standard operations that implicitly create objects.
-// The project is C++23, so std::start_lifetime_as is assumed available.
+// P2590 is the C++23 answer, but libstdc++ only got it in GCC 16 (GCC bug
+// 117982), so the Linux build falls back to the pre-C++23 idiom below.
 namespace arena_detail {
 
+#if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
 template <class T>
 inline T* start_array(void* p, iz n) {
     if (n <= 0) {
@@ -215,6 +217,19 @@ template <class T>
 inline T* start_object(void* p) {
     return std::start_lifetime_as<T>((T*)p);
 }
+#else
+// The arenas only hold implicit-lifetime types, and the returned address is
+// unchanged, so this is the pre-P2590 spelling of the same operation.
+template <class T>
+inline T* start_array(void* p, iz) {
+    return (T*)p;
+}
+
+template <class T>
+inline T* start_object(void* p) {
+    return (T*)p;
+}
+#endif
 
 } // namespace arena_detail
 
