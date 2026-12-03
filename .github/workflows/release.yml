@@ -119,10 +119,13 @@ jobs:
           echo "PSX_ARCHIVE=${archive}" >> "$GITHUB_ENV"
 
       - name: Upload the archive
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.name }}
+          # Upload the package as-is. The default would wrap it in a second
+          # zip, so a run download would be a zip inside a zip. With
+          # `archive: false` the artifact name is the file name.
           path: ${{ env.PSX_ARCHIVE }}
+          archive: false
           if-no-files-found: error
           retention-days: 7
 
@@ -153,7 +156,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
     steps:
       - name: Download the archives
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
