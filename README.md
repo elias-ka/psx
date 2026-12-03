@@ -79,6 +79,22 @@ redistributable. The Linux archive (tar.gz) carries `psx` and `psx_cli`
 instead, runs under X11 and Wayland, and is built on Ubuntu 26.04, so it needs
 a distribution with an equal or newer glibc.
 
+## Releasing
+
+A release is a version tag. Pushing one builds, tests, and publishes the
+portable archives with checksums:
+
+```sh
+git tag -a v0.1.0 -m "psx 0.1.0"
+git push origin v0.1.0
+```
+
+The tag becomes the build version, so `psx --version` prints `0.1.0` and the
+archives are named `psx-0.1.0-windows-x64.zip` and
+`psx-0.1.0-linux-x64.tar.gz`. The workflow creates the GitHub Release from the
+tag. A manual `workflow_dispatch` run instead builds `psx-dev-...` preview
+artifacts and does not publish; use it to check the pipeline, not to release.
+
 ## Packaging locally
 
 A release build reports the version passed at configure time:
