@@ -28,7 +28,28 @@ show the BIOS, disc, and executable it would boot.
 #### Scenario: Launcher window title
 
 - **WHEN** the application is in the launcher state
-- **THEN** the window title is `psx`
+- **THEN** the window title is `psx <version>`
+
+### Requirement: The running window title carries the version
+
+While a game runs, the window title SHALL be `psx <version> | <game title>`,
+and the optional frame-rate readout SHALL follow the title instead of replacing
+it. Returning to the launcher SHALL restore the title `psx <version>`.
+
+#### Scenario: A running game shows the version first
+
+- **WHEN** a disc boots
+- **THEN** the window title starts with `psx <version>` followed by the game title
+
+#### Scenario: The frame readout keeps the title intact
+
+- **WHEN** the frame-rate readout is enabled while a game runs
+- **THEN** the title still begins with `psx <version> | <game title>` and appends the frame and audio numbers
+
+#### Scenario: Returning to the launcher drops the game title
+
+- **WHEN** the user returns to the launcher
+- **THEN** the window title is `psx <version>` again
 
 ### Requirement: Booting requires a BIOS and a bootable source
 
@@ -108,7 +129,7 @@ as requiring a restart; presentation settings SHALL take effect immediately.
 
 #### Scenario: A presentation setting is immediate
 
-- **WHEN** the user toggles fullscreen, window scale, bilinear filtering, or volume while a game runs
+- **WHEN** the user toggles fullscreen, window scale, or volume while a game runs
 - **THEN** the change is visible without restarting the game
 
 #### Scenario: A boot-time setting waits

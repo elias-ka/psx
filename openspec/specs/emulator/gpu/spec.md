@@ -861,49 +861,6 @@ one that pixel's interpolated coordinate names.
 - **WHEN** a polygon compresses many texels into one pixel step
 - **THEN** the texel pattern across the span matches the hardware reference image without progressive drift
 
-### Requirement: Texture filtering is selectable
-
-The GPU SHALL support two texture sampling modes: `nearest`, which reads the texel
-containing the sample point, and `bilinear`, which blends the four texels around it
-by the fractional part of the coordinate. The default SHALL be `nearest` so
-hardware-accurate output remains the baseline.
-
-#### Scenario: Nearest sampling
-
-- **WHEN** the filter mode is `nearest`
-- **THEN** each pixel takes the colour of the single texel containing its texture coordinate
-
-#### Scenario: Bilinear sampling
-
-- **WHEN** the filter mode is `bilinear` and the sample point falls between texels
-- **THEN** the pixel is the weighted average of the four surrounding texels, with the weights taken from the fractional part of the coordinate
-
-#### Scenario: Bilinear across a transparent texel
-
-- **WHEN** the filter mode is `bilinear` and the texel containing the sample point is zero
-- **THEN** the pixel is left unwritten, as in nearest sampling, so transparent texels do not bleed into their neighbours
-
-#### Scenario: Clut and page lookup under filtering
-
-- **WHEN** the filter mode is `bilinear`
-- **THEN** each of the four texels is resolved through the primitive's CLUT and texture page before blending
-
-### Requirement: Filter selection is a presentation choice
-
-The emulator SHALL keep the filter mode out of the emulated GPU state and SHALL
-leave the test harness on `nearest`, so reference comparisons and the golden-image
-suite are unaffected by the setting.
-
-#### Scenario: Harness stays exact
-
-- **WHEN** the GPU golden-image tests run
-- **THEN** they sample with `nearest` regardless of the emulator's configured mode
-
-#### Scenario: Mode survives a GPU reset
-
-- **WHEN** the game resets the GPU
-- **THEN** the configured filter mode is unchanged
-
 ### Requirement: A Europe console starts the game in PAL mode
 
 When a game starts on a machine whose console region is Europe, the GPU SHALL
@@ -931,12 +888,10 @@ mode.
 
 The GPU SHALL derive each textured pixel from the single texel selected by the
 interpolated texture coordinate, after the texture window is applied. Filtering
-SHALL NOT be part of the emulated sample: a host MAY offer a smoothed picture as
-an opt-in presentation choice, but that choice SHALL default to off and SHALL
-NOT change the emulated frame buffer.
+SHALL NOT be part of the emulated sample.
 
 #### Scenario: Default sampling is nearest
-- **WHEN** a textured primitive is drawn with no host filter option selected
+- **WHEN** a textured primitive is drawn
 - **THEN** each pixel takes the colour of exactly one texel, and neighbouring texels contribute nothing
 
 #### Scenario: A cut-out edge stays crisp
@@ -944,5 +899,25 @@ NOT change the emulated frame buffer.
 - **THEN** the transparent pixel is left unwritten, with no colour bled in from the opaque neighbour
 
 #### Scenario: Filtering is opt-in
-- **WHEN** the host selects the smoothed presentation mode
-- **THEN** the emulated frame buffer produced by the GPU is unchanged and only the presented picture differs
+- **WHEN** the host presents the picture with a smoothing filter
+- **THEN** the emulated frame buffer is unchanged and only the presented picture differs
+
+### Requirement: Plain textured spans render identically through the specialized path
+
+A textured span with no semi-transparency, dithering, mask check, mask set,
+tracing, or raw modulation SHALL render the same pixels through the specialized
+plain writer as through the generic span writer. The specialization SHALL be
+bounded to the plain and generic forms on top of the existing bilinear and
+texture-depth classes. `ps1_docs/gpu/render-polygon-commands.md`
+
+#### Scenario: Plain 4-bit and 8-bit textures
+- **WHEN** a textured polygon with a 4-bit or 8-bit page, Gouraud shading, and no optional span effects is drawn
+- **THEN** every written pixel matches the GPU reference image and the generic writer
+
+#### Scenario: Plain 16-bit texture
+- **WHEN** a 16-bit textured polygon with no optional span effects is drawn
+- **THEN** every written pixel matches the GPU reference image
+
+#### Scenario: Effectful span keeps the generic path
+- **WHEN** a textured span enables semi-transparency, dithering, mask check, mask set, tracing, or raw modulation
+- **THEN** it uses the generic writer and still matches the corresponding reference image
