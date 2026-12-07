@@ -2069,104 +2069,116 @@ static void agent_cmd_disas(DebugServer* server, char const*, char** tokens, u32
     return;
 }
 
+static void agent_trace_hits(DebugServer* server, char** tokens, u32 count) {
+    if (count == 3 && strcmp(tokens[2], "clear") == 0) {
+        for (u32 i = 0; i < server->hit_slots; i++) {
+            server->hit_count[i] = 0;
+        }
+    } else if (count >= 3 && strcmp(tokens[2], "show") != 0) {
+        server->hit_slots = 0;
+        for (u32 i = 2; i < count && server->hit_slots < DEBUG_HIT_COUNT; i++) {
+            u32 pc = (u32)std::strtoul(tokens[i], nullptr, 16);
+            bool duplicate = false;
+            for (u32 j = 0; j < server->hit_slots; j++) {
+                if (server->hit_pc[j] == pc) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate) {
+                server->hit_pc[server->hit_slots] = pc;
+                server->hit_count[server->hit_slots] = 0;
+                server->hit_slots++;
+            }
+        }
+    }
+    TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+    text_append(&text, "{\"ok\":true,\"proto\":1,\"hits\":[");
+    for (u32 i = 0; i < server->hit_slots; i++) {
+        text_appendf(&text, "%s{\"pc\":\"0x%08X\",\"hits\":%u}", i ? "," : "", server->hit_pc[i],
+                     server->hit_count[i]);
+    }
+    text_append(&text, "]}");
+    agent_send_text(server, &text);
+}
+
+static void agent_trace_last_pcs(DebugServer* server, char** tokens, u32 count) {
+    u32 wanted = count >= 3 ? (u32)std::strtoul(tokens[2], nullptr, 0) : 16;
+    if (wanted > DEBUG_TRACE_RING) {
+        wanted = DEBUG_TRACE_RING;
+    }
+    if (wanted > server->trace_pc_count) {
+        wanted = server->trace_pc_count;
+    }
+    TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+    text_append(&text, "{\"ok\":true,\"proto\":1,\"last_pcs\":[");
+    u32 start = (server->trace_pc_head + DEBUG_TRACE_RING - wanted) % DEBUG_TRACE_RING;
+    for (u32 i = 0; i < wanted; i++) {
+        u32 pc = server->trace_pc[(start + i) % DEBUG_TRACE_RING];
+        text_appendf(&text, "%s\"0x%08X\"", i ? "," : "", pc);
+    }
+    text_appendf(&text, "],\"count\":%u,\"dropped\":%u}", wanted,
+                 server->trace_pc_count >= DEBUG_TRACE_RING ? 1u : 0u);
+    agent_send_text(server, &text);
+}
+
+static void agent_trace_device(DebugServer* server, char** tokens, u32 count) {
+    char const* filter = nullptr;
+    u32 limit = DEBUG_TRACE_RING;
+    for (u32 i = 2; i + 1 < count; i++) {
+        if (strcmp(tokens[i], "--region") == 0) {
+            filter = tokens[++i];
+        } else if (strcmp(tokens[i], "--limit") == 0) {
+            limit = (u32)std::strtoul(tokens[++i], nullptr, 0);
+        }
+    }
+    if (limit > DEBUG_TRACE_RING) {
+        limit = DEBUG_TRACE_RING;
+    }
+    static char const* REGIONS[] = {"cd", "sio", "timer", "irq", "spu", "mdec", "dma", "io", "gpu"};
+    TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+    text_append(&text, "{\"ok\":true,\"proto\":1,\"device_trace\":[");
+    u32 emitted = 0;
+    u32 total = server->trace_access_count;
+    u32 start = (server->trace_access_head + DEBUG_TRACE_RING - total) % DEBUG_TRACE_RING;
+    for (u32 i = 0; i < total; i++) {
+        DebugTraceAccess const& access = server->trace_access[(start + i) % DEBUG_TRACE_RING];
+        char const* region = REGIONS[access.region < 9 ? access.region : 8];
+        if (filter && strcmp(filter, region) != 0) {
+            continue;
+        }
+        if (emitted >= limit) {
+            break;
+        }
+        text_appendf(&text,
+                     "%s{\"pc\":\"0x%08X\",\"cycles\":%llu,"
+                     "\"region\":\"%s\",\"offset\":%u,"
+                     "\"write\":%s,\"value\":\"0x%08X\"}",
+                     emitted ? "," : "", access.pc, (unsigned long long)access.cycles, region,
+                     access.offset, access.write ? "true" : "false", access.value);
+        emitted++;
+    }
+    text_appendf(&text, "],\"count\":%u,\"dropped\":%llu}", emitted,
+                 (unsigned long long)(server->trace_access_total > total
+                                          ? server->trace_access_total - total
+                                          : 0));
+    agent_send_text(server, &text);
+}
+
 static void agent_cmd_trace(DebugServer* server, char const*, char** tokens, u32 count) {
     if (count >= 2 && strcmp(tokens[1], "hits") == 0) {
-        if (count == 3 && strcmp(tokens[2], "clear") == 0) {
-            for (u32 i = 0; i < server->hit_slots; i++) {
-                server->hit_count[i] = 0;
-            }
-        } else if (count >= 3 && strcmp(tokens[2], "show") != 0) {
-            server->hit_slots = 0;
-            for (u32 i = 2; i < count && server->hit_slots < DEBUG_HIT_COUNT; i++) {
-                u32 pc = (u32)std::strtoul(tokens[i], nullptr, 16);
-                bool duplicate = false;
-                for (u32 j = 0; j < server->hit_slots; j++) {
-                    if (server->hit_pc[j] == pc) {
-                        duplicate = true;
-                        break;
-                    }
-                }
-                if (!duplicate) {
-                    server->hit_pc[server->hit_slots] = pc;
-                    server->hit_count[server->hit_slots] = 0;
-                    server->hit_slots++;
-                }
-            }
-        }
-        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-        text_append(&text, "{\"ok\":true,\"proto\":1,\"hits\":[");
-        for (u32 i = 0; i < server->hit_slots; i++) {
-            text_appendf(&text, "%s{\"pc\":\"0x%08X\",\"hits\":%u}", i ? "," : "",
-                         server->hit_pc[i], server->hit_count[i]);
-        }
-        text_append(&text, "]}");
-        agent_send_text(server, &text);
+        agent_trace_hits(server, tokens, count);
         return;
     }
     if (count >= 2 && strcmp(tokens[1], "last-pcs") == 0) {
-        u32 wanted = count >= 3 ? (u32)std::strtoul(tokens[2], nullptr, 0) : 16;
-        if (wanted > DEBUG_TRACE_RING)
-            wanted = DEBUG_TRACE_RING;
-        if (wanted > server->trace_pc_count)
-            wanted = server->trace_pc_count;
-        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-        text_append(&text, "{\"ok\":true,\"proto\":1,\"last_pcs\":[");
-        u32 start = (server->trace_pc_head + DEBUG_TRACE_RING - wanted) % DEBUG_TRACE_RING;
-        for (u32 i = 0; i < wanted; i++) {
-            u32 pc = server->trace_pc[(start + i) % DEBUG_TRACE_RING];
-            text_appendf(&text, "%s\"0x%08X\"", i ? "," : "", pc);
-        }
-        text_appendf(&text, "],\"count\":%u,\"dropped\":%u}", wanted,
-                     server->trace_pc_count >= DEBUG_TRACE_RING ? 1u : 0u);
-        agent_send_text(server, &text);
+        agent_trace_last_pcs(server, tokens, count);
         return;
     }
     if (count >= 2 && strcmp(tokens[1], "device") == 0) {
-        char const* filter = nullptr;
-        u32 limit = DEBUG_TRACE_RING;
-        for (u32 i = 2; i + 1 < count; i++) {
-            if (strcmp(tokens[i], "--region") == 0) {
-                filter = tokens[++i];
-            } else if (strcmp(tokens[i], "--limit") == 0) {
-                limit = (u32)std::strtoul(tokens[++i], nullptr, 0);
-            }
-        }
-        if (limit > DEBUG_TRACE_RING)
-            limit = DEBUG_TRACE_RING;
-        static char const* REGIONS[] = {"cd",   "sio", "timer", "irq", "spu",
-                                        "mdec", "dma", "io",    "gpu"};
-        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-        text_append(&text, "{\"ok\":true,\"proto\":1,\"device_trace\":[");
-        u32 emitted = 0;
-        u32 total = server->trace_access_count;
-        u32 start = (server->trace_access_head + DEBUG_TRACE_RING - total) % DEBUG_TRACE_RING;
-        for (u32 i = 0; i < total; i++) {
-            DebugTraceAccess const& access =
-                server->trace_access[(start + i) % DEBUG_TRACE_RING];
-            char const* region = REGIONS[access.region < 9 ? access.region : 8];
-            if (filter && strcmp(filter, region) != 0) {
-                continue;
-            }
-            if (emitted >= limit) {
-                break;
-            }
-            text_appendf(&text,
-                         "%s{\"pc\":\"0x%08X\",\"cycles\":%llu,"
-                         "\"region\":\"%s\",\"offset\":%u,"
-                         "\"write\":%s,\"value\":\"0x%08X\"}",
-                         emitted ? "," : "", access.pc, (unsigned long long)access.cycles,
-                         region, access.offset, access.write ? "true" : "false", access.value);
-            emitted++;
-        }
-        text_appendf(&text, "],\"count\":%u,\"dropped\":%llu}", emitted,
-                     (unsigned long long)(server->trace_access_total > total
-                                              ? server->trace_access_total - total
-                                              : 0));
-        agent_send_text(server, &text);
+        agent_trace_device(server, tokens, count);
         return;
     }
     agent_error(server, "bad_request", "use trace last-pcs N, trace hits, or trace device", "");
-    return;
 }
 
 static void agent_cmd_screenshot(DebugServer* server, char const*, char** tokens, u32 count) {
@@ -2207,93 +2219,102 @@ static void agent_cmd_screenshot(DebugServer* server, char const*, char** tokens
                  "\"width\":%u,\"height\":%u}}",
                  escaped, area.width, area.height);
     agent_send_text(server, &text);
-    return;
+}
+
+static void agent_vram_hash(DebugServer* server) {
+    u64 hash = 14695981039346656037ull;
+    u8 chunk[4096] = {};
+    for (u32 offset = 0; offset < 0x100000u; offset += (u32)sizeof(chunk)) {
+        if (!debug_state_read_address(server->state, 0xF0000000u + offset, (u32)sizeof(chunk),
+                                      chunk)) {
+            agent_error(server, "vram_failed", "could not read VRAM", "");
+            return;
+        }
+        for (u32 i = 0; i < (u32)sizeof(chunk); i++) {
+            hash ^= chunk[i];
+            hash *= 1099511628211ull;
+        }
+    }
+    TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+    text_appendf(&text,
+                 "{\"ok\":true,\"proto\":1,\"vram\":{\"hash\":\"0x%016llX\","
+                 "\"bytes\":1048576}}",
+                 (unsigned long long)hash);
+    agent_send_text(server, &text);
+}
+
+static void agent_vram_rect(DebugServer* server, char** tokens) {
+    u32 x = (u32)std::strtoul(tokens[2], nullptr, 0);
+    u32 y = (u32)std::strtoul(tokens[3], nullptr, 0);
+    u32 w = (u32)std::strtoul(tokens[4], nullptr, 0);
+    u32 h = (u32)std::strtoul(tokens[5], nullptr, 0);
+    if (w * h > 4096) {
+        agent_error(server, "rect_too_large", "rectangle is limited to 4096 pixels", "");
+        return;
+    }
+    TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+    text_appendf(&text,
+                 "{\"ok\":true,\"proto\":1,\"rect\":{\"x\":%u,\"y\":%u,"
+                 "\"w\":%u,\"h\":%u,\"pixels\":[",
+                 x, y, w, h);
+    for (u32 row = 0; row < h; row++) {
+        for (u32 col = 0; col < w; col++) {
+            u16 pixel = 0;
+            u32 address = 0xF0000000u + (((y + row) & 511u) * 1024u + ((x + col) & 1023u)) * 2u;
+            debug_state_read_address(server->state, address, 2, &pixel);
+            text_appendf(&text, "%s%u", (row || col) ? "," : "", pixel);
+        }
+    }
+    text_append(&text, "]}}");
+    agent_send_text(server, &text);
+}
+
+static void agent_vram_dump(DebugServer* server, char** tokens) {
+    char const* path = tokens[2];
+    FILE* file = std::fopen(path, "wb");
+    if (!file) {
+        agent_error(server, "file_error", "could not open VRAM dump", "");
+        return;
+    }
+    bool ok = true;
+    u8 chunk[4096] = {};
+    for (u32 offset = 0; offset < 0x100000u; offset += (u32)sizeof(chunk)) {
+        if (!debug_state_read_address(server->state, 0xF0000000u + offset, (u32)sizeof(chunk),
+                                      chunk) ||
+            std::fwrite(chunk, 1, sizeof(chunk), file) != sizeof(chunk)) {
+            ok = false;
+            break;
+        }
+    }
+    std::fclose(file);
+    if (!ok) {
+        agent_error(server, "file_error", "could not write VRAM dump", "");
+        return;
+    }
+    TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+    char escaped[1024] = {};
+    agent_json_string(escaped, (iz)sizeof(escaped), path);
+    text_appendf(&text,
+                 "{\"ok\":true,\"proto\":1,\"vram\":{\"path\":%s,"
+                 "\"bytes\":1048576}}",
+                 escaped);
+    agent_send_text(server, &text);
 }
 
 static void agent_cmd_vram(DebugServer* server, char const*, char** tokens, u32 count) {
     if (count >= 2 && strcmp(tokens[1], "hash") == 0) {
-        u64 hash = 14695981039346656037ull;
-        u8 chunk[4096] = {};
-        for (u32 offset = 0; offset < 0x100000u; offset += (u32)sizeof(chunk)) {
-            if (!debug_state_read_address(server->state, 0xF0000000u + offset,
-                                          (u32)sizeof(chunk), chunk)) {
-                agent_error(server, "vram_failed", "could not read VRAM", "");
-                return;
-            }
-            for (u32 i = 0; i < (u32)sizeof(chunk); i++) {
-                hash ^= chunk[i];
-                hash *= 1099511628211ull;
-            }
-        }
-        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-        text_appendf(&text,
-                     "{\"ok\":true,\"proto\":1,\"vram\":{\"hash\":\"0x%016llX\","
-                     "\"bytes\":1048576}}",
-                     (unsigned long long)hash);
-        agent_send_text(server, &text);
+        agent_vram_hash(server);
         return;
     }
     if (count >= 6 && strcmp(tokens[1], "rect") == 0) {
-        u32 x = (u32)std::strtoul(tokens[2], nullptr, 0);
-        u32 y = (u32)std::strtoul(tokens[3], nullptr, 0);
-        u32 w = (u32)std::strtoul(tokens[4], nullptr, 0);
-        u32 h = (u32)std::strtoul(tokens[5], nullptr, 0);
-        if (w * h > 4096) {
-            agent_error(server, "rect_too_large", "rectangle is limited to 4096 pixels", "");
-            return;
-        }
-        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-        text_appendf(&text,
-                     "{\"ok\":true,\"proto\":1,\"rect\":{\"x\":%u,\"y\":%u,"
-                     "\"w\":%u,\"h\":%u,\"pixels\":[",
-                     x, y, w, h);
-        for (u32 row = 0; row < h; row++) {
-            for (u32 col = 0; col < w; col++) {
-                u16 pixel = 0;
-                u32 address =
-                    0xF0000000u + (((y + row) & 511u) * 1024u + ((x + col) & 1023u)) * 2u;
-                debug_state_read_address(server->state, address, 2, &pixel);
-                text_appendf(&text, "%s%u", (row || col) ? "," : "", pixel);
-            }
-        }
-        text_append(&text, "]}}");
-        agent_send_text(server, &text);
+        agent_vram_rect(server, tokens);
         return;
     }
     if (count >= 3 && strcmp(tokens[1], "dump") == 0) {
-        char const* path = tokens[2];
-        FILE* file = std::fopen(path, "wb");
-        if (!file) {
-            agent_error(server, "file_error", "could not open VRAM dump", "");
-            return;
-        }
-        bool ok = true;
-        u8 chunk[4096] = {};
-        for (u32 offset = 0; offset < 0x100000u; offset += (u32)sizeof(chunk)) {
-            if (!debug_state_read_address(server->state, 0xF0000000u + offset,
-                                          (u32)sizeof(chunk), chunk) ||
-                std::fwrite(chunk, 1, sizeof(chunk), file) != sizeof(chunk)) {
-                ok = false;
-                break;
-            }
-        }
-        std::fclose(file);
-        if (!ok) {
-            agent_error(server, "file_error", "could not write VRAM dump", "");
-            return;
-        }
-        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-        char escaped[1024] = {};
-        agent_json_string(escaped, (iz)sizeof(escaped), path);
-        text_appendf(&text,
-                     "{\"ok\":true,\"proto\":1,\"vram\":{\"path\":%s,"
-                     "\"bytes\":1048576}}",
-                     escaped);
-        agent_send_text(server, &text);
+        agent_vram_dump(server, tokens);
         return;
     }
     agent_error(server, "bad_request", "use vram hash, vram rect, or vram dump PATH", "");
-    return;
 }
 
 static void agent_cmd_subsystem(DebugServer* server, char const* command, char**, u32) {
