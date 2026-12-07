@@ -733,10 +733,12 @@ static void monitor_command(DebugServer* server, char* command, iz command_len) 
     }
     for (u32 i = start; i < (u32)token_count; i++) {
         if (str_compare(str_from_cstr(tokens[i]), "--depth") == 0 && i + 1 < (u32)token_count) {
-            depth = parse_dec_u32(tokens[++i], (iz)strlen(tokens[i]));
+            ++i;
+            depth = parse_dec_u32(tokens[i], (iz)strlen(tokens[i]));
         } else if (str_compare(str_from_cstr(tokens[i]), "--limit") == 0 &&
                    i + 1 < (u32)token_count) {
-            limit = parse_dec_u32(tokens[++i], (iz)strlen(tokens[i]));
+            ++i;
+            limit = parse_dec_u32(tokens[i], (iz)strlen(tokens[i]));
         } else if (str_compare(str_from_cstr(tokens[i]), "--category") == 0 &&
                    i + 1 < (u32)token_count) {
             Str name = str_from_cstr(tokens[++i]);

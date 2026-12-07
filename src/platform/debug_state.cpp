@@ -600,7 +600,7 @@ static void path_init(PathBuffer* path, Str prefix) {
 }
 
 static bool path_append(PathBuffer* path, Str suffix) {
-    if (path->len + suffix.len >= sizeof(path->data)) {
+    if (path->len + suffix.len >= (iz)sizeof(path->data)) {
         return false;
     }
     if (path->len > 0) {
