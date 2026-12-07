@@ -1797,58 +1797,46 @@ static void agent_cmd_regs(DebugServer* server, char const*, char** tokens, u32 
     return;
 }
 
-static void agent_cmd_read(DebugServer* server, char const*, char** tokens, u32 count) {
-    if (count < 2) {
-        agent_error(server, "bad_request", "read needs an address", "");
+static void agent_read_file(DebugServer* server, u32 address, u32 length, char const* path) {
+    if (length == 0 || length > (1u << 20)) {
+        agent_error(server, "read_too_large", "file reads are limited to 1048576 bytes",
+                    "split the range into smaller requests");
         return;
     }
-    u32 address = (u32)std::strtoul(tokens[1], nullptr, 16);
-    u32 length = count >= 3 ? (u32)std::strtoul(tokens[2], nullptr, 0) : 64;
-    char const* path = nullptr;
-    for (u32 i = 3; i + 1 < count; i++) {
-        if (strcmp(tokens[i], "--file") == 0) {
-            path = tokens[++i];
-        }
-    }
-    if (path) {
-        if (length == 0 || length > (1u << 20)) {
-            agent_error(server, "read_too_large", "file reads are limited to 1048576 bytes",
-                        "split the range into smaller requests");
-            return;
-        }
-        FILE* file = std::fopen(path, "wb");
-        if (!file) {
-            agent_error(server, "file_error", "could not open the output file", "");
-            return;
-        }
-        bool ok = true;
-        u8 chunk[4096] = {};
-        for (u32 done = 0; done < length;) {
-            u32 amount = length - done;
-            if (amount > (u32)sizeof(chunk))
-                amount = (u32)sizeof(chunk);
-            if (!read_guest(server, address + done, amount, chunk) ||
-                std::fwrite(chunk, 1, amount, file) != amount) {
-                ok = false;
-                break;
-            }
-            done += amount;
-        }
-        std::fclose(file);
-        if (!ok) {
-            agent_error(server, "address_unmapped", "read failed for that address", "");
-            return;
-        }
-        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-        char escaped[1024] = {};
-        agent_json_string(escaped, (iz)sizeof(escaped), path);
-        text_appendf(&text,
-                     "{\"ok\":true,\"proto\":1,\"addr\":\"0x%08X\",\"len\":%u,"
-                     "\"file\":%s}",
-                     address, length, escaped);
-        agent_send_text(server, &text);
+    FILE* file = std::fopen(path, "wb");
+    if (!file) {
+        agent_error(server, "file_error", "could not open the output file", "");
         return;
     }
+    bool ok = true;
+    u8 chunk[4096] = {};
+    for (u32 done = 0; done < length;) {
+        u32 amount = length - done;
+        if (amount > (u32)sizeof(chunk))
+            amount = (u32)sizeof(chunk);
+        if (!read_guest(server, address + done, amount, chunk) ||
+            std::fwrite(chunk, 1, amount, file) != amount) {
+            ok = false;
+            break;
+        }
+        done += amount;
+    }
+    std::fclose(file);
+    if (!ok) {
+        agent_error(server, "address_unmapped", "read failed for that address", "");
+        return;
+    }
+    TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+    char escaped[1024] = {};
+    agent_json_string(escaped, (iz)sizeof(escaped), path);
+    text_appendf(&text,
+                 "{\"ok\":true,\"proto\":1,\"addr\":\"0x%08X\",\"len\":%u,"
+                 "\"file\":%s}",
+                 address, length, escaped);
+    agent_send_text(server, &text);
+}
+
+static void agent_read_inline(DebugServer* server, u32 address, u32 length) {
     if (length > 4096) {
         agent_error(server, "read_too_large", "inline reads are limited to 4096 bytes",
                     "add --file PATH or use a smaller count");
@@ -1868,7 +1856,26 @@ static void agent_cmd_read(DebugServer* server, char const*, char** tokens, u32 
                  "\"data\":\"%s\"%s}",
                  address, length, hex, io ? ",\"warning\":\"io read has side effects\"" : "");
     agent_send_text(server, &text);
-    return;
+}
+
+static void agent_cmd_read(DebugServer* server, char const*, char** tokens, u32 count) {
+    if (count < 2) {
+        agent_error(server, "bad_request", "read needs an address", "");
+        return;
+    }
+    u32 address = (u32)std::strtoul(tokens[1], nullptr, 16);
+    u32 length = count >= 3 ? (u32)std::strtoul(tokens[2], nullptr, 0) : 64;
+    char const* path = nullptr;
+    for (u32 i = 3; i + 1 < count; i++) {
+        if (strcmp(tokens[i], "--file") == 0) {
+            path = tokens[++i];
+        }
+    }
+    if (path) {
+        agent_read_file(server, address, length, path);
+        return;
+    }
+    agent_read_inline(server, address, length);
 }
 
 static void agent_cmd_write(DebugServer* server, char const*, char** tokens, u32 count) {
