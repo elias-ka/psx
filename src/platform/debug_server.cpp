@@ -652,33 +652,10 @@ static void send_console(DebugServer* server, Str text) {
     }
 }
 
-static void monitor_command(DebugServer* server, char* command, iz command_len) {
-    TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-    if (command_len >= 2 && command[0] == '"' && command[command_len - 1] == '"') {
-        command++;
-        command_len -= 2;
-    }
-    while (command_len > 0 &&
-           (command[command_len - 1] == ' ' || command[command_len - 1] == '\n')) {
-        command_len--;
-    }
-    command[command_len] = 0;
-    if (str_compare(str_from_cstr(command), "help") == 0) {
-        text_append(&text,
-                    "commands: fields <path> [--depth N] [--limit N] [--category "
-                    "guest|emulator|host|excluded]\n"
-                    "          <subsystem> (machine, bus, cache, cpu, gpu, timers, dma, "
-                    "interrupts, spu, cdrom, mdec, sio0, disc, gte)\n"
-                    "          disas [ADDR] [COUNT] (defaults to the current PC, count <= 64)\n");
-        send_console(server, {text.data, text.len});
-        send_ok(server);
-        return;
-    }
-
-    char* tokens[16] = {};
+static iz monitor_tokenize(char* command, char* tokens[], iz capacity) {
     iz token_count = 0;
     char* cursor = command;
-    while (*cursor && token_count < 16) {
+    while (*cursor && token_count < capacity) {
         while (*cursor == ' ') {
             cursor++;
         }
@@ -693,32 +670,34 @@ static void monitor_command(DebugServer* server, char* command, iz command_len) 
             *cursor++ = 0;
         }
     }
+    return token_count;
+}
 
-    if (token_count > 0 && str_compare(str_from_cstr(tokens[0]), "disas") == 0) {
-        u32 address =
-            token_count >= 2 ? (u32)std::strtoul(tokens[1], nullptr, 16) : server->machine->cpu.pc;
-        u32 instructions = token_count >= 3 ? (u32)std::strtoul(tokens[2], nullptr, 0) : 8;
-        if (instructions > 64) {
-            instructions = 64;
-        }
-        for (u32 i = 0; i < instructions; i++) {
-            u8 bytes[4] = {};
-            u32 pc = address + i * 4u;
-            if (!read_guest(server, pc, 4, bytes)) {
-                text_append(&text, "unmapped\n");
-                break;
-            }
-            u32 word = (u32)bytes[0] | ((u32)bytes[1] << 8) | ((u32)bytes[2] << 16) |
-                       ((u32)bytes[3] << 24);
-            char instruction[96] = {};
-            mips_disasm_word(pc, word, instruction, (iz)sizeof(instruction));
-            text_appendf(&text, "0x%08X: %08X  %s\n", pc, word, instruction);
-        }
-        send_console(server, {text.data, text.len});
-        send_ok(server);
-        return;
+static void monitor_disas(DebugServer* server, TextBuffer* text, char** tokens, iz token_count) {
+    u32 address =
+        token_count >= 2 ? (u32)std::strtoul(tokens[1], nullptr, 16) : server->machine->cpu.pc;
+    u32 instructions = token_count >= 3 ? (u32)std::strtoul(tokens[2], nullptr, 0) : 8;
+    if (instructions > 64) {
+        instructions = 64;
     }
+    for (u32 i = 0; i < instructions; i++) {
+        u8 bytes[4] = {};
+        u32 pc = address + i * 4u;
+        if (!read_guest(server, pc, 4, bytes)) {
+            text_append(text, "unmapped\n");
+            break;
+        }
+        u32 word = (u32)bytes[0] | ((u32)bytes[1] << 8) | ((u32)bytes[2] << 16) |
+                   ((u32)bytes[3] << 24);
+        char instruction[96] = {};
+        mips_disasm_word(pc, word, instruction, (iz)sizeof(instruction));
+        text_appendf(text, "0x%08X: %08X  %s\n", pc, word, instruction);
+    }
+    send_console(server, {text->data, text->len});
+    send_ok(server);
+}
 
+static void monitor_fields(DebugServer* server, TextBuffer* text, char** tokens, iz token_count) {
     char const* path = nullptr;
     u32 depth = 1;
     u32 limit = 0;
@@ -760,9 +739,41 @@ static void monitor_command(DebugServer* server, char* command, iz command_len) 
         return;
     }
     debug_state_list(server->state, str_from_cstr(path), depth, category, limit, field_visitor,
-                     &text);
-    send_console(server, {text.data, text.len});
+                     text);
+    send_console(server, {text->data, text->len});
     send_ok(server);
+}
+
+static void monitor_command(DebugServer* server, char* command, iz command_len) {
+    TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+    if (command_len >= 2 && command[0] == '"' && command[command_len - 1] == '"') {
+        command++;
+        command_len -= 2;
+    }
+    while (command_len > 0 &&
+           (command[command_len - 1] == ' ' || command[command_len - 1] == '\n')) {
+        command_len--;
+    }
+    command[command_len] = 0;
+    if (str_compare(str_from_cstr(command), "help") == 0) {
+        text_append(&text,
+                    "commands: fields <path> [--depth N] [--limit N] [--category "
+                    "guest|emulator|host|excluded]\n"
+                    "          <subsystem> (machine, bus, cache, cpu, gpu, timers, dma, "
+                    "interrupts, spu, cdrom, mdec, sio0, disc, gte)\n"
+                    "          disas [ADDR] [COUNT] (defaults to the current PC, count <= 64)\n");
+        send_console(server, {text.data, text.len});
+        send_ok(server);
+        return;
+    }
+
+    char* tokens[16] = {};
+    iz token_count = monitor_tokenize(command, tokens, 16);
+    if (token_count > 0 && str_compare(str_from_cstr(tokens[0]), "disas") == 0) {
+        monitor_disas(server, &text, tokens, token_count);
+        return;
+    }
+    monitor_fields(server, &text, tokens, token_count);
 }
 
 static void handle_packet(DebugServer* server, char* payload, iz len) {
