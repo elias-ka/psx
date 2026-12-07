@@ -93,6 +93,52 @@ static void branch_set(Cpu* cpu, u32 target, bool take) {
 
 static u32 branch_target(Cpu* cpu, InstFields f) { return cpu->current_pc + 4 + (imm_se(f) << 2); }
 
+// Isolated-mode i-cache access. ps1_docs/system/memorycontrol.md, "FFFE0130h -
+// BCC": with SR.IsC set, address bits 11-2 select a code word and bits 11-4 a
+// tag line, and BCC IS1 gates the access while TAG selects tag memory. The
+// masks also keep scratchpad, I/O, and unmapped addresses on the same path;
+// none of them is read or raises a bus error. Refill and line-valid timing are
+// not modeled.
+enum : u32 {
+    ICACHE_CODE_WORDS = 1024,
+    ICACHE_TAG_LINES = 256,
+    BCC_TAG = 1u << 2,
+    BCC_IS1 = 1u << 11,
+};
+
+static u32 icache_code_index(u32 addr) { return (addr >> 2) & (ICACHE_CODE_WORDS - 1u); }
+
+static u32 icache_tag_index(u32 addr) { return (addr >> 4) & (ICACHE_TAG_LINES - 1u); }
+
+static u32 icache_read(Cpu const* cpu, Bus const* bus, u32 addr) {
+    u32 bcc = bus->cache_control;
+    if ((bcc & BCC_IS1) == 0) {
+        // IS1 clear addresses nothing, but a load still returns what an earlier
+        // 0001E988h isolated store left in code-word storage.
+        return cpu->icache_code[icache_code_index(addr)];
+    }
+    if ((bcc & BCC_TAG) != 0) {
+        u32 tag = cpu->icache_tag[icache_tag_index(addr)];
+        u32 valid = tag & 0xFu;
+        u32 match = (tag & 0xFFFFF000u) == (addr & 0xFFFFF000u) ? 0x10u : 0u;
+        return valid | match;
+    }
+    return cpu->icache_code[icache_code_index(addr)];
+}
+
+static void icache_write(Cpu* cpu, Bus const* bus, u32 addr, u32 value) {
+    u32 bcc = bus->cache_control;
+    if ((bcc & BCC_IS1) == 0) {
+        return;
+    }
+    if ((bcc & BCC_TAG) != 0) {
+        cpu->icache_tag[icache_tag_index(addr)] = (value & 0xFu) | (addr & 0xFFFFF000u);
+        return;
+    }
+    // Halfword and byte stores write the whole register to the code word.
+    cpu->icache_code[icache_code_index(addr)] = value;
+}
+
 // Width and sign are compile-time classes on the interpreter hot path. The
 // cold dispatchers below keep the runtime callers (the JIT helper entries) on
 // the same fixed instantiation set. ps1_docs/cpu/cpuspecifications.md
@@ -104,6 +150,23 @@ static bool load_bus(Cpu* cpu, Bus* bus, u32 addr, u32* out) {
             take_exception(cpu, EXC_ADEL, addr);
             return false;
         }
+    }
+
+    if ((cpu->cop0[COP0_SR] & SR_ISC) != 0) {
+        bus->fault = false;
+        u32 word = icache_read(cpu, bus, addr);
+        if constexpr (Width == 1) {
+            word = (word >> ((addr & 3u) * 8u)) & 0xFFu;
+        } else if constexpr (Width == 2) {
+            word = (word >> ((addr & 2u) * 8u)) & 0xFFFFu;
+        }
+        if constexpr (Sign && Width == 1) {
+            word = (u32)(s32)(s8)word;
+        } else if constexpr (Sign && Width == 2) {
+            word = (u32)(s32)(s16)word;
+        }
+        *out = word;
+        return true;
     }
 
     bus->fault = false;
@@ -146,6 +209,8 @@ static bool store_bus(Cpu* cpu, Bus* bus, u32 addr, u32 value) {
     }
 
     if ((cpu->cop0[COP0_SR] & SR_ISC) != 0) {
+        bus->fault = false;
+        icache_write(cpu, bus, addr, value);
         return true;
     }
 

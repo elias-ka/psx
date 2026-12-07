@@ -208,15 +208,6 @@ static void emit_direct_load(x86::Assembler& a, u32 width, bool sign) {
     }
 }
 
-// Cache isolation suppresses stores. The block builder ends a block after a
-// COP0 SR write, so the bit is stable for the whole block, but a direct store
-// still has to honor it. ps1_docs/cpu/cpuspecifications.md
-static void emit_isc_skip(x86::Assembler& a, asmjit::Label skip, x86::Gp scratch) {
-    a.mov(scratch, x86::dword_ptr(x86::rbx, offsetof(Cpu, cop0) + COP0_SR * 4));
-    a.test(scratch, asmjit::imm(SR_ISC));
-    a.jnz(skip);
-}
-
 struct JitRegCache;
 static void cache_read(x86::Assembler& a, JitRegCache* cache, u32 guest, x86::Gp scratch);
 
@@ -484,12 +475,16 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
     if (fastmem && op->rs == 0) {
         u32 addr = (u32)op->aux;
         if (bus_can_fastmem(bus, addr, width, is_store)) {
+            // Isolated accesses go through the checked helper: only it knows
+            // the i-cache model. ps1_docs/system/memorycontrol.md
+            asmjit::Label checked = a.new_label();
+            asmjit::Label after = a.new_label();
+            a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, cop0) + COP0_SR * 4));
+            a.test(x86::edx, asmjit::imm(SR_ISC));
+            a.jnz(checked);
             a.mov(x86::eax, asmjit::imm(addr));
             if (is_store) {
-                asmjit::Label skip = a.new_label();
-                emit_isc_skip(a, skip, x86::edx);
                 emit_direct_store(a, &emit->cache, op, width);
-                a.bind(skip);
             } else {
                 emit_direct_load(a, width, sign);
                 if ((addr & 0x1FFFFFFFu) < bus->ram_mirror_size) {
@@ -499,6 +494,13 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
                 }
                 emit_load_commit(a, op, &emit->cache, emit->future_reads[index]);
             }
+            a.jmp(after);
+            a.bind(checked);
+            JitRegCache saved = emit->cache;
+            a.mov(x86::eax, asmjit::imm(addr));
+            emit_slow_memory(a, op, pc, index, epilogue, emit);
+            emit->cache = saved;
+            a.bind(after);
             return;
         }
     }
@@ -512,6 +514,11 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
 
     cache_read(a, &emit->cache, op->rs, x86::eax);
     a.add(x86::eax, asmjit::imm(op->aux));
+
+    // A direct load or store would bypass the isolated i-cache model.
+    a.mov(x86::edx, x86::dword_ptr(x86::rbx, offsetof(Cpu, cop0) + COP0_SR * 4));
+    a.test(x86::edx, asmjit::imm(SR_ISC));
+    a.jnz(slow);
 
     if (fastmem && patch && !slow_pc) {
         // RAM is the only region whose cycle cost and side effects are safe to
@@ -551,7 +558,6 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
         }
         u32 access_offset;
         if (is_store) {
-            emit_isc_skip(a, done, x86::edx);
             access_offset = emit_direct_store(a, &emit->cache, op, width);
             a.jmp(done);
         } else {
@@ -626,7 +632,6 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
 
         a.bind(ram_fast);
         if (is_store) {
-            emit_isc_skip(a, done, x86::edx);
             emit_direct_store(a, &emit->cache, op, width);
             a.jmp(done);
         } else {
@@ -670,7 +675,6 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
 
         a.and_(x86::edx, asmjit::imm(BUS_RAM_SIZE - 1));
         if (is_store) {
-            emit_isc_skip(a, done, x86::eax);
             cache_read(a, &emit->cache, op->rt, x86::ecx);
             if (width == 1) {
                 a.mov(x86::byte_ptr(x86::r12, x86::rdx), x86::cl);

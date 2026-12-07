@@ -104,6 +104,11 @@ struct Cpu {
     // Whether the branch whose delay slot is executing was taken, for
     // CAUSE.BT when an exception lands in that slot.
     bool branch_taken;
+    // Isolated-mode i-cache storage. Only the locations that COP0 SR.IsC
+    // accesses can reach are modeled; refill and line-valid timing are not.
+    // ps1_docs/system/memorycontrol.md ("FFFE0130h - BCC").
+    u32 icache_code[1024];
+    u32 icache_tag[256];
     PendingLoad pending_load;
     PendingLoad previous_load;
 };
