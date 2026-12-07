@@ -37,12 +37,12 @@ struct TestResult {
 struct TestHarness {
     Arena* arena;
     Machine* machine;
-    Tty tty;
+    Tty tty{};
     u32 cycle_budget;
 
     // Completion scan position, advanced by tty_contains_from so polling does
     // not rescan captured output.
-    iz completion_cursor;
+    iz completion_cursor{};
 };
 
 [[nodiscard]] bool manifest_load(TestManifest* manifest, Str manifest_data);

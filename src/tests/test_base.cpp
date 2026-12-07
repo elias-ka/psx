@@ -3035,9 +3035,8 @@ static void test_region_from_bios() {
 
 static void test_cdrom_registers() {
     Arena* arena = arena_create(64 << 20);
-    Disc disc{
-        .present = true,
-    };
+    Disc disc{};
+    disc.present = true;
     MachineConfig config{
         .disc = &disc,
     };
@@ -3109,9 +3108,8 @@ static void cdrom_promote(Machine* machine);
 
 static void test_cdrom_causes() {
     Arena* arena = arena_create(64 << 20);
-    Disc disc{
-        .present = true,
-    };
+    Disc disc{};
+    disc.present = true;
     MachineConfig config{
         .disc = &disc,
     };
@@ -3201,9 +3199,8 @@ static void cdrom_promote(Machine* machine) { cdrom_step(&machine->cdrom, CDROM_
 
 static void test_cdrom_pickup_delay() {
     Arena* arena = arena_create(64 << 20);
-    Disc disc{
-        .present = true,
-    };
+    Disc disc{};
+    disc.present = true;
     MachineConfig config{
         .disc = &disc,
     };
@@ -3222,9 +3219,8 @@ static void test_cdrom_pickup_delay() {
 
 static void test_cdrom_commands() {
     Arena* arena = arena_create(64 << 20);
-    Disc disc{
-        .present = true,
-    };
+    Disc disc{};
+    disc.present = true;
     MachineConfig config{
         .disc = &disc,
     };
@@ -3519,9 +3515,8 @@ static void test_cdrom_toc() {
 
 static void test_cdrom_drive_state() {
     Arena* arena = arena_create(64 << 20);
-    Disc disc{
-        .present = true,
-    };
+    Disc disc{};
+    disc.present = true;
     MachineConfig config{
         .disc = &disc,
     };
@@ -3833,10 +3828,9 @@ static void test_cdrom_command_edges() {
 
 static void test_cdrom_getid() {
     Arena* arena = arena_create(64 << 20);
-    Disc disc{
-        .region = DiscRegion::America,
-        .present = true,
-    };
+    Disc disc{};
+    disc.region = DiscRegion::America;
+    disc.present = true;
     MachineConfig config{
         .disc = &disc,
         .region = ConsoleRegion::America,
@@ -3996,9 +3990,8 @@ static void test_cdrom_read() {
 
 static void test_cdrom_data_window() {
     Arena* arena = arena_create(64 << 20);
-    Disc disc{
-        .present = true,
-    };
+    Disc disc{};
+    disc.present = true;
     MachineConfig config{
         .disc = &disc,
     };
@@ -4173,9 +4166,8 @@ static void test_cdrom_xa_filter() {
 
 static void test_cdrom_dma() {
     Arena* arena = arena_create(64 << 20);
-    Disc disc{
-        .present = true,
-    };
+    Disc disc{};
+    disc.present = true;
     MachineConfig config{
         .disc = &disc,
     };
@@ -4713,10 +4705,9 @@ static void card_read_packet(MemoryCard* card, u16 address, u8* out) {
 
 static void test_memory_card_protocol() {
     Arena* arena = arena_create(1 << 20);
-    MemoryCard card{
-        .data = push_array(arena, u8, MEMORY_CARD_SIZE),
-        .flag = 0x08,
-    };
+    MemoryCard card{};
+    card.data = push_array(arena, u8, MEMORY_CARD_SIZE);
+    card.flag = 0x08;
     memory_card_format(card.data);
     memory_card_reset_protocol(&card);
 

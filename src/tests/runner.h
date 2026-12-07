@@ -15,7 +15,7 @@ struct CommonOptions {
     char const* bios = nullptr;
     char const* manifest = nullptr;
     u32 budget = 0;
-    NameList names;
+    NameList names{};
 };
 
 [[nodiscard]] bool runner_name_add(NameList* list, Str name);

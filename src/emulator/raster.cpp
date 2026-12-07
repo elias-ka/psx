@@ -68,39 +68,41 @@ struct TextureInfo {
     s32 mask_y;
     s32 offset_x;
     s32 offset_y;
-    u32 mask_u;
-    u32 mask_v;
-    u32 or_u;
-    u32 or_v;
+    // Derived from the mask and offset pair in make_texture.
+    u32 mask_u{};
+    u32 mask_v{};
+    u32 or_u{};
+    u32 or_v{};
     u32 depth;
 };
 
 // One scanline worth of rasterizer state. Textured spans use the texture fields;
 // untextured spans ignore them.
 struct SpanParams {
-    u16* dst;
-    s32 count;
-    s32 x;
-    s32 y;
-    bool flat;
-    bool dither;
-    bool semi;
+    // Per-scanline fields are rewritten on every row of a span.
+    u16* dst{};
+    s32 count{};
+    s32 x{};
+    s32 y{};
+    bool flat{};
+    bool dither{};
+    bool semi{};
     bool mask_set;
     bool mask_check;
     u32 semi_mode;
-    s32 r;
-    s32 g;
-    s32 b;
-    s32 dr;
-    s32 dg;
-    s32 db;
-    TextureInfo tex;
+    s32 r{};
+    s32 g{};
+    s32 b{};
+    s32 dr{};
+    s32 dg{};
+    s32 db{};
+    TextureInfo tex{};
     bool raw;
-    s64 u;
-    s64 v;
-    s64 du;
-    s64 dv;
-    u16* tag_dst;
+    s64 u{};
+    s64 v{};
+    s64 du{};
+    s64 dv{};
+    u16* tag_dst{};
     u16 tag;
 };
 

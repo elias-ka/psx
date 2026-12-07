@@ -185,8 +185,9 @@ struct Gpu {
 struct GpuDisplayArea {
     u32 x;
     u32 y;
-    u32 width;
-    u32 height;
+    // Filled in by gpu_display_area after the GP1 mode fields are decoded.
+    u32 width{};
+    u32 height{};
     bool enabled;
     bool bpp24;
 };

@@ -38,33 +38,33 @@ struct DialogTarget {
 
 // What a worker needs besides its SessionConfig: the frontend it publishes to.
 struct App {
-    Arena* arena;
-    Frontend* frontend;
-    Ui* ui;
-    Options options;
-    Options saved_options; // what psx.ini holds, without argv overrides
-    int exit_code;
+    Arena* arena = nullptr;
+    Frontend* frontend = nullptr;
+    Ui* ui = nullptr;
+    Options options{};
+    Options saved_options{}; // what psx.ini holds, without argv overrides
+    int exit_code{};
 
-    Launch launch;
-    LaunchHost launch_host;
-    SpuAudioSink sink;
-    SessionConfig session;
-    HostFrontend host;
+    Launch launch{};
+    LaunchHost launch_host{};
+    SpuAudioSink sink{};
+    SessionConfig session{};
+    HostFrontend host{};
 
-    AppState state;
-    UiMedia media;
-    UiCommand commands;
-    RecentMedia recent;
-    Str settings_path;
-    bool settings_dirty;
-    bool settings_failed;
-    u64 settings_saved_ns;
-    DialogTarget dialogs[5];
-    bool dialog_pending;
-    SessionResult result;
-    bool quit;
-    bool audio_stats;
-    u64 emulation_start;
+    AppState state{};
+    UiMedia media{};
+    UiCommand commands{};
+    RecentMedia recent{};
+    Str settings_path{};
+    bool settings_dirty{};
+    bool settings_failed{};
+    u64 settings_saved_ns{};
+    DialogTarget dialogs[5]{};
+    bool dialog_pending{};
+    SessionResult result{};
+    bool quit{};
+    bool audio_stats{};
+    u64 emulation_start{};
 };
 
 static void app_status(App* app, Str message) {
@@ -500,11 +500,8 @@ int main(int argc, char** argv) {
         .saved_options = saved_options,
         .launch_host = {
             .pad_input = app_pad_input,
-            .pad_input_ctx = &app,
-            .audio_sink = options.no_audio ? nullptr : &app.sink,
         },
         .host = {
-            .ctx = &app,
             .should_continue = app_should_continue,
             .stop_on_frame = true,
             .now_ns = app_now_ns,
@@ -530,6 +527,11 @@ int main(int argc, char** argv) {
         },
         .audio_stats = options.audio_stats,
     };
+
+    // The callbacks point back at the app, so wire them after it exists.
+    app.launch_host.pad_input_ctx = &app;
+    app.launch_host.audio_sink = options.no_audio ? nullptr : &app.sink;
+    app.host.ctx = &app;
 
     // A command-line medium is exclusive: `--cd` drops a remembered executable
     // and `--exe` drops a remembered disc, so one boot source is chosen.

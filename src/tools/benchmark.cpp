@@ -994,19 +994,17 @@ static bool run_raster() {
         }
     }
 
-    RasterState state{
-        .area_right = 319,
-        .area_bottom = 239,
-    };
+    RasterState state{};
+    state.area_right = 319;
+    state.area_bottom = 239;
 
     auto make_triangle = [](u16 flags, u16 tpage, u16 clut, u8 shade) {
-        RasterPrim prim{
-            .kind = PrimKind::Triangle,
-            .flags = flags,
-            .count = 3,
-            .clut = clut,
-            .tpage = tpage,
-        };
+        RasterPrim prim{};
+        prim.kind = PrimKind::Triangle;
+        prim.flags = flags;
+        prim.count = 3;
+        prim.clut = clut;
+        prim.tpage = tpage;
         prim.verts[0] = {0, 0, shade, shade, shade, 0, 0};
         prim.verts[1] = {255, 0, shade, shade, shade, 255, 0};
         prim.verts[2] = {0, 255, shade, shade, shade, 0, 255};
@@ -1041,12 +1039,11 @@ static bool run_raster() {
                      (f64)ITERATIONS / seconds / 1'000'000.0, pixels / seconds / 1'000'000.0);
     }
 
-    RasterPrim fill{
-        .kind = PrimKind::Rect,
-        .count = 1,
-        .size_x = 320,
-        .size_y = 240,
-    };
+    RasterPrim fill{};
+    fill.kind = PrimKind::Rect;
+    fill.count = 1;
+    fill.size_x = 320;
+    fill.size_y = 240;
     fill.verts[0] = {0, 0, 200, 40, 90, 0, 0};
     u64 start = machine_profile_now_ns();
     for (u32 i = 0; i < ITERATIONS; i++) {

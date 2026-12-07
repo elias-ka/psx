@@ -34,9 +34,9 @@ constexpr f64 MAX_CLIPPED_RATIO = 0.01;
 
 struct Capture {
     s16* samples;
-    iz len; // interleaved left/right sample count
+    iz len{}; // interleaved left/right sample count
     iz capacity;
-    bool overflow;
+    bool overflow{};
 };
 
 void capture_push(void* ctx, s16 const* frames, u32 frame_count) {
@@ -103,8 +103,8 @@ bool capture_is_alternating_stereo(Capture const* capture) {
 struct AudioTest {
     Str name;
     Str exe_path;
-    u32 frames;
-    u32 check; // 0 = none, 1 = alternating hard-panned stereo
+    u32 frames{};
+    u32 check{}; // 0 = none, 1 = alternating hard-panned stereo
 };
 
 constexpr iz MANIFEST_ENTRIES = 32;
