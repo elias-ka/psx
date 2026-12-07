@@ -1724,6 +1724,643 @@ static void agent_schema(DebugServer* server) {
     agent_send_text(server, &text);
 }
 
+static void agent_cmd_state(DebugServer* server, char const*, char** tokens, u32 count) {
+    TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+    if (count >= 3 && strcmp(tokens[1], "--subsystem") == 0) {
+        agent_fields(server, tokens[2], 1, DebugFieldCategory::Count, 32);
+        return;
+    }
+    text_appendf(&text,
+                 "{\"ok\":true,\"proto\":1,\"halted\":%s,\"pc\":\"0x%08X\","
+                 "\"cycles\":%llu,\"frame\":%u,\"scanline\":%u,"
+                 "\"gpu_status\":\"0x%08X\",\"irq\":{\"stat\":\"0x%08X\","
+                 "\"mask\":\"0x%08X\"}}",
+                 server->halted ? "true" : "false", server->machine->cpu.pc,
+                 (unsigned long long)server->machine->cpu.cycles_total,
+                 server->machine->gpu.field_index, server->machine->gpu.scanline,
+                 server->machine->gpu.status, server->machine->interrupts.status,
+                 server->machine->interrupts.mask);
+    agent_send_text(server, &text);
+    return;
+}
+
+static void agent_cmd_regs(DebugServer* server, char const*, char** tokens, u32 count) {
+    bool full = false;
+    for (u32 i = 1; i < count; i++) {
+        if (strcmp(tokens[i], "--full") == 0 || strcmp(tokens[i], "--gte") == 0) {
+            full = true;
+        }
+    }
+    TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+    text_appendf(&text, "{\"ok\":true,\"proto\":1,\"pc\":\"0x%08X\",\"regs\":{",
+                 server->machine->cpu.pc);
+    for (u32 i = 0; i < 32; i++) {
+        text_appendf(&text, "%s\"%s\":\"0x%08X\",\"r%u\":\"0x%08X\"", i ? "," : "",
+                     agent_abi_name(i), server->machine->cpu.gpr[i], i,
+                     server->machine->cpu.gpr[i]);
+    }
+    text_append(&text, "},\"gpr\":[");
+    for (u32 i = 0; i < 32; i++) {
+        text_appendf(&text, "%s\"0x%08X\"", i ? "," : "", server->machine->cpu.gpr[i]);
+    }
+    text_append(&text, "],\"cop0\":{");
+    text_appendf(&text,
+                 "\"sr\":\"0x%08X\",\"badvaddr\":\"0x%08X\","
+                 "\"cause\":\"0x%08X\",\"epc\":\"0x%08X\",\"prid\":\"0x%08X\"",
+                 server->machine->cpu.cop0[COP0_SR], server->machine->cpu.cop0[COP0_BADVADDR],
+                 server->machine->cpu.cop0[COP0_CAUSE], server->machine->cpu.cop0[COP0_EPC],
+                 server->machine->cpu.cop0[COP0_PRID]);
+    if (full) {
+        text_append(&text, "},\"gte\":{");
+        for (u32 i = 0; i < 32; i++) {
+            text_appendf(&text, "%s\"data%u\":\"0x%08X\"", i ? "," : "", i,
+                         gte_read_data(&server->machine->cpu.gte, i));
+        }
+        for (u32 i = 0; i < 32; i++) {
+            text_appendf(&text, ",\"ctrl%u\":\"0x%08X\"", i,
+                         gte_read_control(&server->machine->cpu.gte, i));
+        }
+    }
+    text_append(&text, "}}");
+    agent_send_text(server, &text);
+    return;
+}
+
+static void agent_cmd_read(DebugServer* server, char const*, char** tokens, u32 count) {
+    if (count < 2) {
+        agent_error(server, "bad_request", "read needs an address", "");
+        return;
+    }
+    u32 address = (u32)std::strtoul(tokens[1], nullptr, 16);
+    u32 length = count >= 3 ? (u32)std::strtoul(tokens[2], nullptr, 0) : 64;
+    char const* path = nullptr;
+    for (u32 i = 3; i + 1 < count; i++) {
+        if (strcmp(tokens[i], "--file") == 0) {
+            path = tokens[++i];
+        }
+    }
+    if (path) {
+        if (length == 0 || length > (1u << 20)) {
+            agent_error(server, "read_too_large", "file reads are limited to 1048576 bytes",
+                        "split the range into smaller requests");
+            return;
+        }
+        FILE* file = std::fopen(path, "wb");
+        if (!file) {
+            agent_error(server, "file_error", "could not open the output file", "");
+            return;
+        }
+        bool ok = true;
+        u8 chunk[4096] = {};
+        for (u32 done = 0; done < length;) {
+            u32 amount = length - done;
+            if (amount > (u32)sizeof(chunk))
+                amount = (u32)sizeof(chunk);
+            if (!read_guest(server, address + done, amount, chunk) ||
+                std::fwrite(chunk, 1, amount, file) != amount) {
+                ok = false;
+                break;
+            }
+            done += amount;
+        }
+        std::fclose(file);
+        if (!ok) {
+            agent_error(server, "address_unmapped", "read failed for that address", "");
+            return;
+        }
+        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+        char escaped[1024] = {};
+        agent_json_string(escaped, (iz)sizeof(escaped), path);
+        text_appendf(&text,
+                     "{\"ok\":true,\"proto\":1,\"addr\":\"0x%08X\",\"len\":%u,"
+                     "\"file\":%s}",
+                     address, length, escaped);
+        agent_send_text(server, &text);
+        return;
+    }
+    if (length > 4096) {
+        agent_error(server, "read_too_large", "inline reads are limited to 4096 bytes",
+                    "add --file PATH or use a smaller count");
+        return;
+    }
+    u8 bytes[4096] = {};
+    if (!read_guest(server, address, length, bytes)) {
+        agent_error(server, "address_unmapped", "read failed for that address", "");
+        return;
+    }
+    char hex[8192] = {};
+    rsp_hex_encode(hex, (iz)sizeof(hex), bytes, length);
+    bool io = address >= 0x1F801000u && address < 0x1F802000u;
+    TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+    text_appendf(&text,
+                 "{\"ok\":true,\"proto\":1,\"addr\":\"0x%08X\",\"len\":%u,"
+                 "\"data\":\"%s\"%s}",
+                 address, length, hex, io ? ",\"warning\":\"io read has side effects\"" : "");
+    agent_send_text(server, &text);
+    return;
+}
+
+static void agent_cmd_write(DebugServer* server, char const*, char** tokens, u32 count) {
+    if (count < 3) {
+        agent_error(server, "bad_request", "write needs an address and hex bytes", "");
+        return;
+    }
+    u32 address = (u32)std::strtoul(tokens[1], nullptr, 16);
+    u8 bytes[4096] = {};
+    iz length = 0;
+    if (!agent_parse_hex_bytes(tokens[2], bytes, (iz)sizeof(bytes), &length)) {
+        agent_error(server, "bad_hex", "invalid hex byte string", "");
+        return;
+    }
+    if (!write_guest(server, address, (u32)length, bytes)) {
+        agent_error(server, "write_failed", "write failed or target is read-only", "");
+        return;
+    }
+    agent_ok(server);
+    return;
+}
+
+static void agent_cmd_fields(DebugServer* server, char const*, char** tokens, u32 count) {
+    if (count < 2) {
+        agent_error(server, "bad_request", "fields needs a path", "");
+        return;
+    }
+    u32 depth = strchr(tokens[1], '.') ? 2 : 1;
+    u32 limit = 0;
+    DebugFieldCategory category = DebugFieldCategory::Count;
+    for (u32 i = 2; i + 1 < count; i++) {
+        if (strcmp(tokens[i], "--depth") == 0) {
+            depth = (u32)std::strtoul(tokens[++i], nullptr, 0);
+        } else if (strcmp(tokens[i], "--limit") == 0) {
+            limit = (u32)std::strtoul(tokens[++i], nullptr, 0);
+        } else if (strcmp(tokens[i], "--category") == 0) {
+            char const* c = tokens[++i];
+            if (strcmp(c, "guest") == 0)
+                category = DebugFieldCategory::Guest;
+            else if (strcmp(c, "emulator") == 0)
+                category = DebugFieldCategory::Emulator;
+            else if (strcmp(c, "host") == 0)
+                category = DebugFieldCategory::Host;
+            else if (strcmp(c, "excluded") == 0)
+                category = DebugFieldCategory::Excluded;
+        }
+    }
+    agent_fields(server, tokens[1], depth, category, limit);
+    return;
+}
+
+static void agent_cmd_bp(DebugServer* server, char const*, char** tokens, u32 count) {
+    if (count >= 2 && strcmp(tokens[1], "add") == 0 && count >= 3) {
+        u32 address = (u32)std::strtoul(tokens[2], nullptr, 16);
+        if (!breakpoint_add(server, address)) {
+            agent_error(server, "breakpoint_limit", "breakpoint table is full", "");
+            return;
+        }
+        Breakpoint* entry = breakpoint_find_entry(server, address);
+        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+        text_appendf(&text,
+                     "{\"ok\":true,\"proto\":1,\"breakpoint\":{\"id\":%u,"
+                     "\"addr\":\"0x%08X\",\"hits\":%u,\"enabled\":true}}",
+                     entry ? entry->id : 0, address, entry ? entry->hits : 0);
+        agent_send_text(server, &text);
+        return;
+    }
+    if (count >= 3 && strcmp(tokens[1], "del") == 0) {
+        u32 id = (u32)std::strtoul(tokens[2], nullptr, 0);
+        if (breakpoint_remove_id(server, id)) {
+            agent_ok(server);
+        } else {
+            agent_error(server, "breakpoint_missing", "no breakpoint with that id", "");
+        }
+        return;
+    }
+    if (count >= 2 && strcmp(tokens[1], "list") == 0) {
+        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+        text_append(&text, "{\"ok\":true,\"proto\":1,\"breakpoints\":[");
+        bool first = true;
+        for (u32 i = 0; i < DEBUG_MAX_BREAKPOINTS; i++) {
+            if (!server->breakpoints[i].used)
+                continue;
+            if (!first)
+                text_append(&text, ",");
+            first = false;
+            text_appendf(&text,
+                         "{\"id\":%u,\"addr\":\"0x%08X\",\"hits\":%u,"
+                         "\"enabled\":true}",
+                         server->breakpoints[i].id, server->breakpoints[i].pc,
+                         server->breakpoints[i].hits);
+        }
+        text_append(&text, "]}");
+        agent_send_text(server, &text);
+        return;
+    }
+    agent_error(server, "bad_request", "use bp add/del/list", "");
+    return;
+}
+
+static void agent_cmd_step(DebugServer* server, char const*, char** tokens, u32 count) {
+    u32 steps = count >= 2 ? (u32)std::strtoul(tokens[1], nullptr, 0) : 1;
+    server->agent_step_remaining = steps ? steps : 1;
+    server->agent_cycles_remaining = 0;
+    server->agent_frames_remaining = 0;
+    server->agent_run_to_valid = false;
+    server->agent_timeout_ns = 0;
+    server->agent_start_ns = os_time_ns();
+    server->agent_start_cycles = server->machine->cpu.cycles_total;
+    server->agent_last_cycles = server->agent_start_cycles;
+    server->agent_frames_run = 0;
+    server->halted = false;
+    return;
+}
+
+static void agent_cmd_run(DebugServer* server, char const* command, char** tokens, u32 count) {
+    u32 max_cycles = 10'000'000;
+    u32 max_frames = 0;
+    u32 timeout_ms = 2000;
+    u32 run_to = 0;
+    bool run_to_valid = false;
+    u32 start = 1;
+    if (strcmp(command, "run-to") == 0 && count >= 2) {
+        run_to = (u32)std::strtoul(tokens[1], nullptr, 16);
+        run_to_valid = true;
+        start = 2;
+    }
+    for (u32 i = start; i + 1 < count; i++) {
+        if (strcmp(tokens[i], "--max-cycles") == 0) {
+            max_cycles = (u32)std::strtoul(tokens[++i], nullptr, 0);
+        } else if (strcmp(tokens[i], "--max-frames") == 0) {
+            max_frames = (u32)std::strtoul(tokens[++i], nullptr, 0);
+        } else if (strcmp(tokens[i], "--timeout-ms") == 0) {
+            timeout_ms = (u32)std::strtoul(tokens[++i], nullptr, 0);
+        }
+    }
+    server->agent_step_remaining = 0;
+    server->agent_cycles_remaining = max_cycles;
+    server->agent_frames_remaining = max_frames;
+    server->agent_run_to_pc = run_to;
+    server->agent_run_to_valid = run_to_valid;
+    server->agent_timeout_ns = (u64)timeout_ms * 1'000'000ull;
+    server->agent_start_ns = os_time_ns();
+    server->agent_start_cycles = server->machine->cpu.cycles_total;
+    server->agent_last_cycles = server->agent_start_cycles;
+    server->agent_frames_run = 0;
+    server->halted = false;
+    return;
+}
+
+static void agent_cmd_snapshot(DebugServer* server, char const*, char** tokens, u32 count) {
+    if (count >= 3 && strcmp(tokens[1], "save") == 0) {
+        agent_snapshot_save(server, tokens[2]);
+    } else if (count >= 2 && strcmp(tokens[1], "list") == 0) {
+        agent_snapshot_list(server);
+    } else if (count >= 3 && strcmp(tokens[1], "drop") == 0) {
+        agent_snapshot_drop(server, tokens[2]);
+    } else {
+        agent_error(server, "bad_request", "use snapshot save/list/drop", "");
+    }
+    return;
+}
+
+static void agent_cmd_diff(DebugServer* server, char const*, char** tokens, u32 count) {
+    if (count >= 3) {
+        agent_diff(server, tokens[1], tokens[2]);
+    } else {
+        agent_error(server, "bad_request", "diff needs two snapshot names", "");
+    }
+    return;
+}
+
+static void agent_cmd_disas(DebugServer* server, char const*, char** tokens, u32 count) {
+    u32 address =
+        count >= 2 ? (u32)std::strtoul(tokens[1], nullptr, 16) : server->machine->cpu.pc;
+    u32 instructions = count >= 3 ? (u32)std::strtoul(tokens[2], nullptr, 0) : 8;
+    if (instructions > 64) {
+        agent_error(server, "too_many", "disassembly is limited to 64 instructions", "");
+        return;
+    }
+    TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+    text_append(&text, "{\"ok\":true,\"proto\":1,\"disas\":[");
+    for (u32 i = 0; i < instructions; i++) {
+        u8 bytes[4] = {};
+        u32 pc = address + i * 4u;
+        if (!read_guest(server, pc, 4, bytes)) {
+            break;
+        }
+        u32 word = (u32)bytes[0] | ((u32)bytes[1] << 8) | ((u32)bytes[2] << 16) |
+                   ((u32)bytes[3] << 24);
+        char instruction[96] = {};
+        mips_disasm_word(pc, word, instruction, (iz)sizeof(instruction));
+        text_appendf(&text, "%s{\"pc\":\"0x%08X\",\"word\":\"0x%08X\",\"text\":\"%s\"}",
+                     i ? "," : "", pc, word, instruction);
+    }
+    text_append(&text, "]}");
+    agent_send_text(server, &text);
+    return;
+}
+
+static void agent_cmd_trace(DebugServer* server, char const*, char** tokens, u32 count) {
+    if (count >= 2 && strcmp(tokens[1], "hits") == 0) {
+        if (count == 3 && strcmp(tokens[2], "clear") == 0) {
+            for (u32 i = 0; i < server->hit_slots; i++) {
+                server->hit_count[i] = 0;
+            }
+        } else if (count >= 3 && strcmp(tokens[2], "show") != 0) {
+            server->hit_slots = 0;
+            for (u32 i = 2; i < count && server->hit_slots < DEBUG_HIT_COUNT; i++) {
+                u32 pc = (u32)std::strtoul(tokens[i], nullptr, 16);
+                bool duplicate = false;
+                for (u32 j = 0; j < server->hit_slots; j++) {
+                    if (server->hit_pc[j] == pc) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate) {
+                    server->hit_pc[server->hit_slots] = pc;
+                    server->hit_count[server->hit_slots] = 0;
+                    server->hit_slots++;
+                }
+            }
+        }
+        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+        text_append(&text, "{\"ok\":true,\"proto\":1,\"hits\":[");
+        for (u32 i = 0; i < server->hit_slots; i++) {
+            text_appendf(&text, "%s{\"pc\":\"0x%08X\",\"hits\":%u}", i ? "," : "",
+                         server->hit_pc[i], server->hit_count[i]);
+        }
+        text_append(&text, "]}");
+        agent_send_text(server, &text);
+        return;
+    }
+    if (count >= 2 && strcmp(tokens[1], "last-pcs") == 0) {
+        u32 wanted = count >= 3 ? (u32)std::strtoul(tokens[2], nullptr, 0) : 16;
+        if (wanted > DEBUG_TRACE_RING)
+            wanted = DEBUG_TRACE_RING;
+        if (wanted > server->trace_pc_count)
+            wanted = server->trace_pc_count;
+        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+        text_append(&text, "{\"ok\":true,\"proto\":1,\"last_pcs\":[");
+        u32 start = (server->trace_pc_head + DEBUG_TRACE_RING - wanted) % DEBUG_TRACE_RING;
+        for (u32 i = 0; i < wanted; i++) {
+            u32 pc = server->trace_pc[(start + i) % DEBUG_TRACE_RING];
+            text_appendf(&text, "%s\"0x%08X\"", i ? "," : "", pc);
+        }
+        text_appendf(&text, "],\"count\":%u,\"dropped\":%u}", wanted,
+                     server->trace_pc_count >= DEBUG_TRACE_RING ? 1u : 0u);
+        agent_send_text(server, &text);
+        return;
+    }
+    if (count >= 2 && strcmp(tokens[1], "device") == 0) {
+        char const* filter = nullptr;
+        u32 limit = DEBUG_TRACE_RING;
+        for (u32 i = 2; i + 1 < count; i++) {
+            if (strcmp(tokens[i], "--region") == 0) {
+                filter = tokens[++i];
+            } else if (strcmp(tokens[i], "--limit") == 0) {
+                limit = (u32)std::strtoul(tokens[++i], nullptr, 0);
+            }
+        }
+        if (limit > DEBUG_TRACE_RING)
+            limit = DEBUG_TRACE_RING;
+        static char const* REGIONS[] = {"cd",   "sio", "timer", "irq", "spu",
+                                        "mdec", "dma", "io",    "gpu"};
+        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+        text_append(&text, "{\"ok\":true,\"proto\":1,\"device_trace\":[");
+        u32 emitted = 0;
+        u32 total = server->trace_access_count;
+        u32 start = (server->trace_access_head + DEBUG_TRACE_RING - total) % DEBUG_TRACE_RING;
+        for (u32 i = 0; i < total; i++) {
+            DebugTraceAccess const& access =
+                server->trace_access[(start + i) % DEBUG_TRACE_RING];
+            char const* region = REGIONS[access.region < 9 ? access.region : 8];
+            if (filter && strcmp(filter, region) != 0) {
+                continue;
+            }
+            if (emitted >= limit) {
+                break;
+            }
+            text_appendf(&text,
+                         "%s{\"pc\":\"0x%08X\",\"cycles\":%llu,"
+                         "\"region\":\"%s\",\"offset\":%u,"
+                         "\"write\":%s,\"value\":\"0x%08X\"}",
+                         emitted ? "," : "", access.pc, (unsigned long long)access.cycles,
+                         region, access.offset, access.write ? "true" : "false", access.value);
+            emitted++;
+        }
+        text_appendf(&text, "],\"count\":%u,\"dropped\":%llu}", emitted,
+                     (unsigned long long)(server->trace_access_total > total
+                                              ? server->trace_access_total - total
+                                              : 0));
+        agent_send_text(server, &text);
+        return;
+    }
+    agent_error(server, "bad_request", "use trace last-pcs N, trace hits, or trace device", "");
+    return;
+}
+
+static void agent_cmd_screenshot(DebugServer* server, char const*, char** tokens, u32 count) {
+    char const* path = nullptr;
+    for (u32 i = 1; i < count; i++) {
+        if (strcmp(tokens[i], "--file") == 0 && i + 1 < count) {
+            path = tokens[++i];
+        } else if (!path) {
+            path = tokens[i];
+        }
+    }
+    if (!path) {
+        agent_error(server, "bad_request", "screenshot needs --file PATH", "");
+        return;
+    }
+    GpuDisplayArea area = gpu_display_area(&server->machine->gpu);
+    if (area.width == 0 || area.height == 0 || area.width > 1024 || area.height > 512) {
+        agent_error(server, "screenshot_failed", "no valid display area", "");
+        return;
+    }
+    Arena* scratch = arena_create((iz)area.width * area.height * 4 + (1 << 20));
+    DEFER({ arena_destroy(scratch); });
+    u32* pixels = push_array(scratch, u32, (iz)area.width * area.height);
+    for (u32 y = 0; y < area.height; y++) {
+        gpu_display_row(&server->machine->gpu, area, y, pixels + y * area.width);
+    }
+    int written =
+        stbi_write_png(path, (int)area.width, (int)area.height, 4, pixels, (int)area.width * 4);
+    if (!written) {
+        agent_error(server, "screenshot_failed", "could not write PNG", "");
+        return;
+    }
+    TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+    char escaped[1024] = {};
+    agent_json_string(escaped, (iz)sizeof(escaped), path);
+    text_appendf(&text,
+                 "{\"ok\":true,\"proto\":1,\"screenshot\":{\"path\":%s,"
+                 "\"width\":%u,\"height\":%u}}",
+                 escaped, area.width, area.height);
+    agent_send_text(server, &text);
+    return;
+}
+
+static void agent_cmd_vram(DebugServer* server, char const*, char** tokens, u32 count) {
+    if (count >= 2 && strcmp(tokens[1], "hash") == 0) {
+        u64 hash = 14695981039346656037ull;
+        u8 chunk[4096] = {};
+        for (u32 offset = 0; offset < 0x100000u; offset += (u32)sizeof(chunk)) {
+            if (!debug_state_read_address(server->state, 0xF0000000u + offset,
+                                          (u32)sizeof(chunk), chunk)) {
+                agent_error(server, "vram_failed", "could not read VRAM", "");
+                return;
+            }
+            for (u32 i = 0; i < (u32)sizeof(chunk); i++) {
+                hash ^= chunk[i];
+                hash *= 1099511628211ull;
+            }
+        }
+        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+        text_appendf(&text,
+                     "{\"ok\":true,\"proto\":1,\"vram\":{\"hash\":\"0x%016llX\","
+                     "\"bytes\":1048576}}",
+                     (unsigned long long)hash);
+        agent_send_text(server, &text);
+        return;
+    }
+    if (count >= 6 && strcmp(tokens[1], "rect") == 0) {
+        u32 x = (u32)std::strtoul(tokens[2], nullptr, 0);
+        u32 y = (u32)std::strtoul(tokens[3], nullptr, 0);
+        u32 w = (u32)std::strtoul(tokens[4], nullptr, 0);
+        u32 h = (u32)std::strtoul(tokens[5], nullptr, 0);
+        if (w * h > 4096) {
+            agent_error(server, "rect_too_large", "rectangle is limited to 4096 pixels", "");
+            return;
+        }
+        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+        text_appendf(&text,
+                     "{\"ok\":true,\"proto\":1,\"rect\":{\"x\":%u,\"y\":%u,"
+                     "\"w\":%u,\"h\":%u,\"pixels\":[",
+                     x, y, w, h);
+        for (u32 row = 0; row < h; row++) {
+            for (u32 col = 0; col < w; col++) {
+                u16 pixel = 0;
+                u32 address =
+                    0xF0000000u + (((y + row) & 511u) * 1024u + ((x + col) & 1023u)) * 2u;
+                debug_state_read_address(server->state, address, 2, &pixel);
+                text_appendf(&text, "%s%u", (row || col) ? "," : "", pixel);
+            }
+        }
+        text_append(&text, "]}}");
+        agent_send_text(server, &text);
+        return;
+    }
+    if (count >= 3 && strcmp(tokens[1], "dump") == 0) {
+        char const* path = tokens[2];
+        FILE* file = std::fopen(path, "wb");
+        if (!file) {
+            agent_error(server, "file_error", "could not open VRAM dump", "");
+            return;
+        }
+        bool ok = true;
+        u8 chunk[4096] = {};
+        for (u32 offset = 0; offset < 0x100000u; offset += (u32)sizeof(chunk)) {
+            if (!debug_state_read_address(server->state, 0xF0000000u + offset,
+                                          (u32)sizeof(chunk), chunk) ||
+                std::fwrite(chunk, 1, sizeof(chunk), file) != sizeof(chunk)) {
+                ok = false;
+                break;
+            }
+        }
+        std::fclose(file);
+        if (!ok) {
+            agent_error(server, "file_error", "could not write VRAM dump", "");
+            return;
+        }
+        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
+        char escaped[1024] = {};
+        agent_json_string(escaped, (iz)sizeof(escaped), path);
+        text_appendf(&text,
+                     "{\"ok\":true,\"proto\":1,\"vram\":{\"path\":%s,"
+                     "\"bytes\":1048576}}",
+                     escaped);
+        agent_send_text(server, &text);
+        return;
+    }
+    agent_error(server, "bad_request", "use vram hash, vram rect, or vram dump PATH", "");
+    return;
+}
+
+static void agent_cmd_subsystem(DebugServer* server, char const* command, char**, u32) {
+    char const* path = command;
+    u32 depth = 1;
+    if (strcmp(command, "spu") == 0) {
+        agent_spu_summary(server);
+        return;
+    }
+    if (strcmp(command, "cd") == 0)
+        path = "cdrom";
+    if (strcmp(command, "irq") == 0)
+        path = "interrupts";
+    if (strcmp(command, "timers") == 0 || strcmp(command, "dma") == 0) {
+        depth = 2;
+    }
+    if (strcmp(command, "pad") == 0 || strcmp(command, "memcard") == 0) {
+        path = "sio0.port";
+        depth = 3;
+    }
+    agent_fields(server, (char*)path, depth, DebugFieldCategory::Count, 32);
+    return;
+}
+
+static void agent_cmd_help(DebugServer* server, char const*, char**, u32) { agent_help(server); }
+
+static void agent_cmd_schema(DebugServer* server, char const*, char**, u32) { agent_schema(server); }
+
+static void agent_cmd_detach(DebugServer* server, char const*, char**, u32) {
+    agent_ok(server);
+    os_socket_close(server->client);
+    server->client = OS_SOCKET_INVALID;
+    server->halted = server->wait;
+}
+
+struct AgentCommand {
+    char const* name;
+    void (*handler)(DebugServer*, char const*, char**, u32);
+};
+
+static constexpr AgentCommand AGENT_COMMANDS[] = {
+    {"help", agent_cmd_help},
+    {"schema", agent_cmd_schema},
+    {"detach", agent_cmd_detach},
+    {"state", agent_cmd_state},
+    {"regs", agent_cmd_regs},
+    {"read", agent_cmd_read},
+    {"write", agent_cmd_write},
+    {"fields", agent_cmd_fields},
+    {"bp", agent_cmd_bp},
+    {"step", agent_cmd_step},
+    {"run", agent_cmd_run},
+    {"run-to", agent_cmd_run},
+    {"snapshot", agent_cmd_snapshot},
+    {"diff", agent_cmd_diff},
+    {"disas", agent_cmd_disas},
+    {"trace", agent_cmd_trace},
+    {"screenshot", agent_cmd_screenshot},
+    {"vram", agent_cmd_vram},
+    {"gpu", agent_cmd_subsystem},
+    {"timers", agent_cmd_subsystem},
+    {"dma", agent_cmd_subsystem},
+    {"irq", agent_cmd_subsystem},
+    {"spu", agent_cmd_subsystem},
+    {"cd", agent_cmd_subsystem},
+    {"cdrom", agent_cmd_subsystem},
+    {"mdec", agent_cmd_subsystem},
+    {"sio0", agent_cmd_subsystem},
+    {"pad", agent_cmd_subsystem},
+    {"memcard", agent_cmd_subsystem},
+    {"disc", agent_cmd_subsystem},
+    {"bus", agent_cmd_subsystem},
+    {"cache", agent_cmd_subsystem},
+    {"cpu", agent_cmd_subsystem},
+    {"gte", agent_cmd_subsystem},
+    {"machine", agent_cmd_subsystem},
+};
+
 static void agent_handle_line(DebugServer* server, char* line) {
     char* tokens[16] = {};
     u32 count = agent_tokens(line, tokens, 16);
@@ -1732,596 +2369,11 @@ static void agent_handle_line(DebugServer* server, char* line) {
         return;
     }
     char const* command = tokens[0];
-
-    if (strcmp(command, "help") == 0) {
-        agent_help(server);
-        return;
-    }
-    if (strcmp(command, "schema") == 0) {
-        agent_schema(server);
-        return;
-    }
-    if (strcmp(command, "detach") == 0) {
-        agent_ok(server);
-        os_socket_close(server->client);
-        server->client = OS_SOCKET_INVALID;
-        server->halted = server->wait;
-        return;
-    }
-    if (strcmp(command, "state") == 0) {
-        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-        if (count >= 3 && strcmp(tokens[1], "--subsystem") == 0) {
-            agent_fields(server, tokens[2], 1, DebugFieldCategory::Count, 32);
+    for (AgentCommand const& entry : AGENT_COMMANDS) {
+        if (strcmp(command, entry.name) == 0) {
+            entry.handler(server, command, tokens, count);
             return;
         }
-        text_appendf(&text,
-                     "{\"ok\":true,\"proto\":1,\"halted\":%s,\"pc\":\"0x%08X\","
-                     "\"cycles\":%llu,\"frame\":%u,\"scanline\":%u,"
-                     "\"gpu_status\":\"0x%08X\",\"irq\":{\"stat\":\"0x%08X\","
-                     "\"mask\":\"0x%08X\"}}",
-                     server->halted ? "true" : "false", server->machine->cpu.pc,
-                     (unsigned long long)server->machine->cpu.cycles_total,
-                     server->machine->gpu.field_index, server->machine->gpu.scanline,
-                     server->machine->gpu.status, server->machine->interrupts.status,
-                     server->machine->interrupts.mask);
-        agent_send_text(server, &text);
-        return;
-    }
-    if (strcmp(command, "regs") == 0) {
-        bool full = false;
-        for (u32 i = 1; i < count; i++) {
-            if (strcmp(tokens[i], "--full") == 0 || strcmp(tokens[i], "--gte") == 0) {
-                full = true;
-            }
-        }
-        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-        text_appendf(&text, "{\"ok\":true,\"proto\":1,\"pc\":\"0x%08X\",\"regs\":{",
-                     server->machine->cpu.pc);
-        for (u32 i = 0; i < 32; i++) {
-            text_appendf(&text, "%s\"%s\":\"0x%08X\",\"r%u\":\"0x%08X\"", i ? "," : "",
-                         agent_abi_name(i), server->machine->cpu.gpr[i], i,
-                         server->machine->cpu.gpr[i]);
-        }
-        text_append(&text, "},\"gpr\":[");
-        for (u32 i = 0; i < 32; i++) {
-            text_appendf(&text, "%s\"0x%08X\"", i ? "," : "", server->machine->cpu.gpr[i]);
-        }
-        text_append(&text, "],\"cop0\":{");
-        text_appendf(&text,
-                     "\"sr\":\"0x%08X\",\"badvaddr\":\"0x%08X\","
-                     "\"cause\":\"0x%08X\",\"epc\":\"0x%08X\",\"prid\":\"0x%08X\"",
-                     server->machine->cpu.cop0[COP0_SR], server->machine->cpu.cop0[COP0_BADVADDR],
-                     server->machine->cpu.cop0[COP0_CAUSE], server->machine->cpu.cop0[COP0_EPC],
-                     server->machine->cpu.cop0[COP0_PRID]);
-        if (full) {
-            text_append(&text, "},\"gte\":{");
-            for (u32 i = 0; i < 32; i++) {
-                text_appendf(&text, "%s\"data%u\":\"0x%08X\"", i ? "," : "", i,
-                             gte_read_data(&server->machine->cpu.gte, i));
-            }
-            for (u32 i = 0; i < 32; i++) {
-                text_appendf(&text, ",\"ctrl%u\":\"0x%08X\"", i,
-                             gte_read_control(&server->machine->cpu.gte, i));
-            }
-        }
-        text_append(&text, "}}");
-        agent_send_text(server, &text);
-        return;
-    }
-    if (strcmp(command, "read") == 0) {
-        if (count < 2) {
-            agent_error(server, "bad_request", "read needs an address", "");
-            return;
-        }
-        u32 address = (u32)std::strtoul(tokens[1], nullptr, 16);
-        u32 length = count >= 3 ? (u32)std::strtoul(tokens[2], nullptr, 0) : 64;
-        char const* path = nullptr;
-        for (u32 i = 3; i + 1 < count; i++) {
-            if (strcmp(tokens[i], "--file") == 0) {
-                path = tokens[++i];
-            }
-        }
-        if (path) {
-            if (length == 0 || length > (1u << 20)) {
-                agent_error(server, "read_too_large", "file reads are limited to 1048576 bytes",
-                            "split the range into smaller requests");
-                return;
-            }
-            FILE* file = std::fopen(path, "wb");
-            if (!file) {
-                agent_error(server, "file_error", "could not open the output file", "");
-                return;
-            }
-            bool ok = true;
-            u8 chunk[4096] = {};
-            for (u32 done = 0; done < length;) {
-                u32 amount = length - done;
-                if (amount > (u32)sizeof(chunk))
-                    amount = (u32)sizeof(chunk);
-                if (!read_guest(server, address + done, amount, chunk) ||
-                    std::fwrite(chunk, 1, amount, file) != amount) {
-                    ok = false;
-                    break;
-                }
-                done += amount;
-            }
-            std::fclose(file);
-            if (!ok) {
-                agent_error(server, "address_unmapped", "read failed for that address", "");
-                return;
-            }
-            TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-            char escaped[1024] = {};
-            agent_json_string(escaped, (iz)sizeof(escaped), path);
-            text_appendf(&text,
-                         "{\"ok\":true,\"proto\":1,\"addr\":\"0x%08X\",\"len\":%u,"
-                         "\"file\":%s}",
-                         address, length, escaped);
-            agent_send_text(server, &text);
-            return;
-        }
-        if (length > 4096) {
-            agent_error(server, "read_too_large", "inline reads are limited to 4096 bytes",
-                        "add --file PATH or use a smaller count");
-            return;
-        }
-        u8 bytes[4096] = {};
-        if (!read_guest(server, address, length, bytes)) {
-            agent_error(server, "address_unmapped", "read failed for that address", "");
-            return;
-        }
-        char hex[8192] = {};
-        rsp_hex_encode(hex, (iz)sizeof(hex), bytes, length);
-        bool io = address >= 0x1F801000u && address < 0x1F802000u;
-        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-        text_appendf(&text,
-                     "{\"ok\":true,\"proto\":1,\"addr\":\"0x%08X\",\"len\":%u,"
-                     "\"data\":\"%s\"%s}",
-                     address, length, hex, io ? ",\"warning\":\"io read has side effects\"" : "");
-        agent_send_text(server, &text);
-        return;
-    }
-    if (strcmp(command, "write") == 0) {
-        if (count < 3) {
-            agent_error(server, "bad_request", "write needs an address and hex bytes", "");
-            return;
-        }
-        u32 address = (u32)std::strtoul(tokens[1], nullptr, 16);
-        u8 bytes[4096] = {};
-        iz length = 0;
-        if (!agent_parse_hex_bytes(tokens[2], bytes, (iz)sizeof(bytes), &length)) {
-            agent_error(server, "bad_hex", "invalid hex byte string", "");
-            return;
-        }
-        if (!write_guest(server, address, (u32)length, bytes)) {
-            agent_error(server, "write_failed", "write failed or target is read-only", "");
-            return;
-        }
-        agent_ok(server);
-        return;
-    }
-    if (strcmp(command, "fields") == 0) {
-        if (count < 2) {
-            agent_error(server, "bad_request", "fields needs a path", "");
-            return;
-        }
-        u32 depth = strchr(tokens[1], '.') ? 2 : 1;
-        u32 limit = 0;
-        DebugFieldCategory category = DebugFieldCategory::Count;
-        for (u32 i = 2; i + 1 < count; i++) {
-            if (strcmp(tokens[i], "--depth") == 0) {
-                depth = (u32)std::strtoul(tokens[++i], nullptr, 0);
-            } else if (strcmp(tokens[i], "--limit") == 0) {
-                limit = (u32)std::strtoul(tokens[++i], nullptr, 0);
-            } else if (strcmp(tokens[i], "--category") == 0) {
-                char const* c = tokens[++i];
-                if (strcmp(c, "guest") == 0)
-                    category = DebugFieldCategory::Guest;
-                else if (strcmp(c, "emulator") == 0)
-                    category = DebugFieldCategory::Emulator;
-                else if (strcmp(c, "host") == 0)
-                    category = DebugFieldCategory::Host;
-                else if (strcmp(c, "excluded") == 0)
-                    category = DebugFieldCategory::Excluded;
-            }
-        }
-        agent_fields(server, tokens[1], depth, category, limit);
-        return;
-    }
-    if (strcmp(command, "bp") == 0) {
-        if (count >= 2 && strcmp(tokens[1], "add") == 0 && count >= 3) {
-            u32 address = (u32)std::strtoul(tokens[2], nullptr, 16);
-            if (!breakpoint_add(server, address)) {
-                agent_error(server, "breakpoint_limit", "breakpoint table is full", "");
-                return;
-            }
-            Breakpoint* entry = breakpoint_find_entry(server, address);
-            TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-            text_appendf(&text,
-                         "{\"ok\":true,\"proto\":1,\"breakpoint\":{\"id\":%u,"
-                         "\"addr\":\"0x%08X\",\"hits\":%u,\"enabled\":true}}",
-                         entry ? entry->id : 0, address, entry ? entry->hits : 0);
-            agent_send_text(server, &text);
-            return;
-        }
-        if (count >= 3 && strcmp(tokens[1], "del") == 0) {
-            u32 id = (u32)std::strtoul(tokens[2], nullptr, 0);
-            if (breakpoint_remove_id(server, id)) {
-                agent_ok(server);
-            } else {
-                agent_error(server, "breakpoint_missing", "no breakpoint with that id", "");
-            }
-            return;
-        }
-        if (count >= 2 && strcmp(tokens[1], "list") == 0) {
-            TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-            text_append(&text, "{\"ok\":true,\"proto\":1,\"breakpoints\":[");
-            bool first = true;
-            for (u32 i = 0; i < DEBUG_MAX_BREAKPOINTS; i++) {
-                if (!server->breakpoints[i].used)
-                    continue;
-                if (!first)
-                    text_append(&text, ",");
-                first = false;
-                text_appendf(&text,
-                             "{\"id\":%u,\"addr\":\"0x%08X\",\"hits\":%u,"
-                             "\"enabled\":true}",
-                             server->breakpoints[i].id, server->breakpoints[i].pc,
-                             server->breakpoints[i].hits);
-            }
-            text_append(&text, "]}");
-            agent_send_text(server, &text);
-            return;
-        }
-        agent_error(server, "bad_request", "use bp add/del/list", "");
-        return;
-    }
-    if (strcmp(command, "step") == 0) {
-        u32 steps = count >= 2 ? (u32)std::strtoul(tokens[1], nullptr, 0) : 1;
-        server->agent_step_remaining = steps ? steps : 1;
-        server->agent_cycles_remaining = 0;
-        server->agent_frames_remaining = 0;
-        server->agent_run_to_valid = false;
-        server->agent_timeout_ns = 0;
-        server->agent_start_ns = os_time_ns();
-        server->agent_start_cycles = server->machine->cpu.cycles_total;
-        server->agent_last_cycles = server->agent_start_cycles;
-        server->agent_frames_run = 0;
-        server->halted = false;
-        return;
-    }
-    if (strcmp(command, "run") == 0 || strcmp(command, "run-to") == 0) {
-        u32 max_cycles = 10'000'000;
-        u32 max_frames = 0;
-        u32 timeout_ms = 2000;
-        u32 run_to = 0;
-        bool run_to_valid = false;
-        u32 start = 1;
-        if (strcmp(command, "run-to") == 0 && count >= 2) {
-            run_to = (u32)std::strtoul(tokens[1], nullptr, 16);
-            run_to_valid = true;
-            start = 2;
-        }
-        for (u32 i = start; i + 1 < count; i++) {
-            if (strcmp(tokens[i], "--max-cycles") == 0) {
-                max_cycles = (u32)std::strtoul(tokens[++i], nullptr, 0);
-            } else if (strcmp(tokens[i], "--max-frames") == 0) {
-                max_frames = (u32)std::strtoul(tokens[++i], nullptr, 0);
-            } else if (strcmp(tokens[i], "--timeout-ms") == 0) {
-                timeout_ms = (u32)std::strtoul(tokens[++i], nullptr, 0);
-            }
-        }
-        server->agent_step_remaining = 0;
-        server->agent_cycles_remaining = max_cycles;
-        server->agent_frames_remaining = max_frames;
-        server->agent_run_to_pc = run_to;
-        server->agent_run_to_valid = run_to_valid;
-        server->agent_timeout_ns = (u64)timeout_ms * 1'000'000ull;
-        server->agent_start_ns = os_time_ns();
-        server->agent_start_cycles = server->machine->cpu.cycles_total;
-        server->agent_last_cycles = server->agent_start_cycles;
-        server->agent_frames_run = 0;
-        server->halted = false;
-        return;
-    }
-    if (strcmp(command, "snapshot") == 0) {
-        if (count >= 3 && strcmp(tokens[1], "save") == 0) {
-            agent_snapshot_save(server, tokens[2]);
-        } else if (count >= 2 && strcmp(tokens[1], "list") == 0) {
-            agent_snapshot_list(server);
-        } else if (count >= 3 && strcmp(tokens[1], "drop") == 0) {
-            agent_snapshot_drop(server, tokens[2]);
-        } else {
-            agent_error(server, "bad_request", "use snapshot save/list/drop", "");
-        }
-        return;
-    }
-    if (strcmp(command, "diff") == 0) {
-        if (count >= 3) {
-            agent_diff(server, tokens[1], tokens[2]);
-        } else {
-            agent_error(server, "bad_request", "diff needs two snapshot names", "");
-        }
-        return;
-    }
-    if (strcmp(command, "disas") == 0) {
-        u32 address =
-            count >= 2 ? (u32)std::strtoul(tokens[1], nullptr, 16) : server->machine->cpu.pc;
-        u32 instructions = count >= 3 ? (u32)std::strtoul(tokens[2], nullptr, 0) : 8;
-        if (instructions > 64) {
-            agent_error(server, "too_many", "disassembly is limited to 64 instructions", "");
-            return;
-        }
-        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-        text_append(&text, "{\"ok\":true,\"proto\":1,\"disas\":[");
-        for (u32 i = 0; i < instructions; i++) {
-            u8 bytes[4] = {};
-            u32 pc = address + i * 4u;
-            if (!read_guest(server, pc, 4, bytes)) {
-                break;
-            }
-            u32 word = (u32)bytes[0] | ((u32)bytes[1] << 8) | ((u32)bytes[2] << 16) |
-                       ((u32)bytes[3] << 24);
-            char instruction[96] = {};
-            mips_disasm_word(pc, word, instruction, (iz)sizeof(instruction));
-            text_appendf(&text, "%s{\"pc\":\"0x%08X\",\"word\":\"0x%08X\",\"text\":\"%s\"}",
-                         i ? "," : "", pc, word, instruction);
-        }
-        text_append(&text, "]}");
-        agent_send_text(server, &text);
-        return;
-    }
-    if (strcmp(command, "trace") == 0) {
-        if (count >= 2 && strcmp(tokens[1], "hits") == 0) {
-            if (count == 3 && strcmp(tokens[2], "clear") == 0) {
-                for (u32 i = 0; i < server->hit_slots; i++) {
-                    server->hit_count[i] = 0;
-                }
-            } else if (count >= 3 && strcmp(tokens[2], "show") != 0) {
-                server->hit_slots = 0;
-                for (u32 i = 2; i < count && server->hit_slots < DEBUG_HIT_COUNT; i++) {
-                    u32 pc = (u32)std::strtoul(tokens[i], nullptr, 16);
-                    bool duplicate = false;
-                    for (u32 j = 0; j < server->hit_slots; j++) {
-                        if (server->hit_pc[j] == pc) {
-                            duplicate = true;
-                            break;
-                        }
-                    }
-                    if (!duplicate) {
-                        server->hit_pc[server->hit_slots] = pc;
-                        server->hit_count[server->hit_slots] = 0;
-                        server->hit_slots++;
-                    }
-                }
-            }
-            TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-            text_append(&text, "{\"ok\":true,\"proto\":1,\"hits\":[");
-            for (u32 i = 0; i < server->hit_slots; i++) {
-                text_appendf(&text, "%s{\"pc\":\"0x%08X\",\"hits\":%u}", i ? "," : "",
-                             server->hit_pc[i], server->hit_count[i]);
-            }
-            text_append(&text, "]}");
-            agent_send_text(server, &text);
-            return;
-        }
-        if (count >= 2 && strcmp(tokens[1], "last-pcs") == 0) {
-            u32 wanted = count >= 3 ? (u32)std::strtoul(tokens[2], nullptr, 0) : 16;
-            if (wanted > DEBUG_TRACE_RING)
-                wanted = DEBUG_TRACE_RING;
-            if (wanted > server->trace_pc_count)
-                wanted = server->trace_pc_count;
-            TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-            text_append(&text, "{\"ok\":true,\"proto\":1,\"last_pcs\":[");
-            u32 start = (server->trace_pc_head + DEBUG_TRACE_RING - wanted) % DEBUG_TRACE_RING;
-            for (u32 i = 0; i < wanted; i++) {
-                u32 pc = server->trace_pc[(start + i) % DEBUG_TRACE_RING];
-                text_appendf(&text, "%s\"0x%08X\"", i ? "," : "", pc);
-            }
-            text_appendf(&text, "],\"count\":%u,\"dropped\":%u}", wanted,
-                         server->trace_pc_count >= DEBUG_TRACE_RING ? 1u : 0u);
-            agent_send_text(server, &text);
-            return;
-        }
-        if (count >= 2 && strcmp(tokens[1], "device") == 0) {
-            char const* filter = nullptr;
-            u32 limit = DEBUG_TRACE_RING;
-            for (u32 i = 2; i + 1 < count; i++) {
-                if (strcmp(tokens[i], "--region") == 0) {
-                    filter = tokens[++i];
-                } else if (strcmp(tokens[i], "--limit") == 0) {
-                    limit = (u32)std::strtoul(tokens[++i], nullptr, 0);
-                }
-            }
-            if (limit > DEBUG_TRACE_RING)
-                limit = DEBUG_TRACE_RING;
-            static char const* REGIONS[] = {"cd",   "sio", "timer", "irq", "spu",
-                                            "mdec", "dma", "io",    "gpu"};
-            TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-            text_append(&text, "{\"ok\":true,\"proto\":1,\"device_trace\":[");
-            u32 emitted = 0;
-            u32 total = server->trace_access_count;
-            u32 start = (server->trace_access_head + DEBUG_TRACE_RING - total) % DEBUG_TRACE_RING;
-            for (u32 i = 0; i < total; i++) {
-                DebugTraceAccess const& access =
-                    server->trace_access[(start + i) % DEBUG_TRACE_RING];
-                char const* region = REGIONS[access.region < 9 ? access.region : 8];
-                if (filter && strcmp(filter, region) != 0) {
-                    continue;
-                }
-                if (emitted >= limit) {
-                    break;
-                }
-                text_appendf(&text,
-                             "%s{\"pc\":\"0x%08X\",\"cycles\":%llu,"
-                             "\"region\":\"%s\",\"offset\":%u,"
-                             "\"write\":%s,\"value\":\"0x%08X\"}",
-                             emitted ? "," : "", access.pc, (unsigned long long)access.cycles,
-                             region, access.offset, access.write ? "true" : "false", access.value);
-                emitted++;
-            }
-            text_appendf(&text, "],\"count\":%u,\"dropped\":%llu}", emitted,
-                         (unsigned long long)(server->trace_access_total > total
-                                                  ? server->trace_access_total - total
-                                                  : 0));
-            agent_send_text(server, &text);
-            return;
-        }
-        agent_error(server, "bad_request", "use trace last-pcs N, trace hits, or trace device", "");
-        return;
-    }
-    if (strcmp(command, "screenshot") == 0) {
-        char const* path = nullptr;
-        for (u32 i = 1; i < count; i++) {
-            if (strcmp(tokens[i], "--file") == 0 && i + 1 < count) {
-                path = tokens[++i];
-            } else if (!path) {
-                path = tokens[i];
-            }
-        }
-        if (!path) {
-            agent_error(server, "bad_request", "screenshot needs --file PATH", "");
-            return;
-        }
-        GpuDisplayArea area = gpu_display_area(&server->machine->gpu);
-        if (area.width == 0 || area.height == 0 || area.width > 1024 || area.height > 512) {
-            agent_error(server, "screenshot_failed", "no valid display area", "");
-            return;
-        }
-        Arena* scratch = arena_create((iz)area.width * area.height * 4 + (1 << 20));
-        DEFER({ arena_destroy(scratch); });
-        u32* pixels = push_array(scratch, u32, (iz)area.width * area.height);
-        for (u32 y = 0; y < area.height; y++) {
-            gpu_display_row(&server->machine->gpu, area, y, pixels + y * area.width);
-        }
-        int written =
-            stbi_write_png(path, (int)area.width, (int)area.height, 4, pixels, (int)area.width * 4);
-        if (!written) {
-            agent_error(server, "screenshot_failed", "could not write PNG", "");
-            return;
-        }
-        TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-        char escaped[1024] = {};
-        agent_json_string(escaped, (iz)sizeof(escaped), path);
-        text_appendf(&text,
-                     "{\"ok\":true,\"proto\":1,\"screenshot\":{\"path\":%s,"
-                     "\"width\":%u,\"height\":%u}}",
-                     escaped, area.width, area.height);
-        agent_send_text(server, &text);
-        return;
-    }
-    if (strcmp(command, "vram") == 0) {
-        if (count >= 2 && strcmp(tokens[1], "hash") == 0) {
-            u64 hash = 14695981039346656037ull;
-            u8 chunk[4096] = {};
-            for (u32 offset = 0; offset < 0x100000u; offset += (u32)sizeof(chunk)) {
-                if (!debug_state_read_address(server->state, 0xF0000000u + offset,
-                                              (u32)sizeof(chunk), chunk)) {
-                    agent_error(server, "vram_failed", "could not read VRAM", "");
-                    return;
-                }
-                for (u32 i = 0; i < (u32)sizeof(chunk); i++) {
-                    hash ^= chunk[i];
-                    hash *= 1099511628211ull;
-                }
-            }
-            TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-            text_appendf(&text,
-                         "{\"ok\":true,\"proto\":1,\"vram\":{\"hash\":\"0x%016llX\","
-                         "\"bytes\":1048576}}",
-                         (unsigned long long)hash);
-            agent_send_text(server, &text);
-            return;
-        }
-        if (count >= 6 && strcmp(tokens[1], "rect") == 0) {
-            u32 x = (u32)std::strtoul(tokens[2], nullptr, 0);
-            u32 y = (u32)std::strtoul(tokens[3], nullptr, 0);
-            u32 w = (u32)std::strtoul(tokens[4], nullptr, 0);
-            u32 h = (u32)std::strtoul(tokens[5], nullptr, 0);
-            if (w * h > 4096) {
-                agent_error(server, "rect_too_large", "rectangle is limited to 4096 pixels", "");
-                return;
-            }
-            TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-            text_appendf(&text,
-                         "{\"ok\":true,\"proto\":1,\"rect\":{\"x\":%u,\"y\":%u,"
-                         "\"w\":%u,\"h\":%u,\"pixels\":[",
-                         x, y, w, h);
-            for (u32 row = 0; row < h; row++) {
-                for (u32 col = 0; col < w; col++) {
-                    u16 pixel = 0;
-                    u32 address =
-                        0xF0000000u + (((y + row) & 511u) * 1024u + ((x + col) & 1023u)) * 2u;
-                    debug_state_read_address(server->state, address, 2, &pixel);
-                    text_appendf(&text, "%s%u", (row || col) ? "," : "", pixel);
-                }
-            }
-            text_append(&text, "]}}");
-            agent_send_text(server, &text);
-            return;
-        }
-        if (count >= 3 && strcmp(tokens[1], "dump") == 0) {
-            char const* path = tokens[2];
-            FILE* file = std::fopen(path, "wb");
-            if (!file) {
-                agent_error(server, "file_error", "could not open VRAM dump", "");
-                return;
-            }
-            bool ok = true;
-            u8 chunk[4096] = {};
-            for (u32 offset = 0; offset < 0x100000u; offset += (u32)sizeof(chunk)) {
-                if (!debug_state_read_address(server->state, 0xF0000000u + offset,
-                                              (u32)sizeof(chunk), chunk) ||
-                    std::fwrite(chunk, 1, sizeof(chunk), file) != sizeof(chunk)) {
-                    ok = false;
-                    break;
-                }
-            }
-            std::fclose(file);
-            if (!ok) {
-                agent_error(server, "file_error", "could not write VRAM dump", "");
-                return;
-            }
-            TextBuffer text = {server->text, (iz)sizeof(server->text), 0};
-            char escaped[1024] = {};
-            agent_json_string(escaped, (iz)sizeof(escaped), path);
-            text_appendf(&text,
-                         "{\"ok\":true,\"proto\":1,\"vram\":{\"path\":%s,"
-                         "\"bytes\":1048576}}",
-                         escaped);
-            agent_send_text(server, &text);
-            return;
-        }
-        agent_error(server, "bad_request", "use vram hash, vram rect, or vram dump PATH", "");
-        return;
-    }
-    if (strcmp(command, "gpu") == 0 || strcmp(command, "timers") == 0 ||
-        strcmp(command, "dma") == 0 || strcmp(command, "irq") == 0 || strcmp(command, "spu") == 0 ||
-        strcmp(command, "cd") == 0 || strcmp(command, "cdrom") == 0 ||
-        strcmp(command, "mdec") == 0 || strcmp(command, "sio0") == 0 ||
-        strcmp(command, "pad") == 0 || strcmp(command, "memcard") == 0 ||
-        strcmp(command, "disc") == 0 || strcmp(command, "bus") == 0 ||
-        strcmp(command, "cache") == 0 || strcmp(command, "cpu") == 0 ||
-        strcmp(command, "gte") == 0 || strcmp(command, "machine") == 0) {
-        char const* path = command;
-        u32 depth = 1;
-        if (strcmp(command, "spu") == 0) {
-            agent_spu_summary(server);
-            return;
-        }
-        if (strcmp(command, "cd") == 0)
-            path = "cdrom";
-        if (strcmp(command, "irq") == 0)
-            path = "interrupts";
-        if (strcmp(command, "timers") == 0 || strcmp(command, "dma") == 0) {
-            depth = 2;
-        }
-        if (strcmp(command, "pad") == 0 || strcmp(command, "memcard") == 0) {
-            path = "sio0.port";
-            depth = 3;
-        }
-        agent_fields(server, (char*)path, depth, DebugFieldCategory::Count, 32);
-        return;
     }
     agent_error(server, "unknown_command", "unknown command", "use help");
 }
