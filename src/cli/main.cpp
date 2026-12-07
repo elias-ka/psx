@@ -58,10 +58,11 @@ int main(int argc, char** argv) {
     SessionConfig config{
         .machine = launch.machine,
         .debug = launch.debug,
-        .host = {
-            .should_continue = null_should_continue,
-            .flush_chunks = true,
-        },
+        .host =
+            {
+                .should_continue = null_should_continue,
+                .flush_chunks = true,
+            },
         .exe_data = launch.exe_data,
         .sideload_pending = launch.sideload_pending,
         .precise = options.precise,

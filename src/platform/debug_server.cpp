@@ -687,8 +687,8 @@ static void monitor_disas(DebugServer* server, TextBuffer* text, char** tokens, 
             text_append(text, "unmapped\n");
             break;
         }
-        u32 word = (u32)bytes[0] | ((u32)bytes[1] << 8) | ((u32)bytes[2] << 16) |
-                   ((u32)bytes[3] << 24);
+        u32 word =
+            (u32)bytes[0] | ((u32)bytes[1] << 8) | ((u32)bytes[2] << 16) | ((u32)bytes[3] << 24);
         char instruction[96] = {};
         mips_disasm_word(pc, word, instruction, (iz)sizeof(instruction));
         text_appendf(text, "0x%08X: %08X  %s\n", pc, word, instruction);
@@ -2049,8 +2049,7 @@ static void agent_cmd_diff(DebugServer* server, char const*, char** tokens, u32 
 }
 
 static void agent_cmd_disas(DebugServer* server, char const*, char** tokens, u32 count) {
-    u32 address =
-        count >= 2 ? (u32)std::strtoul(tokens[1], nullptr, 16) : server->machine->cpu.pc;
+    u32 address = count >= 2 ? (u32)std::strtoul(tokens[1], nullptr, 16) : server->machine->cpu.pc;
     u32 instructions = count >= 3 ? (u32)std::strtoul(tokens[2], nullptr, 0) : 8;
     if (instructions > 64) {
         agent_error(server, "too_many", "disassembly is limited to 64 instructions", "");
@@ -2064,8 +2063,8 @@ static void agent_cmd_disas(DebugServer* server, char const*, char** tokens, u32
         if (!read_guest(server, pc, 4, bytes)) {
             break;
         }
-        u32 word = (u32)bytes[0] | ((u32)bytes[1] << 8) | ((u32)bytes[2] << 16) |
-                   ((u32)bytes[3] << 24);
+        u32 word =
+            (u32)bytes[0] | ((u32)bytes[1] << 8) | ((u32)bytes[2] << 16) | ((u32)bytes[3] << 24);
         char instruction[96] = {};
         mips_disasm_word(pc, word, instruction, (iz)sizeof(instruction));
         text_appendf(&text, "%s{\"pc\":\"0x%08X\",\"word\":\"0x%08X\",\"text\":\"%s\"}",
@@ -2348,7 +2347,9 @@ static void agent_cmd_subsystem(DebugServer* server, char const* command, char**
 
 static void agent_cmd_help(DebugServer* server, char const*, char**, u32) { agent_help(server); }
 
-static void agent_cmd_schema(DebugServer* server, char const*, char**, u32) { agent_schema(server); }
+static void agent_cmd_schema(DebugServer* server, char const*, char**, u32) {
+    agent_schema(server);
+}
 
 static void agent_cmd_detach(DebugServer* server, char const*, char**, u32) {
     agent_ok(server);

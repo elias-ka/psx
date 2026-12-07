@@ -855,8 +855,8 @@ static bool run_transfers() {
     gpu_write(gpu, 0, 0xE6000000u, 4);
     std::println("transfer {:>16}: {:.3f} s  {:8.1f} Mpixels/s", "masked copy", seconds,
                  (f64)(512 * 256) / seconds / 1'000'000.0);
-    bool mask_ok = (gpu->vram[0] & 0x8000) != 0 &&
-                   (gpu->vram[(iz)255 * GPU_VRAM_WIDTH + 511] & 0x8000) != 0;
+    bool mask_ok =
+        (gpu->vram[0] & 0x8000) != 0 && (gpu->vram[(iz)255 * GPU_VRAM_WIDTH + 511] & 0x8000) != 0;
     std::println("transfer copy checks: {}  mask: {}", copy_ok ? "ok" : "FAIL",
                  mask_ok ? "ok" : "FAIL");
     if (!copy_ok || !mask_ok) {
@@ -887,8 +887,8 @@ static bool run_transfers() {
     auto check_straddle = [](Gpu* g) {
         u16 const* row0 = g->vram + (iz)16 * GPU_VRAM_WIDTH + 16;
         u16 const* row1 = row0 + GPU_VRAM_WIDTH;
-        return row0[0] == 0x1111 && row0[1] == 0x2222 && row0[2] == 0x3333 &&
-               row1[0] == 0x4444 && row1[1] == 0x5555 && row1[2] == 0x6666;
+        return row0[0] == 0x1111 && row0[1] == 0x2222 && row0[2] == 0x3333 && row1[0] == 0x4444 &&
+               row1[1] == 0x5555 && row1[2] == 0x6666;
     };
 
     upload_rect(gpu, 16, 16, 3, 2);
@@ -914,8 +914,8 @@ static bool run_transfers() {
     auto gpustat = [](Gpu* g) { return gpu_read(g, 4, 4); };
     bool stat_ok = true;
     u32 s = gpustat(gpu);
-    stat_ok = stat_ok && (s & (1u << 26)) != 0 && (s & (1u << 28)) != 0 &&
-              (s & (1u << 27)) == 0 && (s & (1u << 25)) == 0;
+    stat_ok = stat_ok && (s & (1u << 26)) != 0 && (s & (1u << 28)) != 0 && (s & (1u << 27)) == 0 &&
+              (s & (1u << 25)) == 0;
 
     gpu_write(gpu, 0, 0xA0000000u, 4); // upload header, two parameters pending
     s = gpustat(gpu);
@@ -938,8 +938,7 @@ static bool run_transfers() {
     stat_ok = stat_ok && (s & (1u << 25)) != 0;
     (void)gpu_read(gpu, 0, 4);
     s = gpustat(gpu);
-    stat_ok = stat_ok && (s & (1u << 27)) == 0 && (s & (1u << 26)) != 0 &&
-              (s & (1u << 25)) == 0;
+    stat_ok = stat_ok && (s & (1u << 27)) == 0 && (s & (1u << 26)) != 0 && (s & (1u << 25)) == 0;
 
     gpu_write(gpu, 4, 0x04000002u, 4); // CPU-to-GP0: DREQ mirrors WFEP
     s = gpustat(gpu);

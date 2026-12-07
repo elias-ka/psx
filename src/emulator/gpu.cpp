@@ -474,14 +474,13 @@ static void vram_copy(Gpu* gpu) {
     bool const no_wrap = sx + w <= GPU_VRAM_WIDTH && dx + w <= GPU_VRAM_WIDTH &&
                          sy + h <= GPU_VRAM_HEIGHT && dy + h <= GPU_VRAM_HEIGHT;
     bool const overlap = sx < dx + w && dx < sx + w && sy < dy + h && dy < sy + h;
-    bool const ordered = gpu->mask_check || gpu->mask_set || gpu->pixel_tags != nullptr ||
-                         !no_wrap || overlap;
+    bool const ordered =
+        gpu->mask_check || gpu->mask_set || gpu->pixel_tags != nullptr || !no_wrap || overlap;
 
     if (!ordered) {
         for (u32 y = 0; y < h; y++) {
             mem_copy(gpu->vram + (iz)(dy + y) * GPU_VRAM_WIDTH + dx,
-                     gpu->vram + (iz)(sy + y) * GPU_VRAM_WIDTH + sx,
-                     (iz)w * (iz)sizeof(u16));
+                     gpu->vram + (iz)(sy + y) * GPU_VRAM_WIDTH + sx, (iz)w * (iz)sizeof(u16));
         }
         return;
     }

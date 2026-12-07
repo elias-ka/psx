@@ -498,33 +498,37 @@ int main(int argc, char** argv) {
         .arena = arena,
         .options = options,
         .saved_options = saved_options,
-        .launch_host = {
-            .pad_input = app_pad_input,
-        },
-        .host = {
-            .should_continue = app_should_continue,
-            .stop_on_frame = true,
-            .now_ns = app_now_ns,
-            .pace = app_pace,
-            .audio_wanted = app_audio_wanted,
-            .after_field = app_after_field,
-        },
+        .launch_host =
+            {
+                .pad_input = app_pad_input,
+            },
+        .host =
+            {
+                .should_continue = app_should_continue,
+                .stop_on_frame = true,
+                .now_ns = app_now_ns,
+                .pace = app_pace,
+                .audio_wanted = app_audio_wanted,
+                .after_field = app_after_field,
+            },
         .state = AppState::Launcher,
-        .media = {
-            .bios = str_clone(arena, options.bios),
-            .disc = str_clone(arena, options.cd),
-            .exe = str_clone(arena, options.exe),
-            .status = warnings,
-        },
+        .media =
+            {
+                .bios = str_clone(arena, options.bios),
+                .disc = str_clone(arena, options.cd),
+                .exe = str_clone(arena, options.exe),
+                .status = warnings,
+            },
         .recent = recent,
         .settings_path = settings_path,
-        .dialogs = {
-            {&app, MediaKind::Bios},
-            {&app, MediaKind::Disc},
-            {&app, MediaKind::Executable},
-            {&app, MediaKind::Card0},
-            {&app, MediaKind::Card1},
-        },
+        .dialogs =
+            {
+                {&app, MediaKind::Bios},
+                {&app, MediaKind::Disc},
+                {&app, MediaKind::Executable},
+                {&app, MediaKind::Card0},
+                {&app, MediaKind::Card1},
+            },
         .audio_stats = options.audio_stats,
     };
 

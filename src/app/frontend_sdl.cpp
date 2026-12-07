@@ -343,17 +343,15 @@ static void frontend_audio_open(Frontend* frontend, SpuAudioSink* sink) {
         remaining -= chunk;
     }
     if (!SDL_ResumeAudioStreamDevice(frontend->audio)) {
-        LOG_ERROR(Shell, "SDL_ResumeAudioStreamDevice failed: {}",
-                  SDL_GetError());
+        LOG_ERROR(Shell, "SDL_ResumeAudioStreamDevice failed: {}", SDL_GetError());
         SDL_DestroyAudioStream(frontend->audio);
         frontend->audio = nullptr;
         return;
     }
     frontend->audio_driver = SDL_GetCurrentAudioDriver();
     SDL_AudioSpec device_spec{};
-    frontend->audio_device_rate = SDL_GetAudioStreamFormat(frontend->audio, nullptr, &device_spec)
-                                      ? device_spec.freq
-                                      : 0;
+    frontend->audio_device_rate =
+        SDL_GetAudioStreamFormat(frontend->audio, nullptr, &device_spec) ? device_spec.freq : 0;
 
     frontend->sink = sink;
     sink->push = frontend_audio_push;
@@ -423,14 +421,12 @@ static bool frontend_ui_init(Frontend* frontend) {
     }
     ui_load_fonts(frontend->arena, ui_scale);
     if (!ImGui_ImplSDL3_InitForSDLRenderer(frontend->window, frontend->renderer)) {
-        LOG_ERROR(Shell, "ImGui_ImplSDL3_InitForSDLRenderer failed: {}",
-                  SDL_GetError());
+        LOG_ERROR(Shell, "ImGui_ImplSDL3_InitForSDLRenderer failed: {}", SDL_GetError());
         ImGui::DestroyContext();
         return false;
     }
     if (!ImGui_ImplSDLRenderer3_Init(frontend->renderer)) {
-        LOG_ERROR(Shell, "ImGui_ImplSDLRenderer3_Init failed: {}",
-                  SDL_GetError());
+        LOG_ERROR(Shell, "ImGui_ImplSDLRenderer3_Init failed: {}", SDL_GetError());
         ImGui_ImplSDL3_Shutdown();
         ImGui::DestroyContext();
         return false;
@@ -504,8 +500,7 @@ Frontend* frontend_create(Arena* arena, u32 scale, Str title, SpuAudioSink* sink
     if (!SDL_CreateWindowAndRenderer(window_title_c, (int)(frontend->output_width * scale),
                                      (int)(frontend->output_height * scale), SDL_WINDOW_RESIZABLE,
                                      &frontend->window, &frontend->renderer)) {
-        LOG_ERROR(Shell, "SDL_CreateWindowAndRenderer failed: {}",
-                  SDL_GetError());
+        LOG_ERROR(Shell, "SDL_CreateWindowAndRenderer failed: {}", SDL_GetError());
         return nullptr;
     }
     (void)SDL_SetRenderVSync(frontend->renderer, 1);
@@ -516,8 +511,7 @@ Frontend* frontend_create(Arena* arena, u32 scale, Str title, SpuAudioSink* sink
     if (!SDL_SetRenderLogicalPresentation(frontend->renderer, (int)frontend->output_width,
                                           (int)frontend->output_height,
                                           SDL_LOGICAL_PRESENTATION_INTEGER_SCALE)) {
-        LOG_ERROR(Shell, "SDL_SetRenderLogicalPresentation failed: {}",
-                  SDL_GetError());
+        LOG_ERROR(Shell, "SDL_SetRenderLogicalPresentation failed: {}", SDL_GetError());
         return nullptr;
     }
     // Below one whole multiple there is no integer factor, so the window floor
