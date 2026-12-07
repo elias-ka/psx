@@ -243,10 +243,7 @@ static inline bool pixel_covered(RasterVertexEx const* v, s32 x, s32 y) {
         return false;
     }
     s32 e2 = edge_function(v[2], v[0], x, y);
-    if (e2 < 0 || (e2 == 0 && !edge_is_top_left(v[2], v[0]))) {
-        return false;
-    }
-    return true;
+    return e2 >= 0 && (e2 != 0 || edge_is_top_left(v[2], v[0]));
 }
 
 static s32 gradient_x(s32 a0, s32 a1, s32 a2, RasterVertexEx const* v, s32 denom) {
@@ -825,7 +822,7 @@ void raster_draw_line(u16* vram, RasterState const* state, s32 x0, s32 y0, s32 x
                 b = (s32)clamp_u8(b + DITHER[d]);
             }
             u16* dst = vram + (iz)y0 * RASTER_WIDTH + x0;
-            if (!(state->mask_check != 0 && (dst[0] & 0x8000) != 0)) {
+            if (state->mask_check == 0 || (dst[0] & 0x8000) == 0) {
                 u16 color = (u16)(((u32)r >> 3) | (((u32)g >> 3) << 5) | (((u32)b >> 3) << 10));
                 if (semi) {
                     color = blend_semi(dst[0], color, semi_mode);

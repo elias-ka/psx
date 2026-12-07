@@ -5187,7 +5187,7 @@ static void test_debug_state_mirrors() {
     check(debug_state_get(state, "machine.device_cycles", &view), "machine cycles path");
     check(view.data && *(u32 const*)view.data == 99, "machine cycles value");
     check(debug_state_get(state, "machine.io_regs[96]", &view), "machine io path");
-    check(view.data && *(u8 const*)view.data == 0x5A, "machine io value");
+    check(view.data && *view.data == 0x5A, "machine io value");
 
     check(debug_state_get(state, "gpu.status", &view), "gpu status path");
     check(view.data && *(u32 const*)view.data == 0x14802000, "gpu status value");
@@ -5218,39 +5218,39 @@ static void test_debug_state_mirrors() {
     check(view.data && *(u16 const*)view.data == 0xC000, "spu control value");
 
     check(debug_state_get(state, "cdrom.bank", &view), "cdrom bank path");
-    check(view.data && *(u8 const*)view.data == 2, "cdrom bank value");
+    check(view.data && *view.data == 2, "cdrom bank value");
     check(debug_state_get(state, "cdrom.pending[0].cause", &view), "cdrom pending path");
-    check(view.data && *(u8 const*)view.data == 5, "cdrom pending value");
+    check(view.data && *view.data == 5, "cdrom pending value");
     check(debug_state_get(state, "cdrom.param[3]", &view), "cdrom param path");
-    check(view.data && *(u8 const*)view.data == 0x77, "cdrom param value");
+    check(view.data && *view.data == 0x77, "cdrom param value");
 
     check(debug_state_get(state, "mdec.quant_y[5]", &view), "mdec quant path");
     check(view.data && *(u16 const*)view.data == 0x4321, "mdec quant value");
     check(debug_state_get(state, "mdec.depth", &view), "mdec depth path");
-    check(view.data && *(u8 const*)view.data == 2, "mdec depth value");
+    check(view.data && *view.data == 2, "mdec depth value");
 
     check(debug_state_get(state, "sio0.mode", &view), "sio0 mode path");
     check(view.data && *(u16 const*)view.data == 0x1234, "sio0 mode value");
     check(debug_state_get(state, "sio0.port[0].pad.buttons", &view), "pad path");
     check(view.data && *(u16 const*)view.data == 0xFFFE, "pad value");
     check(debug_state_get(state, "sio0.port[0].card.flag", &view), "card flag path");
-    check(view.data && *(u8 const*)view.data == 0x08, "card flag value");
+    check(view.data && *view.data == 0x08, "card flag value");
     check(debug_state_get(state, "sio0.port[0].card.buffer[3]", &view), "card buffer path");
-    check(view.data && *(u8 const*)view.data == 0x5A, "card buffer value");
+    check(view.data && *view.data == 0x5A, "card buffer value");
 
     check(debug_state_get(state, "disc.track_count", &view), "disc track count path");
     check(view.data && *(iz const*)view.data == 2, "disc track count value");
     check(debug_state_get(state, "disc.tracks[1].start_lba", &view), "disc track path");
     check(view.data && *(u32 const*)view.data == 0x1234, "disc track value");
     check(debug_state_get(state, "disc.tracks[1].mode", &view), "disc mode path");
-    check(view.data && *(u8 const*)view.data == (u8)DiscTrackMode::Mode2, "disc mode value");
+    check(view.data && *view.data == (u8)DiscTrackMode::Mode2, "disc mode value");
     check(debug_state_get(state, "disc.title[0]", &view), "disc title path");
     check(view.data && *(char const*)view.data == 'X', "disc title value");
 
     check(debug_state_get(state, "gte.v[1].x", &view), "gte vertex path");
     check(view.data && *(s16 const*)view.data == 0x1234, "gte vertex value");
     check(debug_state_get(state, "gte.rgb[2].c[1]", &view), "gte rgb path");
-    check(view.data && *(u8 const*)view.data == 0xAB, "gte rgb value");
+    check(view.data && *view.data == 0xAB, "gte rgb value");
     check(debug_state_get(state, "gte.flag", &view), "gte flag path");
     check(view.data && *(u32 const*)view.data == 0x40000000, "gte flag value");
 
@@ -5661,7 +5661,7 @@ static void test_debug_state_passive() {
     check(debug_state_get(state, "cdrom.data_pos", &view), "cdrom data pos path");
     check(view.data && *(u16 const*)view.data == 7, "cdrom data pos value");
     check(debug_state_get(state, "cdrom.cause", &view), "cdrom cause path");
-    check(view.data && *(u8 const*)view.data == 5, "cdrom cause value");
+    check(view.data && *view.data == 5, "cdrom cause value");
 
     check(machine->spu.fifo_count == 3, "spu fifo count unchanged");
     check(machine->spu.fifo[0] == 0x1111, "spu fifo unchanged");

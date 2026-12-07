@@ -151,7 +151,7 @@ bool guest_window_map(GuestWindow* window, iz backing_offset, u32 guest_offset, 
         window->view_count >= GUEST_WINDOW_MAX_VIEWS) {
         return false;
     }
-    iz page = (iz)os_page_size();
+    iz page = os_page_size();
     if ((backing_offset % page) != 0 || (guest_offset % page) != 0 || (size % page) != 0) {
         return false;
     }
@@ -180,7 +180,7 @@ bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size,
     if (!window || !window->base) {
         return false;
     }
-    iz page = (iz)os_page_size();
+    iz page = os_page_size();
     if ((guest_offset % page) != 0 || (size % page) != 0) {
         return false;
     }

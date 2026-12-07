@@ -397,7 +397,7 @@ static void gte_mvmva(Gte* gte) {
         // Hardware quirk: the reserved matrix is built from RGBC/IR0/RT.
         mx[0] = (s16) - ((s32)gte->rgbc.c[0] << 4);
         mx[1] = (s16)((s32)gte->rgbc.c[0] << 4);
-        mx[2] = (s16)gte->ir[0];
+        mx[2] = gte->ir[0];
         mx[3] = matrix_element(gte->rt, 2);
         mx[4] = matrix_element(gte->rt, 2);
         mx[5] = matrix_element(gte->rt, 2);

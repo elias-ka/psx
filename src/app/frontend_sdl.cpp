@@ -352,7 +352,7 @@ static void frontend_audio_open(Frontend* frontend, SpuAudioSink* sink) {
     frontend->audio_driver = SDL_GetCurrentAudioDriver();
     SDL_AudioSpec device_spec{};
     frontend->audio_device_rate = SDL_GetAudioStreamFormat(frontend->audio, nullptr, &device_spec)
-                                      ? (int)device_spec.freq
+                                      ? device_spec.freq
                                       : 0;
 
     frontend->sink = sink;

@@ -851,7 +851,7 @@ static void line_word(Gpu* gpu, u32 word) {
     s32 x = sign_extend_11(word & 0xFFFF);
     s32 y = sign_extend_11(word >> 16);
     if (gpu->line_has_prev) {
-        u32 segment[2] = {((u32)gpu->line_prev_y << 16) | (gpu->line_prev_x & 0xFFFF),
+        u32 segment[2] = {(gpu->line_prev_y << 16) | (gpu->line_prev_x & 0xFFFF),
                           (word & 0xFFFF0000u) | (word & 0xFFFFu)};
         trace_command(gpu, gpu->line_gouraud ? 0x50 : 0x40, segment, 2);
         draw_line_segment(gpu, (s32)gpu->line_prev_x, (s32)gpu->line_prev_y, x, y,

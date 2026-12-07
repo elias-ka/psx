@@ -160,7 +160,7 @@ static void appendf(char* out, iz cap, u32* len, char const* format, ...) {
     }
     va_list args;
     va_start(args, format);
-    int written = std::vsnprintf(out + *len, (size_t)((iz)cap - *len), format, args);
+    int written = std::vsnprintf(out + *len, (size_t)(cap - *len), format, args);
     va_end(args);
     if (written > 0) {
         *len += (u32)written;
@@ -2369,7 +2369,7 @@ static bool agent_should_step(DebugServer* server) {
         return false;
     }
     Breakpoint* bp = breakpoint_find_entry(server, server->machine->cpu.pc);
-    if (bp && !(server->skip_valid && server->skip_pc == server->machine->cpu.pc)) {
+    if (bp && (!server->skip_valid || server->skip_pc != server->machine->cpu.pc)) {
         bp->hits++;
         server->skip_valid = true;
         server->skip_pc = server->machine->cpu.pc;

@@ -955,10 +955,7 @@ static bool run_transfers() {
     gpu_write(gpu, 4, 0x04000000u, 4); // back to off
 
     std::println("transfer gpustat: {}", stat_ok ? "ok" : "FAIL");
-    if (!stat_ok) {
-        return false;
-    }
-    return true;
+    return stat_ok;
 }
 
 // Synthetic rasterizer workload. It measures the span writers directly so a
