@@ -389,8 +389,7 @@ static void draw_about(Ui* ui) {
     ImGui::Spacing();
     ImGui::SeparatorText("Media");
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 320.0f);
-    ImGui::TextUnformatted(
-        "Drop a disc image, a BIOS, or a PS-EXE onto the window, or pick one from the PSX menu.");
+    ImGui::TextUnformatted("Disc, BIOS and PS-EXE files can be dropped onto the window");
     ImGui::PopTextWrapPos();
 
     ImGui::Spacing();
@@ -464,8 +463,6 @@ static void draw_launcher(Ui* ui, UiModel const& model, UiCommand* command) {
     }
 
     ImGui::TextUnformatted("psx");
-    ImGui::Spacing();
-    ImGui::TextUnformatted("Choose media, then boot.");
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
@@ -612,7 +609,7 @@ void ui_frame(Ui* ui, UiModel const& model, UiCommand* command) {
             }
             if (ImGui::BeginMenu("Emulation")) {
                 if (locked) {
-                    ImGui::MenuItem("Applies at the next boot", nullptr, false, false);
+                    ImGui::MenuItem("Applies on next boot", nullptr, false, false);
                     ImGui::Separator();
                 }
                 command->settings_changed |=
@@ -628,17 +625,17 @@ void ui_frame(Ui* ui, UiModel const& model, UiCommand* command) {
             }
             if (ImGui::BeginMenu("Memory Cards")) {
                 if (locked) {
-                    ImGui::MenuItem("Applies at the next boot", nullptr, false, false);
+                    ImGui::MenuItem("Applies on next boot", nullptr, false, false);
                     ImGui::Separator();
                 }
                 ImGui::PushID("card0");
-                text(options->card0, "card 1: (none)");
+                text(options->card0, "Card 1: (none)");
                 if (ImGui::Button("Select card 1...")) {
                     command->open_card0 = true;
                 }
                 ImGui::PopID();
                 ImGui::PushID("card1");
-                text(options->card1, "card 2: (none)");
+                text(options->card1, "Card 2: (none)");
                 if (ImGui::Button("Select card 2...")) {
                     command->open_card1 = true;
                 }

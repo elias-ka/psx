@@ -146,12 +146,12 @@ static bool app_boot(App* app) {
     options.exe = app->media.exe;
 
     if (options.bios.len == 0) {
-        app_status(app, "a BIOS image is required");
+        app_status(app, "no BIOS image selected");
         app->state = AppState::Launcher;
         return false;
     }
     if (options.cd.len == 0 && options.exe.len == 0) {
-        app_status(app, "choose a disc image or a PS-EXE");
+        app_status(app, "no disc or PS-EXE selected");
         app->state = AppState::Launcher;
         return false;
     }
