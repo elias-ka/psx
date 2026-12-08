@@ -424,6 +424,15 @@ bool cdrom_irq_level(Cdrom const* cdrom) {
 
 u32 cdrom_read_word(Cdrom* cdrom) {
     DCHECK(cdrom);
+    if (cdrom->data_request && cdrom->data_pos + 4 <= cdrom->data_len) {
+        u32 value;
+        mem_copy(&value, cdrom->data + cdrom->data_pos, (iz)sizeof(value));
+        cdrom->data_pos += 4;
+        if (cdrom->data_pos >= cdrom->data_len) {
+            cdrom->data_request = false;
+        }
+        return value;
+    }
     u32 value = 0;
     for (u32 i = 0; i < 4; i++) {
         value |= (u32)cdrom_read_data(cdrom) << (i * 8);
@@ -1270,6 +1279,17 @@ static void cdrom_trace_command(u8 command, u8 const* params, u8 count) {
 void cdrom_step(Cdrom* cdrom, u32 cycles) {
     DCHECK(cdrom);
     if (!cdrom->disc.present) {
+        return;
+    }
+
+    // Nothing timed is pending and no response can become visible: the timers
+    // are all expired, no seek or sector delivery is in flight, and either a
+    // cause is already visible (queued responses and commands wait for software
+    // to clear it) or the queues are empty and no command is executing.
+    if (cdrom->command_timer == 0 && cdrom->promote_timer == 0 && cdrom->interrupt_spacing == 0 &&
+        !cdrom->seeking && !cdrom->reading &&
+        (cdrom->cause != CDROM_CAUSE_NONE ||
+         (cdrom->pending_count == 0 && cdrom->drive_pending_count == 0 && !cdrom->busy))) {
         return;
     }
 

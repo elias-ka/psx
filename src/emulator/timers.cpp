@@ -80,6 +80,25 @@ u32 timers_read(Timers* timers, u32 offset, u32 width) {
         width = 4;
     }
 
+    // The common 16-bit register read needs no block assembly.
+    if (width == 2) {
+        switch (reg) {
+        case 0:
+            return channel->counter;
+        case 4: {
+            u16 mode = mode_value(channel);
+            // Reading the mode register clears the compare/overflow flags.
+            channel->equf = false;
+            channel->ovff = false;
+            return mode;
+        }
+        case 8:
+            return channel->target;
+        default:
+            break;
+        }
+    }
+
     u8 block[TIMERS_STRIDE] = {};
     u16 count = channel->counter;
     u16 mode = mode_value(channel);

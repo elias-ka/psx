@@ -779,10 +779,12 @@ u32 machine_step(Machine* machine) {
     u64 t4 = profile ? machine_profile_now_ns() : 0;
 
     sync_gpu_irq(machine);
-    if (sio0_step(&machine->sio0, cycles)) {
+    // SIO steps are no-ops when no request is pending or maturing.
+    if ((machine->sio0.irq || machine->sio0.irq_wait_cycles != 0) &&
+        sio0_step(&machine->sio0, cycles)) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CONTROLLER);
     }
-    if (sio1_step(&machine->sio1, cycles)) {
+    if (machine->sio1.irq && sio1_step(&machine->sio1, cycles)) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_SIO);
     }
     dma_tick(machine, cycles);
@@ -864,15 +866,16 @@ static void machine_service_slow(Machine* machine) {
     u64 t0 = profile ? machine_profile_now_ns() : 0;
     raise_timer_interrupts(machine, delta, hblank_ticks, vblank_ticks);
     u64 t1 = profile ? machine_profile_now_ns() : 0;
-    if (sio0_step(&machine->sio0, delta)) {
+    // SIO steps are no-ops when no request is pending or maturing.
+    if ((machine->sio0.irq || machine->sio0.irq_wait_cycles != 0) &&
+        sio0_step(&machine->sio0, delta)) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CONTROLLER);
     }
-    if (sio1_step(&machine->sio1, delta)) {
+    if (machine->sio1.irq && sio1_step(&machine->sio1, delta)) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_SIO);
     }
     u64 t2 = profile ? machine_profile_now_ns() : 0;
     cdrom_step(&machine->cdrom, delta);
-    sync_cdrom_irq(machine);
     if (profile) {
         u64 t4 = machine_profile_now_ns();
         profile->slow_timer_ns += t1 - t0;
@@ -895,7 +898,6 @@ static void machine_service_spu(Machine* machine) {
     u64 now = machine->cpu.cycles_total;
     spu_step(&machine->spu, (u32)(now - machine->spu_last_cycle));
     machine->spu_last_cycle = now;
-    sync_spu_irq(machine);
 }
 
 static void machine_service_immediate(Machine* machine) {
