@@ -393,11 +393,18 @@ static u16 blend_semi(u16 back, u16 front, u32 mode) {
     return (u16)(r | (g << 5) | (b << 10));
 }
 
-static void write_span_untextured(SpanParams const& p) {
+template <int FlatMode, int DitherMode, int SemiMode>
+static void write_span_untextured_t(SpanParams const& p) {
+    // Mode parameters follow write_span_textured_t: -1 keeps the runtime
+    // flag, 0 forces it off, 1 forces it on. SemiMode 1-4 selects the blend
+    // mode directly (SemiMode-1) so the per-pixel blend switch compiles away.
+    bool flat = FlatMode >= 0 ? (FlatMode != 0) : p.flat;
+    bool dither = DitherMode >= 0 ? (DitherMode != 0) : p.dither;
+    bool semi = SemiMode >= 0 ? (SemiMode != 0) : p.semi;
     // The common case carries no dither, blend, mask, or tag. Split it out so
     // the inner loop is a plain store walk instead of four per-pixel branches.
-    if (!p.dither && !p.semi && !p.mask_check && !p.mask_set && !p.tag_dst) {
-        if (p.flat) {
+    if (!dither && !semi && !p.mask_check && !p.mask_set && !p.tag_dst) {
+        if (flat) {
             u16 color = (u16)(((u32)p.r >> 3) | (((u32)p.g >> 3) << 5) | (((u32)p.b >> 3) << 10));
             s32 i = 0;
 #if defined(_M_X64) || defined(__SSE2__)
@@ -437,11 +444,11 @@ static void write_span_untextured(SpanParams const& p) {
     s32 g = p.g;
     s32 b = p.b;
     for (s32 i = 0; i < p.count; i++) {
-        u32 cr = p.flat ? (u32)r : clamp_u8(r >> 8);
-        u32 cg = p.flat ? (u32)g : clamp_u8(g >> 8);
-        u32 cb = p.flat ? (u32)b : clamp_u8(b >> 8);
+        u32 cr = flat ? (u32)r : clamp_u8(r >> 8);
+        u32 cg = flat ? (u32)g : clamp_u8(g >> 8);
+        u32 cb = flat ? (u32)b : clamp_u8(b >> 8);
 
-        if (p.dither) {
+        if (dither) {
             iz d = (iz)((p.y & 3) * 4 + ((p.x + (u32)i) & 3));
             cr = clamp_u8((s32)cr + DITHER[d]);
             cg = clamp_u8((s32)cg + DITHER[d]);
@@ -450,7 +457,14 @@ static void write_span_untextured(SpanParams const& p) {
 
         u16 front = (u16)((cr >> 3) | ((cg >> 3) << 5) | ((cb >> 3) << 10));
         u16 back = p.dst[i];
-        u16 out = p.semi ? blend_semi(back, front, p.semi_mode) : front;
+        u16 out;
+        if constexpr (SemiMode > 0) {
+            out = blend_semi(back, front, (u32)(SemiMode - 1));
+        } else if constexpr (SemiMode == 0) {
+            out = front;
+        } else {
+            out = semi ? blend_semi(back, front, p.semi_mode) : front;
+        }
         if (p.mask_check) {
             out = (back & 0x8000) ? back : out;
         }
@@ -466,6 +480,42 @@ static void write_span_untextured(SpanParams const& p) {
         g += p.dg;
         b += p.db;
     }
+}
+
+static void write_span_untextured(SpanParams const& p) {
+    if (!p.mask_check && !p.mask_set && !p.tag_dst) {
+        int semi = p.semi ? (int)(p.semi_mode & 3u) + 1 : 0;
+#define WRITE_UNTEXTURED(FlatMode, DitherMode)                                                     \
+    switch (semi) {                                                                                \
+    case 0:                                                                                        \
+        write_span_untextured_t<FlatMode, DitherMode, 0>(p);                                       \
+        break;                                                                                     \
+    case 1:                                                                                        \
+        write_span_untextured_t<FlatMode, DitherMode, 1>(p);                                       \
+        break;                                                                                     \
+    case 2:                                                                                        \
+        write_span_untextured_t<FlatMode, DitherMode, 2>(p);                                       \
+        break;                                                                                     \
+    case 3:                                                                                        \
+        write_span_untextured_t<FlatMode, DitherMode, 3>(p);                                       \
+        break;                                                                                     \
+    default:                                                                                       \
+        write_span_untextured_t<FlatMode, DitherMode, 4>(p);                                       \
+        break;                                                                                     \
+    }
+        if (p.flat && p.dither) {
+            WRITE_UNTEXTURED(1, 1)
+        } else if (p.flat) {
+            WRITE_UNTEXTURED(1, 0)
+        } else if (p.dither) {
+            WRITE_UNTEXTURED(0, 1)
+        } else {
+            WRITE_UNTEXTURED(0, 0)
+        }
+#undef WRITE_UNTEXTURED
+        return;
+    }
+    write_span_untextured_t<-1, -1, -1>(p);
 }
 
 template <u32 Depth, bool Plain, bool Flat, bool Window, int RawMode = -1, int SemiMode = -1,
