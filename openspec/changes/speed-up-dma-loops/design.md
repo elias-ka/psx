@@ -53,6 +53,25 @@ share not regressed, (c) `ctest -R psx` + GPU/DMA test ROMs pass,
 - Loop unswitching hints/`[[likely]]` on direction: unpredictable-layout
   fix for a value that is loop-invariant; template makes it structural.
 
+## Measured Result — NOT LANDED (D2 stop-gate)
+
+Crash Bandicoot (USA), `--path game --profile`, JIT on:
+
+| Workload | dma share | Context |
+| --- | ---: | --- |
+| Title/attract, 3,000 fields | 0.0% (0 ms) | cpu 75.7%, spu 13.0%, sync 6.0% |
+| Gameplay (scripted presses), 6,000 fields | 0.0% (0 ms) | cpu 82.9%, spu 8.6%; 35,333 JIT compiles confirms gameplay reached |
+
+`dma_ns` wraps `machine_service_dma` in the scheduled loop
+(`machine.cpp` ~937-943), so the attribution is valid in this mode: the
+DMA block loops together cost under 0.1% of wall time in both workloads.
+Removing one predictable branch per word from loops at that share cannot
+produce a measurable frame gain, and no DMA-loop micro-bench exists to
+claim a loop-local win against (the transfers bench drives GP0 directly,
+not `dma_run_*`). Per D2 the change stops here; the template
+specialization remains available if a future workload (e.g. FMV-heavy
+or DMA-bound homebrew) shows a material DMA share.
+
 ## Risks / Trade-offs
 
 - [Dead-path removal changes a subtle per-word side effect] -> bodies
