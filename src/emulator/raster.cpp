@@ -325,10 +325,10 @@ static bool setup_triangle(RasterState const* state, RasterPrim const* prim, iz 
         tri->gu_dy = texture_gradient(u_ny, tri->denom);
         tri->gv_dx = texture_gradient(v_nx, tri->denom);
         tri->gv_dy = texture_gradient(v_ny, tri->denom);
-        tri->gu_origin = plane_value_exact(v[0].u, u_nx, u_ny, tri->denom, tri->x_min,
-                                            tri->y_min, v[0].x, v[0].y);
-        tri->gv_origin = plane_value_exact(v[0].v, v_nx, v_ny, tri->denom, tri->x_min,
-                                            tri->y_min, v[0].x, v[0].y);
+        tri->gu_origin = plane_value_exact(v[0].u, u_nx, u_ny, tri->denom, tri->x_min, tri->y_min,
+                                           v[0].x, v[0].y);
+        tri->gv_origin = plane_value_exact(v[0].v, v_nx, v_ny, tri->denom, tri->x_min, tri->y_min,
+                                           v[0].x, v[0].y);
     }
     return true;
 }

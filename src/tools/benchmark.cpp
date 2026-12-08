@@ -1060,8 +1060,7 @@ static bool run_raster() {
         f64 seconds = (f64)(machine_profile_now_ns() - start) / 1'000'000'000.0;
         f64 pixels = (f64)item.iterations * (f64)item.tri_pixels;
         std::println("raster {:>14}: {:.3f} s  {:.1f} Mtris/s  {:.1f} Mpx/s", item.name, seconds,
-                     (f64)item.iterations / seconds / 1'000'000.0,
-                     pixels / seconds / 1'000'000.0);
+                     (f64)item.iterations / seconds / 1'000'000.0, pixels / seconds / 1'000'000.0);
     }
 
     RasterPrim fill{};
