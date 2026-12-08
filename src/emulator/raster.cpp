@@ -282,6 +282,7 @@ static s64 plane_value_exact(s32 base, s64 num_x, s64 num_y, s32 denom, s32 x, s
     return (whole * 65536) / denom;
 }
 
+template <bool Textured, bool Gouraud>
 static bool setup_triangle(RasterState const* state, RasterPrim const* prim, iz i0, iz i1, iz i2,
                            Triangle* tri) {
     RasterVertex const* src[3] = {&prim->verts[i0], &prim->verts[i1], &prim->verts[i2]};
@@ -301,27 +302,34 @@ static bool setup_triangle(RasterState const* state, RasterPrim const* prim, iz 
         return false;
     }
 
-    tri->gr_dx = gradient_x(v[0].r, v[1].r, v[2].r, v, tri->denom);
-    tri->gg_dx = gradient_x(v[0].g, v[1].g, v[2].g, v, tri->denom);
-    tri->gb_dx = gradient_x(v[0].b, v[1].b, v[2].b, v, tri->denom);
-    tri->gr_dy = gradient_y(v[0].r, v[1].r, v[2].r, v, tri->denom);
-    tri->gg_dy = gradient_y(v[0].g, v[1].g, v[2].g, v, tri->denom);
-    tri->gb_dy = gradient_y(v[0].b, v[1].b, v[2].b, v, tri->denom);
+    // Color gradients are only consumed by Gouraud triangles and texture
+    // gradients only by textured ones; the policy is fixed per primitive, so
+    // skip the divisions the primitive will never read.
+    if constexpr (Gouraud) {
+        tri->gr_dx = gradient_x(v[0].r, v[1].r, v[2].r, v, tri->denom);
+        tri->gg_dx = gradient_x(v[0].g, v[1].g, v[2].g, v, tri->denom);
+        tri->gb_dx = gradient_x(v[0].b, v[1].b, v[2].b, v, tri->denom);
+        tri->gr_dy = gradient_y(v[0].r, v[1].r, v[2].r, v, tri->denom);
+        tri->gg_dy = gradient_y(v[0].g, v[1].g, v[2].g, v, tri->denom);
+        tri->gb_dy = gradient_y(v[0].b, v[1].b, v[2].b, v, tri->denom);
+    }
 
     tri->x_min = min_s32(v[0].x, min_s32(v[1].x, v[2].x));
     tri->y_min = min_s32(v[0].y, min_s32(v[1].y, v[2].y));
-    s64 u_nx = plane_numerator_x(v[0].u, v[1].u, v[2].u, v);
-    s64 u_ny = plane_numerator_y(v[0].u, v[1].u, v[2].u, v);
-    s64 v_nx = plane_numerator_x(v[0].v, v[1].v, v[2].v, v);
-    s64 v_ny = plane_numerator_y(v[0].v, v[1].v, v[2].v, v);
-    tri->gu_dx = texture_gradient(u_nx, tri->denom);
-    tri->gu_dy = texture_gradient(u_ny, tri->denom);
-    tri->gv_dx = texture_gradient(v_nx, tri->denom);
-    tri->gv_dy = texture_gradient(v_ny, tri->denom);
-    tri->gu_origin =
-        plane_value_exact(v[0].u, u_nx, u_ny, tri->denom, tri->x_min, tri->y_min, v[0].x, v[0].y);
-    tri->gv_origin =
-        plane_value_exact(v[0].v, v_nx, v_ny, tri->denom, tri->x_min, tri->y_min, v[0].x, v[0].y);
+    if constexpr (Textured) {
+        s64 u_nx = plane_numerator_x(v[0].u, v[1].u, v[2].u, v);
+        s64 u_ny = plane_numerator_y(v[0].u, v[1].u, v[2].u, v);
+        s64 v_nx = plane_numerator_x(v[0].v, v[1].v, v[2].v, v);
+        s64 v_ny = plane_numerator_y(v[0].v, v[1].v, v[2].v, v);
+        tri->gu_dx = texture_gradient(u_nx, tri->denom);
+        tri->gu_dy = texture_gradient(u_ny, tri->denom);
+        tri->gv_dx = texture_gradient(v_nx, tri->denom);
+        tri->gv_dy = texture_gradient(v_ny, tri->denom);
+        tri->gu_origin = plane_value_exact(v[0].u, u_nx, u_ny, tri->denom, tri->x_min,
+                                            tri->y_min, v[0].x, v[0].y);
+        tri->gv_origin = plane_value_exact(v[0].v, v_nx, v_ny, tri->denom, tri->x_min,
+                                            tri->y_min, v[0].x, v[0].y);
+    }
     return true;
 }
 
@@ -646,15 +654,16 @@ static void write_span_textured(SpanParams const& p) {
 
 // Emits one clipped scanline. `p` carries the primitive-wide flags and texture;
 // this fills in the interpolation start point for the span.
+template <bool Textured, bool Gouraud>
 static void draw_span(SpanParams p, Triangle const& tri, u16* dst, u16* tag_dst, s32 left, s32 y,
-                      s32 count, bool textured, bool gouraud) {
+                      s32 count) {
     p.dst = dst;
     p.tag_dst = tag_dst;
     p.count = count;
     p.x = left;
     p.y = y;
 
-    if (gouraud) {
+    if constexpr (Gouraud) {
         p.r = plane_value(tri.verts[0].r, tri.gr_dx, tri.gr_dy, left, y, tri.verts[0].x,
                           tri.verts[0].y);
         p.g = plane_value(tri.verts[0].g, tri.gg_dx, tri.gg_dy, left, y, tri.verts[0].x,
@@ -673,7 +682,7 @@ static void draw_span(SpanParams p, Triangle const& tri, u16* dst, u16* tag_dst,
         p.db = 0;
     }
 
-    if (textured) {
+    if constexpr (Textured) {
         p.u =
             span_texture_start(tri.gu_origin, tri.gu_dx, tri.gu_dy, left, y, tri.x_min, tri.y_min);
         p.v =
@@ -686,18 +695,19 @@ static void draw_span(SpanParams p, Triangle const& tri, u16* dst, u16* tag_dst,
     }
 }
 
-static void draw_triangle(u16* vram, RasterState const* state, RasterPrim const* prim, iz i0, iz i1,
-                          iz i2) {
+template <bool Textured, bool Gouraud>
+static void draw_triangle_t(u16* vram, RasterState const* state, RasterPrim const* prim, iz i0,
+                            iz i1, iz i2) {
     Triangle tri{};
-    if (!setup_triangle(state, prim, i0, i1, i2, &tri)) {
+    if (!setup_triangle<Textured, Gouraud>(state, prim, i0, i1, i2, &tri)) {
         return;
     }
 
     u32 tpage = effective_tpage(state, prim);
     u32 semi_mode = (tpage >> 5) & 3;
-    bool textured = (prim->flags & PRIM_TEXTURED) != 0;
+    constexpr bool textured = Textured;
     bool raw = (prim->flags & PRIM_RAW) != 0;
-    bool gouraud = (prim->flags & PRIM_GOURAUD) != 0;
+    constexpr bool gouraud = Gouraud;
     bool dither = (tpage & (1u << 9)) != 0 && (gouraud || (textured && !raw));
     bool semi = (prim->flags & PRIM_SEMI) != 0;
     TextureInfo tex{};
@@ -760,7 +770,22 @@ static void draw_triangle(u16* vram, RasterState const* state, RasterPrim const*
 
         u16* dst = vram + (iz)y * RASTER_WIDTH + left;
         u16* tag_dst = state->tags ? state->tags + (iz)y * RASTER_WIDTH + left : nullptr;
-        draw_span(span, tri, dst, tag_dst, left, y, right - left + 1, textured, gouraud);
+        draw_span<Textured, Gouraud>(span, tri, dst, tag_dst, left, y, right - left + 1);
+    }
+}
+
+static void draw_triangle(u16* vram, RasterState const* state, RasterPrim const* prim, iz i0, iz i1,
+                          iz i2) {
+    bool textured = (prim->flags & PRIM_TEXTURED) != 0;
+    bool gouraud = (prim->flags & PRIM_GOURAUD) != 0;
+    if (textured && gouraud) {
+        draw_triangle_t<true, true>(vram, state, prim, i0, i1, i2);
+    } else if (textured) {
+        draw_triangle_t<true, false>(vram, state, prim, i0, i1, i2);
+    } else if (gouraud) {
+        draw_triangle_t<false, true>(vram, state, prim, i0, i1, i2);
+    } else {
+        draw_triangle_t<false, false>(vram, state, prim, i0, i1, i2);
     }
 }
 
