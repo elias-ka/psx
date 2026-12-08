@@ -19,7 +19,7 @@ picture fitted into it.
   than reopening off-screen.
 - **BREAKING** `scale` stops being a persistent window-size setting. It
   becomes a one-shot sizing request: `--scale N` sizes the window for that run
-  (overriding saved geometry), and the Settings > Video > Window Size menu
+  (overriding saved geometry), and the Window Size dropdown in Settings > Video
   resizes the window to N whole multiples of the current base image (0 = the
   largest multiple that fits the primary display). Selecting a size does not
   snap the window back later, and changing any other setting never resizes the
@@ -56,7 +56,7 @@ None.
   whole-number presentation gains a fractional fallback below 1x; the minimum
   window size becomes a fixed floor instead of the base image.
 - `platform/app-shell`: `psx.ini` persists window geometry; `--scale` and the
-  Window Size menu are one-shot sizing requests rather than a stored setting,
+  Window Size dropdown are one-shot sizing requests rather than a stored setting,
   and applying other settings live no longer resizes the window.
 
 ## Impact
@@ -65,10 +65,10 @@ None.
   resize/move event tracking, manual integer-fit destination rect, removal of
   logical presentation and of the base-image minimum size.
 - `src/app/main.cpp`: live settings no longer re-apply scale; window-size
-  menu commands are applied as one-shot resizes; current windowed geometry is
+  dropdown choices are applied as one-shot resizes; current windowed geometry is
   synced into the options snapshot that `psx.ini` stores.
-- `src/app/ui.{h,cpp}`: the Scale combo becomes Window Size menu items that
-  issue a resize command instead of editing a setting.
+- `src/app/ui.{h,cpp}`: the Scale combo becomes a Window Size dropdown that
+  issues a resize command instead of editing a setting.
 - `src/platform/options.{h,cpp}`, `src/platform/settings.{h,cpp}`,
   `src/core/parse.h`: window geometry fields and parsing, `psx.ini` reads for
   `window_x/y/width/height`, `--scale` records that it was given explicitly,

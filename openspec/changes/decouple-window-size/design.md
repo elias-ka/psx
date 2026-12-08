@@ -105,8 +105,9 @@ constant 320x240 via `SDL_SetWindowMinimumSize`, set once, never updated.
   `scale_set`. `--scale` parsing sets `scale_set`; `psx.ini` `scale=` does
   not, so saved geometry outranks a stored scale but not the command line.
 - `app_apply_live_settings` no longer calls `frontend_set_scale`.
-- The Settings > Video scale combo becomes a Window Size submenu whose items
-  set a new `UiCommand::window_scale_request` (0 = fit, 1..8). Applying
+- The Settings > Video scale combo becomes a Window Size dropdown (like the
+  Region row, but display-only state seeded from the startup scale) whose
+  selection sets a new `UiCommand::window_scale_request` (0 = fit, 1..8). Applying
   commands calls `frontend_set_scale` once for that request.
   `frontend_set_scale` itself is unchanged in behavior (resize to N times the
   *current* base image, reduced to fit the primary usable bounds) and shares

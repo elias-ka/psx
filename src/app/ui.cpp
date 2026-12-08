@@ -4,6 +4,7 @@
 
 struct Ui {
     bool about_open;
+    int window_size_current = -1; // last Window Size dropdown choice, display-only state
 };
 
 static ImFont* ui_try_fonts(char const* const* paths, iz count, f32 size) {
@@ -333,6 +334,18 @@ static bool fastmem_item(FastmemMode* mode, bool locked) {
     return changed;
 }
 
+// The Window Size dropdown, shaped like the Region/JIT rows below it in the
+// menus. Unlike those it edits no setting: `current` is display-only state
+// (seeded from the startup scale) and a change writes the one-shot resize
+// request instead.
+static void window_size_item(int* current, s32* request) {
+    static char const* const items[] = {"Fit desktop", "1x", "2x", "3x", "4x",
+                                        "5x",          "6x", "7x", "8x"};
+    if (combo_row("Window Size", current, items, 9, false)) {
+        *request = *current;
+    }
+}
+
 static void about_key_row(char const* action, char const* keys) {
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
@@ -463,6 +476,11 @@ void ui_frame(Ui* ui, UiModel const& model, UiCommand* command) {
     Options* options = model.options;
     bool locked = model.settings_locked;
 
+    if (ui->window_size_current < 0) {
+        int initial = options ? (int)options->scale : 2;
+        ui->window_size_current = initial < 0 ? 0 : (initial > 8 ? 8 : initial);
+    }
+
     if (ImGui::BeginMainMenuBar()) {
         // The bar's labels use the semibold face. The push lives in the menu
         // bar window, so it is popped there too.
@@ -524,22 +542,7 @@ void ui_frame(Ui* ui, UiModel const& model, UiCommand* command) {
 
         if (ImGui::BeginMenu("Settings")) {
             if (ImGui::BeginMenu("Video")) {
-                // A window size is a one-shot resize, not a stored setting:
-                // it issues a command and leaves the window where the user
-                // puts it afterwards.
-                if (ImGui::BeginMenu("Window Size")) {
-                    static char const* const items[] = {"1x", "2x", "3x", "4x",
-                                                        "5x", "6x", "7x", "8x"};
-                    if (ImGui::MenuItem("Fit desktop")) {
-                        command->window_scale_request = 0;
-                    }
-                    for (u32 index = 0; index < 8; index++) {
-                        if (ImGui::MenuItem(items[index])) {
-                            command->window_scale_request = (s32)index + 1;
-                        }
-                    }
-                    ImGui::EndMenu();
-                }
+                window_size_item(&ui->window_size_current, &command->window_scale_request);
                 command->settings_changed |= toggle_item("Fullscreen", &options->fullscreen, false);
                 command->settings_changed |=
                     toggle_item("Frame stats in title", &options->stats, false);

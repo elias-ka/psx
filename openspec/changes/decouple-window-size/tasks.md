@@ -16,7 +16,7 @@
 
 ## 3. Shell wiring
 
-- [x] 3.1 Replace the Scale combo in `src/app/ui.cpp` with a Settings > Video > Window Size submenu (Fit desktop, 1x..8x) that sets a new `UiCommand::window_scale_request` instead of editing `Options`, and remove the old scale setting row; verify the `psx` target builds.
+- [x] 3.1 Replace the Scale combo in `src/app/ui.cpp` with a Settings > Video Window Size dropdown (Fit desktop, 1x..8x) that sets a new `UiCommand::window_scale_request` instead of editing `Options`; verify the `psx` target builds.
 - [x] 3.2 In `src/app/main.cpp`, stop calling `frontend_set_scale` from `app_apply_live_settings`, apply `window_scale_request` as a one-shot resize when commands are applied, and pass the saved placement plus the explicit-scale flag into `frontend_create`; verify fullscreen/volume still apply live and a Window Size choice resizes immediately.
 - [x] 3.3 Sync the frontend's windowed geometry into `Options` and the saved-options snapshot each loop and on the exit path (marking settings dirty when it changes, excluding the `scale` field), so the coalesced save persists it; verify by resizing/moving the window, closing, and relaunching at the same geometry, and by checking a fullscreen session does not change the remembered windowed geometry.
 
