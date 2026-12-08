@@ -7,7 +7,7 @@ static const s32 SPU_ADPCM_NEG[5] = {0, 0, -52, -55, -60};
 
 // ps1_docs/spu/soundprocessingunitspu.md, 4-Point Gaussian Interpolation.
 // The table is normalized to 255/256 and must be kept literal.
-static const s16 SPU_GAUSS[512] = {
+static constexpr s16 SPU_GAUSS[512] = {
     -1,    -1,    -1,    -1,    -1,    -1,    -1,    -1,    -1,    -1,    -1,    -1,    -1,
     -1,    -1,    -1,    0,     0,     0,     0,     0,     0,     0,     1,     1,     1,
     1,     2,     2,     2,     3,     3,     3,     4,     4,     5,     5,     6,     7,
@@ -50,6 +50,21 @@ static const s16 SPU_GAUSS[512] = {
     22953, 22957, 22960, 22962, 22963,
 };
 
+// Contiguous coefficient row for one interpolation phase. The history order is
+// oldest to newest, matching the four taps above.
+struct SpuGaussTable {
+    s16 rows[256][4];
+    constexpr SpuGaussTable() : rows{} {
+        for (u32 i = 0; i < 256; i++) {
+            rows[i][0] = SPU_GAUSS[0xFFu - i];
+            rows[i][1] = SPU_GAUSS[0x1FFu - i];
+            rows[i][2] = SPU_GAUSS[0x100u + i];
+            rows[i][3] = SPU_GAUSS[i];
+        }
+    }
+};
+static constexpr SpuGaussTable SPU_GAUSS4{};
+
 static u32 voice_index(u32 offset) { return offset / SPU_VOICE_REG_SIZE; }
 
 static u32 voice_sub_offset(u32 offset) { return (offset & (SPU_VOICE_REG_SIZE - 1)) >> 1; }
@@ -58,7 +73,7 @@ static u32 voice_sub_offset(u32 offset) { return (offset & (SPU_VOICE_REG_SIZE -
 // gives the -8000h..+7FFEh range the mixer uses. ps1_docs/spu/…, VOLL.
 static s16 direct_volume(u16 value) { return (s16)(value << 1); }
 
-static s16 clamp_s16(s32 value) {
+static PSX_FORCEINLINE s16 clamp_s16(s32 value) {
     if (value > 32767) {
         return 32767;
     }
@@ -164,7 +179,7 @@ static s32 clamp_env_level(s32 level, bool decreasing) {
     return level < 0 ? 0 : level;
 }
 
-static void voice_env_tick(SpuVoice* voice) {
+static PSX_FORCEINLINE void voice_env_tick(SpuVoice* voice) {
     if (voice->env_phase == SpuEnvPhase::Off) {
         return;
     }
@@ -372,7 +387,7 @@ static void voice_end_block(SpuVoice* voice) {
     voice->block_loaded = false;
 }
 
-static s16 voice_next_sample(Spu* spu, SpuVoice* voice) {
+static PSX_FORCEINLINE s16 voice_next_sample(Spu* spu, SpuVoice* voice) {
     if (!voice->block_loaded) {
         voice_fetch_block(spu, voice);
     }
@@ -383,12 +398,13 @@ static s16 voice_next_sample(Spu* spu, SpuVoice* voice) {
     return sample;
 }
 
-static s16 gauss_interpolate(s16 const* history, u32 index) {
+static PSX_FORCEINLINE s16 gauss_interpolate(s16 const* history, u32 index) {
+    s16 const* c = SPU_GAUSS4.rows[index];
     s32 out = 0;
-    out += (SPU_GAUSS[0xFFu - index] * (s32)history[0]) >> 15;
-    out += (SPU_GAUSS[0x1FFu - index] * (s32)history[1]) >> 15;
-    out += (SPU_GAUSS[0x100u + index] * (s32)history[2]) >> 15;
-    out += (SPU_GAUSS[index] * (s32)history[3]) >> 15;
+    out += ((s32)c[0] * (s32)history[0]) >> 15;
+    out += ((s32)c[1] * (s32)history[1]) >> 15;
+    out += ((s32)c[2] * (s32)history[2]) >> 15;
+    out += ((s32)c[3] * (s32)history[3]) >> 15;
     return clamp_s16(out);
 }
 
@@ -412,7 +428,7 @@ static void voice_key_on(SpuVoice* voice) {
 
 // Advances a sweep volume by one 44.1 kHz frame. ps1_docs/spu/…, Sweep Volume
 // Mode: the step and counter follow the same rules as an ADSR phase.
-static void voice_sweep_tick(SpuSweep* sweep, s16* level) {
+static PSX_FORCEINLINE void voice_sweep_tick(SpuSweep* sweep, s16* level) {
     if (!sweep->active) {
         return;
     }
@@ -451,7 +467,7 @@ static void voice_sweep_tick(SpuSweep* sweep, s16* level) {
 
 // Advances one voice by one 44.1 kHz frame and returns its envelope-scaled
 // sample. ps1_docs/spu/soundprocessingunitspu.md, ADPCM Pitch.
-static s16 voice_tick(Spu* spu, SpuVoice* voice, u32 index, bool noise) {
+static PSX_FORCEINLINE s16 voice_tick(Spu* spu, SpuVoice* voice, u32 index, bool noise) {
     voice_env_tick(voice);
     if (!voice->playing) {
         return 0;
