@@ -13,6 +13,24 @@ parameters are -1 (runtime), 0 (off), or >=1 (forced, semi encodes the
 blend mode), instantiated only for dispatched combinations. Span state
 is stack/arena-free (a `SpanParams` by value); no lifetime changes.
 
+## Profile (task 1)
+
+Crash Bandicoot (USA), 3,000 fields, JIT on, temporary counters
+(removed after recording). Untextured totals: 70.07M px.
+
+| Combo (flat, dither, semi, mask, tag) | Spans | Pixels |
+| --- | ---: | ---: |
+| flat, -, -, -, - | 189,972 | 45,514,679 |
+| gouraud, dither, -, -, - | 1,688,694 | 17,698,750 |
+| flat, -, semi m2, -, - | 26,784 | 6,856,704 |
+
+Complex (dither or semi) is 35% of untextured pixels; no mask/tag
+untextured spans occur. The GPU test-ROM corpus (substituted before
+disc images were located) showed the same shape minus dither: semi =
+49% of its 57,023 untextured px, all blend mode 0. Both profiles clear
+the D2 gate; the dither and semi-mode-2 arms are exercised by the game
+profile.
+
 ## Goals / Non-Goals
 
 - Remove per-pixel tests for the measured-common complex untextured
@@ -55,6 +73,23 @@ manifests (semi/dither/mask cases retained on generic path).
 - Full 160-combination matrix: rejected twice in archived designs for
   code size/I-cache; follow that precedent.
 - Duplicate a second specialized pixel loop: drift risk between copies.
+
+## Measured Result
+
+Counterbalanced paired sessions (6 pairs, `psx_bench --path raster`,
+candidate `8eadacf` vs bench-only baseline `9501adc`), medians:
+
+| Case | Baseline | Candidate | Ratio |
+| --- | ---: | ---: | ---: |
+| untextured flat semi | 194.0 | 245.0 | 1.263 |
+| untextured gouraud semi | 155.0 | 171.2 | 1.105 |
+| untextured flat (plain) | 858.4 | 945.5 | 1.101 |
+| all textured/rect cases | — | — | 0.97-1.05 (noise) |
+
+Flat-semi ranges are disjoint (187.7-196.3 vs 235.3-248.2 Mpx/s). The
+1.10x floor is met on both new semi cases. Clean builds (3x each):
+baseline median 42.7 s, candidate 42.3 s (0.99x). GPU suite 19/19,
+`ctest -R psx` 20/20.
 
 ## Risks / Trade-offs
 
