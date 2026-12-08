@@ -60,6 +60,39 @@ tier ~0.2% of frame) and are not acceptance criteria.
   semantics are the cost, not only the copies.
 - Extend the JIT instead: out of scope; interpreter is the reference path.
 
+## Measured Result — NOT LANDED (below floor, reverted)
+
+Variants tried, in order (all 29/29 on PeterLemon after the mask fix
+below; JIT-off Crash 3,000 fields, counterbalanced paired medians):
+
+| Variant | Ratio vs baseline |
+| --- | ---: |
+| Handlers force-inlined in runner (sync-in + `load_bus`) | 0.71x |
+| Outlined `block_execute_mem_class` (sync-in + `load_bus`) | 0.90x |
+| Outlined, direct BlockState handlers (sync on fault only) | 1.03x |
+| Same + force-inlined outlined fn | 0.74x |
+| Same (final) + handlers force-inlined inside outlined fn | 1.029x game, 1.032x LW-ROM nocache |
+
+The old path's BlockState copies are optimized away by LTO inlining, so
+sync-based variants pay real memory traffic the baseline does not; the
+direct-handler variant avoids copies but still only reaches ~1.03x
+because the baseline execute switch was already cheap. Forcing the
+whole mem path into the runner loop regresses badly (I-cache), in both
+sync and direct forms. The documented ALU bench workload contains no
+memory ops and cannot measure this change; the LW PeterLemon ROM under
+`--path nocache` and JIT-off Crash agree at ~1.03x tier/end-to-end.
+
+Correctness note: the first implementation used a hand-computed
+BlockOp id mask that was off by one (Lb is id 50), capturing the
+unaligned ops instead; PeterLemon caught LW/SW UNKNOWN. Fixed by
+switching classification to an enum switch. Final direct-handler
+version passed PeterLemon 29/29.
+
+Decision (user-confirmed): revert. ~3% JIT-off-only does not justify
+duplicating `load_bus`/`store_bus` fault logic or the new sync contract
+in the runner. Revisit only if the block interpreter's share grows
+(e.g. JIT unavailable on a target platform).
+
 ## Risks / Trade-offs
 
 - [State-sync-on-exception bug: lost pending load or delay slot] ->
