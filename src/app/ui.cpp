@@ -205,9 +205,15 @@ static bool toggle_item(char const* label, bool* value, bool locked) {
 
     float available = ImGui::GetContentRegionAvail().x;
     float height = ImGui::GetTextLineHeight() + 6.0f;
+    float pill_width = 34.0f;
+    // Request at least the label plus the pill (and the text/pill insets), so
+    // an auto-sized popup menu widens to fit the row instead of letting the
+    // pill draw over the label. In a wider window the pill still right-aligns
+    // via `available` below.
+    float row_width = ImGui::CalcTextSize(label).x + pill_width + 24.0f;
     ImVec2 start = ImGui::GetCursorScreenPos();
     if (ImGui::Selectable("##row", false, ImGuiSelectableFlags_NoAutoClosePopups,
-                          ImVec2(0.0f, height))) {
+                          ImVec2(row_width, height))) {
         *value = !*value;
         changed = true;
     }
@@ -217,7 +223,6 @@ static bool toggle_item(char const* label, bool* value, bool locked) {
     draw->AddText(ImVec2(start.x + 6.0f, text_y),
                   ImGui::GetColorU32(locked ? ImGuiCol_TextDisabled : ImGuiCol_Text), label);
 
-    float pill_width = 34.0f;
     float pill_height = 18.0f;
     ImVec2 pill(start.x + available - pill_width - 6.0f, start.y + (height - pill_height) * 0.5f);
     draw_pill(draw, pill, pill_width, pill_height, *value, !locked);
