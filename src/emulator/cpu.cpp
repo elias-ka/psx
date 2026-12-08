@@ -1492,14 +1492,8 @@ static BLOCK_FORCEINLINE void state_branch(BlockState* state, u32 target, bool t
     }
 }
 
-static BLOCK_FORCEINLINE bool block_op_is_local(u8 id) {
-    // BlockOp ids 0..63. The mask is the local set: Nop, the register and
-    // immediate ALU ops, and the branch/jump ops handled by BlockState.
-    constexpr u64 LOCAL_LOW = 0x001FDFFFA003FEull;
-    return id < 64 && ((LOCAL_LOW >> id) & 1u) != 0;
-}
-
-static BLOCK_FORCEINLINE bool block_execute_local(Cpu* cpu, CachedOp const* op, BlockState* state) {
+static BLOCK_FORCEINLINE bool block_execute_local(Cpu* cpu, CachedOp const* op, BlockState* state,
+                                                  u32 pc) {
     switch ((BlockOp)op->id) {
     case BlockOp::Nop:
         break;
@@ -1573,7 +1567,7 @@ static BLOCK_FORCEINLINE bool block_execute_local(Cpu* cpu, CachedOp const* op, 
         break;
     case BlockOp::Jalr: {
         u32 target = get_gpr(cpu, op->rs);
-        state_set_gpr(cpu, state, op->rd, state->current_pc + 8);
+        state_set_gpr(cpu, state, op->rd, pc + 8);
         state_branch(state, target, true);
         break;
     }
@@ -1581,7 +1575,7 @@ static BLOCK_FORCEINLINE bool block_execute_local(Cpu* cpu, CachedOp const* op, 
         state_branch(state, op->aux, true);
         break;
     case BlockOp::Jal:
-        state_set_gpr(cpu, state, 31, state->current_pc + 8);
+        state_set_gpr(cpu, state, 31, pc + 8);
         state_branch(state, op->aux, true);
         break;
     case BlockOp::Beq:
@@ -1601,7 +1595,7 @@ static BLOCK_FORCEINLINE bool block_execute_local(Cpu* cpu, CachedOp const* op, 
         bool bgez = (op->rt & 1u) != 0;
         bool take = ((s32)rs_value < 0) ^ bgez;
         if ((op->rt & 0x1Eu) == 0x10u) {
-            state_set_gpr(cpu, state, 31, state->current_pc + 8);
+            state_set_gpr(cpu, state, 31, pc + 8);
         }
         state_branch(state, op->aux, take);
         break;
@@ -1668,7 +1662,6 @@ static BLOCK_FORCEINLINE void block_finish_local(Cpu* cpu, BlockState* state,
         state_set_gpr(cpu, state, previous.reg, previous.value);
     }
     state->previous_load.valid = false;
-    state->cycles_total += state->cycles ? state->cycles : 1;
 }
 
 template <bool SideExit>
@@ -1676,16 +1669,14 @@ static u32 cpu_run_block_impl(Cpu* cpu, Bus* bus, CachedBlock const* block) {
     u64 start = cpu->cycles_total;
     BlockState state;
     block_state_load(&state, cpu);
+    state.exception_taken = false;
+    bool stopped = false;
 
     for (u8 i = 0; i < block->count; i++) {
         CachedOp const* op = &block->ops[i];
 
-        if (block_op_is_local(op->id)) {
-            state.current_pc = block->pc + 4u * i;
-            state.exception_taken = false;
-            state.in_delay_slot = state.delay_next;
+        if ((op->flags & BLOCK_OP_LOCAL) != 0) {
             state.delay_next = false;
-            state.cycles = op->fetch_cycles;
             PendingLoad previous = state.pending_load;
             state.pending_load.valid = false;
             state.previous_load = previous;
@@ -1693,14 +1684,16 @@ static u32 cpu_run_block_impl(Cpu* cpu, Bus* bus, CachedBlock const* block) {
             state.next_pc = state.pc + 4;
             state.written_mask = 0;
 
-            block_execute_local(cpu, op, &state);
+            block_execute_local(cpu, op, &state, block->pc + 4u * i);
             block_finish_local(cpu, &state, previous);
+            state.cycles_total += op->fetch_cycles ? op->fetch_cycles : 1;
         } else {
             // The existing handler switch performs its own per-op bookkeeping
             // and must see the state left by the previous local op.
             block_state_store(cpu, &state);
             if (step_cached_op(cpu, bus, block, i)) {
                 block_state_load(&state, cpu);
+                stopped = true;
                 break;
             }
             block_state_load(&state, cpu);
@@ -1711,10 +1704,22 @@ static u32 cpu_run_block_impl(Cpu* cpu, Bus* bus, CachedBlock const* block) {
                 u32 target = block->ops[i - 1].aux;
                 state.pc = target;
                 state.next_pc = target + 4;
+                state.current_pc = block->pc + 4u * i;
+                if ((op->flags & BLOCK_OP_LOCAL) != 0) {
+                    state.cycles = op->fetch_cycles;
+                }
                 state.delay_next = false;
                 state.in_delay_slot = false;
+                stopped = true;
                 break;
             }
+        }
+    }
+
+    if (!stopped && block->count != 0) {
+        state.current_pc = block->pc + 4u * (u32)(block->count - 1);
+        if ((block->ops[block->count - 1].flags & BLOCK_OP_LOCAL) != 0) {
+            state.cycles = block->ops[block->count - 1].fetch_cycles;
         }
     }
 

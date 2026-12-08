@@ -97,7 +97,16 @@ enum : u8 {
     BLOCK_OP_CAN_FAULT = 1u << 3,
     // The op is a delay slot whose taken branch leaves the extended block.
     BLOCK_OP_SIDE_EXIT = 1u << 4,
+    // The block runner can execute this op with BlockState bookkeeping alone.
+    BLOCK_OP_LOCAL = 1u << 5,
 };
+
+constexpr bool block_op_is_local(u8 id) {
+    // BlockOp ids 0..63. The mask is the local set: Nop, the register and
+    // immediate ALU ops, and the branch/jump ops handled by BlockState.
+    constexpr u64 LOCAL_LOW = 0x001FDFFFA003FEull;
+    return id < 64 && ((LOCAL_LOW >> id) & 1u) != 0;
+}
 
 // How a load's result reaches its destination, decided from the successor.
 enum : u8 {

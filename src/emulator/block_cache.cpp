@@ -419,6 +419,10 @@ static void decode_cached_op(Bus* bus, u32 pc, u32 inst, CachedOp* op, bool* con
         op->flags |= BLOCK_OP_CAN_FAULT;
         break;
     }
+
+    if (block_op_is_local(op->id)) {
+        op->flags |= BLOCK_OP_LOCAL;
+    }
 }
 
 static bool op_queues_load(CachedOp const* op) {
