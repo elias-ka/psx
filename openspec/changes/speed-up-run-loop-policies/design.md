@@ -57,6 +57,29 @@ keep the hoisted duplicate-probe fix if it rides along cleanly);
 - Caching policy in a struct read once per block: same tests, fewer
   times; template removes them and enables dead-code elimination.
 
+## Measured Result — PARTIAL (annotations landed, templates dropped)
+
+Paired Crash game runs (counterbalanced, NTSC BIOS):
+
+| Change | JIT-off median | JIT-on median |
+| --- | ---: | ---: |
+| `[[likely]]` annotations (bus page/fetch, block-local, timer bulk, DMA-empty) | 1.034x (3 pairs) | 1.006x (3 pairs, noise) |
+| `machine_service_due<ProfileOn>` template (experiment, reverted) | — | 1.025x median, ranges fully overlap (no separation) |
+
+Per D3's pre-registered rule the machine template was dropped: median
+positive but ranges overlap completely, so the effect is not shown.
+The `cpu_run_until` template (task 2.1) was not attempted: duplicating
+the hottest function ×4 carries the icache regression risk demonstrated
+in the interpreter-memory investigation (force-inlined variants at
+0.71-0.74x), against an expected <1% JIT-on gain. The duplicated
+cacheability probe at `cpu.cpp` ~1896 was also left alone for the same
+reason — it sits behind the hot-threshold check, not per block.
+
+Landed: the annotation-only commit (`2f142b2`), positive on the
+JIT-off path it targets and neutral JIT-on. PeterLemon 29/29, GPU
+19/19, `ctest -R psx` 20/20 on the final tree. Clean-build timing
+skipped per user direction.
+
 ## Risks / Trade-offs
 
 - [Variant bodies diverge] -> one templated body, `if constexpr` only;
