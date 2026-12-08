@@ -462,11 +462,6 @@ static void draw_launcher(Ui* ui, UiModel const& model, UiCommand* command) {
         return;
     }
 
-    ImGui::TextUnformatted("psx");
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
     if (ImGui::BeginTable("media", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
         ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed, 110.0f);
         ImGui::TableSetupColumn("Path", ImGuiTableColumnFlags_WidthStretch);
