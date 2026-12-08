@@ -44,3 +44,18 @@
     *out = value;
     return true;
 }
+
+[[nodiscard]] inline bool parse_i32_range(Str text, s32 minimum, s32 maximum, s32* out) {
+    if (!out || text.len <= 0 || text.data[0] == '+') {
+        return false;
+    }
+    s32 value = 0;
+    char const* first = text.data;
+    char const* last = text.data + text.len;
+    auto [end, ec] = std::from_chars(first, last, value, 10);
+    if (ec != std::errc{} || end != last || value < minimum || value > maximum) {
+        return false;
+    }
+    *out = value;
+    return true;
+}

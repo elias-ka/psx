@@ -146,7 +146,29 @@ static bool apply_value(Arena* arena, Options* options, RecentMedia* recent, Str
 
     if (section_is(section, "video")) {
         if (key_is(key, "scale")) {
+            // Legacy key: sizes the first window when no geometry is saved yet.
+            // No longer written back; window_* below supersedes it.
             return parse_u32_range(value, 0, 8, &options->scale);
+        }
+        if (key_is(key, "window_x")) {
+            return parse_i32_range(value, -16384, 16384, &options->window_x);
+        }
+        if (key_is(key, "window_y")) {
+            return parse_i32_range(value, -16384, 16384, &options->window_y);
+        }
+        if (key_is(key, "window_width")) {
+            if (!parse_u32_range(value, 1, 16384, &options->window_width)) {
+                return false;
+            }
+            options->window_geometry_set = options->window_height > 0;
+            return true;
+        }
+        if (key_is(key, "window_height")) {
+            if (!parse_u32_range(value, 1, 16384, &options->window_height)) {
+                return false;
+            }
+            options->window_geometry_set = options->window_width > 0;
+            return true;
         }
         if (key_is(key, "fullscreen")) {
             return parse_bool(value, &options->fullscreen);
@@ -318,7 +340,12 @@ bool settings_save(Arena* arena, Str path, Options const& options, RecentMedia c
     }
 
     text += "\n[video]\n";
-    text += std::format("scale = {}\n", options.scale);
+    if (options.window_geometry_set) {
+        text += std::format("window_x = {}\n", options.window_x);
+        text += std::format("window_y = {}\n", options.window_y);
+        text += std::format("window_width = {}\n", options.window_width);
+        text += std::format("window_height = {}\n", options.window_height);
+    }
     text += std::format("fullscreen = {}\n", options.fullscreen ? 1 : 0);
     text += std::format("stats = {}\n", options.stats ? 1 : 0);
 

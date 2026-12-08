@@ -16,6 +16,13 @@ struct Options {
     ConsoleRegion region = ConsoleRegion::America;
     bool region_set = false;
     u32 scale = 2; // 2 = base image x2; 0 = largest whole multiple that fits the desktop
+    bool scale_set = false; // --scale was given: sizes this run's window, overriding saved geometry
+    // Saved windowed geometry from psx.ini. Only meaningful when window_geometry_set.
+    s32 window_x = 0;
+    s32 window_y = 0;
+    u32 window_width = 0;
+    u32 window_height = 0;
+    bool window_geometry_set = false;
     bool no_audio = false;
     bool audio_stats = false;
     // Window-title frame readout: fields/s, per-frame time, audio cushion.

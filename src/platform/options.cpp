@@ -41,8 +41,8 @@ static void print_help(char const* program, bool app) {
         std::println("  --audio-stats  print host audio queue health when the window closes");
         std::println(
             "  --stats        show frame rate, ms/frame, and audio queue depth in the title");
-        std::println("  --scale N      window scale: 0 = largest whole multiple that fits, "
-                     "1-8 explicit (default 2)");
+        std::println("  --scale N      size the window for this run: 0 = largest whole multiple "
+                     "that fits, 1-8 explicit (default 2; overrides the saved window size)");
     } else {
         std::println("Usage: {} [--precise] [--no-cache] [--paranoid] [--jit MODE] "
                      "[--fastmem MODE] [--trace-cd] [--trace-gpu PATH] [--tag-dump PATH] "
@@ -189,6 +189,7 @@ int options_parse(int argc, char** argv, FrontendKind frontend, Options* options
                 std::println(stderr, "invalid --scale value, expected 0-8");
                 return -1;
             }
+            options->scale_set = true;
         } else if (arg == "--exe") {
             if (i + 1 >= argc) {
                 std::println(stderr, "--exe requires a path");
