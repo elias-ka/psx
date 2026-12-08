@@ -460,7 +460,8 @@ static void write_span_untextured(SpanParams const& p) {
     }
 }
 
-template <u32 Depth, bool Plain, bool Flat, bool Window>
+template <u32 Depth, bool Plain, bool Flat, bool Window, int RawMode = -1, int SemiMode = -1,
+          int DitherMode = -1, int MaskMode = -1, int TagMode = -1>
 static void write_span_textured_t(SpanParams const& p) {
     // A four-bit CLUT is 16 entries. Loading it once per span keeps the
     // dependent pixel lookup in L1 instead of walking VRAM for every texel.
@@ -505,7 +506,19 @@ static void write_span_textured_t(SpanParams const& p) {
                 p.dst[i] =
                     (u16)((tr8 >> 3) | ((tg8 >> 3) << 5) | ((tb8 >> 3) << 10) | (texel & 0x8000));
             } else {
-                if (!p.raw) {
+                constexpr bool RAW_RUNTIME = RawMode < 0;
+                constexpr bool SEMI_RUNTIME = SemiMode < 0;
+                constexpr bool DITHER_RUNTIME = DitherMode < 0;
+                constexpr bool MASK_RUNTIME = MaskMode < 0;
+                constexpr bool TAG_RUNTIME = TagMode < 0;
+                bool raw = RAW_RUNTIME ? p.raw : (RawMode != 0);
+                bool semi = SEMI_RUNTIME ? p.semi : (SemiMode != 0);
+                bool dither = DITHER_RUNTIME ? p.dither : (DitherMode != 0);
+                bool mask_check = MASK_RUNTIME ? p.mask_check : (MaskMode & 1) != 0;
+                bool mask_set = MASK_RUNTIME ? p.mask_set : (MaskMode & 2) != 0;
+                bool tag = TAG_RUNTIME ? (p.tag_dst != nullptr) : (TagMode != 0);
+
+                if (!raw) {
                     u32 cr = Flat ? (u32)p.r : clamp_u8(r >> 8);
                     u32 cg = Flat ? (u32)p.g : clamp_u8(g >> 8);
                     u32 cb = Flat ? (u32)p.b : clamp_u8(b >> 8);
@@ -523,7 +536,7 @@ static void write_span_textured_t(SpanParams const& p) {
                     }
                 }
 
-                if (p.dither) {
+                if (dither) {
                     iz d = (iz)((p.y & 3) * 4 + ((p.x + (u32)i) & 3));
                     tr8 = clamp_u8((s32)tr8 + DITHER[d]);
                     tg8 = clamp_u8((s32)tg8 + DITHER[d]);
@@ -531,19 +544,19 @@ static void write_span_textured_t(SpanParams const& p) {
                 }
 
                 u16 front = (u16)((tr8 >> 3) | ((tg8 >> 3) << 5) | ((tb8 >> 3) << 10));
-                bool apply_semi = p.semi && (texel & 0x8000) != 0;
+                bool apply_semi = semi && (texel & 0x8000) != 0;
                 u16 back = p.dst[i];
                 u16 out = apply_semi ? blend_semi(back, front, p.semi_mode) : front;
-                if (p.mask_check) {
+                if (mask_check) {
                     out = (back & 0x8000) ? back : out;
                 }
-                if (p.mask_set) {
+                if (mask_set) {
                     out |= 0x8000;
                 } else {
                     out |= texel & 0x8000;
                 }
                 p.dst[i] = out;
-                if (p.tag_dst) {
+                if (tag) {
                     p.tag_dst[i] = p.tag;
                 }
             }
@@ -561,6 +574,32 @@ static void write_span_textured_t(SpanParams const& p) {
     }
 }
 
+static void write_span_textured_4bpp_flat(SpanParams const& p) {
+    if (p.raw) {
+        if (p.semi) {
+            if (p.dither) {
+                write_span_textured_t<0, false, true, false, 1, 1, 1, 0, 0>(p);
+            } else {
+                write_span_textured_t<0, false, true, false, 1, 1, 0, 0, 0>(p);
+            }
+        } else if (p.dither) {
+            write_span_textured_t<0, false, true, false, 1, 0, 1, 0, 0>(p);
+        } else {
+            write_span_textured_t<0, false, true, false, 1, 0, 0, 0, 0>(p);
+        }
+    } else if (p.semi) {
+        if (p.dither) {
+            write_span_textured_t<0, false, true, false, 0, 1, 1, 0, 0>(p);
+        } else {
+            write_span_textured_t<0, false, true, false, 0, 1, 0, 0, 0>(p);
+        }
+    } else if (p.dither) {
+        write_span_textured_t<0, false, true, false, 0, 0, 1, 0, 0>(p);
+    } else {
+        write_span_textured_t<0, false, true, false, 0, 0, 0, 0, 0>(p);
+    }
+}
+
 template <u32 Depth, bool Plain, bool Flat>
 static void write_span_textured_flags(SpanParams const& p, bool window) {
     if (window) {
@@ -574,6 +613,11 @@ static void write_span_textured(SpanParams const& p) {
     bool plain = !p.raw && !p.semi && !p.dither && !p.mask_check && !p.mask_set && !p.tag_dst;
     bool window =
         p.tex.mask_x != 0 || p.tex.mask_y != 0 || p.tex.offset_x != 0 || p.tex.offset_y != 0;
+    if (!plain && p.tex.depth == 0 && p.flat && !window && !p.mask_check && !p.mask_set &&
+        !p.tag_dst) {
+        write_span_textured_4bpp_flat(p);
+        return;
+    }
 #define WRITE_DEPTH(Depth)                                                                         \
     if (plain) {                                                                                   \
         if (p.flat) {                                                                              \
