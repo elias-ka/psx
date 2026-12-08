@@ -56,6 +56,29 @@ upload/readback/mask cases.
 - Batch whole rows into a staging buffer: new lifetime/copy complexity
   for the same stores the pair path already halves.
 
+## Measured Result
+
+Baseline (pre-change): 1 MB upload 273.8 Mpx/s, direct GP0 upload
+267.8 Mpx/s (vs 18,440 Mpx/s disjoint copy — gate passed by a wide
+margin). Counterbalanced paired sessions (6 pairs, `--path transfers`),
+medians:
+
+| Case | Baseline | Candidate | Ratio |
+| --- | ---: | ---: | ---: |
+| 1 MB upload | 274.7 | 408.9 | 1.489 |
+| direct GP0 upload | 267.4 | 416.4 | 1.558 |
+| vram readback | 424.9 | 457.5 | 1.077 |
+
+Upload ranges are fully disjoint. Transfer check lines (copy/mask
+checks, checksum `80b40000`, straddle/flush, gpustat) are byte-identical
+between baseline and candidate. Implementation note: the pair store
+landed with the mask policy hoisted once per word (D1's secondary item)
+instead of `copy_word_t` instantiations — the template variants were
+assessed unnecessary since the pair store is the win; tagged pairs store
+the tag pattern too. GPU suite 19/19, `ctest -R psx` 20/20. Clean-build
+timing (final run of that measurement): candidate median 41.7 s vs
+baseline 38.2 s = 1.09x, within budget.
+
 ## Risks / Trade-offs
 
 - [Pair path fires across a wrap/hold boundary] -> preconditions in D2;
