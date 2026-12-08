@@ -25,6 +25,7 @@ struct Frontend {
     bool has_content;
     u32 output_width;
     u32 output_height;
+    FrontendWindowPlacement window_placement; // last windowed geometry; never a fullscreen size
 
     // Published frame. `frame` and its dimensions are guarded by `frame_mutex`;
     // `has_frame` says whether the newest publication is still unpresented.
@@ -39,7 +40,7 @@ struct Frontend {
     SDL_AtomicInt pad_buttons;
 
     // Shell overlay. `ui_draw` runs on the main thread once per presented
-    // frame, outside the game's logical presentation.
+    // frame, after the game picture, in window coordinates.
     bool imgui;
     void (*ui_draw)(void* ctx);
     void* ui_ctx;
@@ -226,24 +227,60 @@ void frontend_clear_content(Frontend* frontend) {
     }
 }
 
-void frontend_set_scale(Frontend* frontend, u32 scale) {
-    if (!frontend) {
-        return;
+// The largest whole multiple of the base image that fits the primary
+// display's usable bounds, at least 1. A requested scale of 0 (fit) or one
+// that would not fit is reduced to it.
+static u32 frontend_fit_scale(u32 base_width, u32 base_height, u32 requested) {
+    if (base_width == 0 || base_height == 0) {
+        return 1;
     }
-    if (scale == 0) {
-        SDL_Rect bounds{};
-        scale = 1;
-        if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &bounds)) {
-            u32 fit_x = (u32)bounds.w / frontend->output_width;
-            u32 fit_y = (u32)bounds.h / frontend->output_height;
-            u32 fit = fit_x < fit_y ? fit_x : fit_y;
-            if (fit > 0) {
-                scale = fit;
-            }
+    u32 fit = 1;
+    SDL_Rect bounds{};
+    if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &bounds) && bounds.w > 0 &&
+        bounds.h > 0) {
+        u32 fit_x = (u32)bounds.w / base_width;
+        u32 fit_y = (u32)bounds.h / base_height;
+        fit = fit_x < fit_y ? fit_x : fit_y;
+        if (fit == 0) {
+            fit = 1;
         }
     }
-    SDL_SetWindowSize(frontend->window, (int)(frontend->output_width * scale),
-                      (int)(frontend->output_height * scale));
+    return (requested == 0 || requested > fit) ? fit : requested;
+}
+
+// Refreshes the remembered windowed placement from the window. Fullscreen,
+// minimized, and maximized states are skipped so their sizes never become the
+// geometry a later windowed run reopens at.
+static void frontend_refresh_window_placement(Frontend* frontend) {
+    if (!frontend || !frontend->window) {
+        return;
+    }
+    SDL_WindowFlags flags = SDL_GetWindowFlags(frontend->window);
+    if ((flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_MAXIMIZED)) != 0) {
+        return;
+    }
+    int x = 0, y = 0, width = 0, height = 0;
+    if (SDL_GetWindowPosition(frontend->window, &x, &y) &&
+        SDL_GetWindowSize(frontend->window, &width, &height) && width > 0 && height > 0) {
+        frontend->window_placement = {true, x, y, (u32)width, (u32)height};
+    }
+}
+
+void frontend_window_geometry(Frontend* frontend, FrontendWindowPlacement* out) {
+    if (frontend && out) {
+        *out = frontend->window_placement;
+    }
+}
+
+void frontend_set_scale(Frontend* frontend, u32 scale) {
+    if (!frontend || !frontend->window || frontend->output_width == 0 ||
+        frontend->output_height == 0) {
+        return;
+    }
+    u32 effective = frontend_fit_scale(frontend->output_width, frontend->output_height, scale);
+    SDL_SetWindowSize(frontend->window, (int)(frontend->output_width * effective),
+                      (int)(frontend->output_height * effective));
+    frontend_refresh_window_placement(frontend);
 }
 
 void frontend_set_fullscreen(Frontend* frontend, bool enabled) {
@@ -394,7 +431,7 @@ static void display_output_size(u32 frame_width, u32 frame_height, u32* width, u
 }
 
 // Dear ImGui is initialized against the renderer so the shell can draw in
-// window coordinates. The game picture keeps its own integer-scaled pass.
+// window coordinates, the same space the game picture is fitted into.
 
 static bool frontend_ui_init(Frontend* frontend) {
     IMGUI_CHECKVERSION();
@@ -453,7 +490,8 @@ static Str compose_title(Arena* arena, Str title) {
                          : str_from_cstr("psx " PSX_VERSION);
 }
 
-Frontend* frontend_create(Arena* arena, u32 scale, Str title, SpuAudioSink* sink) {
+Frontend* frontend_create(Arena* arena, u32 scale, bool scale_requested,
+                          FrontendWindowPlacement const* saved, Str title, SpuAudioSink* sink) {
     CHECK(arena);
 
     Str window_title = compose_title(arena, title);
@@ -480,45 +518,118 @@ Frontend* frontend_create(Arena* arena, u32 scale, Str title, SpuAudioSink* sink
             frontend_destroy(frontend);
     });
 
-    // Fit the window to the usable desktop: scale 0 (the default) means the
-    // largest whole multiple that fits, and an explicit scale is reduced when it
-    // would overflow.
-    u32 fit = 1;
-    SDL_Rect bounds{};
-    if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &bounds)) {
-        u32 fit_x = (u32)bounds.w / frontend->output_width;
-        u32 fit_y = (u32)bounds.h / frontend->output_height;
-        fit = fit_x < fit_y ? fit_x : fit_y;
-        if (fit == 0) {
-            fit = 1;
+    // Resolve the opening placement. Saved geometry wins unless this run
+    // asked for a scale explicitly; the scale path sizes against the 320x240
+    // placeholder base image, reduced to fit the usable desktop.
+    u32 initial_width = frontend->output_width * 2;
+    u32 initial_height = frontend->output_height * 2;
+    s32 initial_x = (s32)SDL_WINDOWPOS_CENTERED;
+    s32 initial_y = (s32)SDL_WINDOWPOS_CENTERED;
+    bool const use_saved = saved && saved->has_geometry && saved->width > 0 && saved->height > 0 &&
+                           !scale_requested;
+    if (use_saved) {
+        initial_width = saved->width < 320 ? 320 : saved->width;
+        initial_height = saved->height < 240 ? 240 : saved->height;
+
+        // Keep the saved position only when the rect intersects some display;
+        // otherwise recenter on the primary display at the clamped size.
+        SDL_Rect matched{};
+        bool have_match = false;
+        int display_count = 0;
+        SDL_DisplayID* displays = SDL_GetDisplays(&display_count);
+        if (displays) {
+            for (int index = 0; index < display_count; index++) {
+                SDL_Rect bounds{};
+                if (!SDL_GetDisplayUsableBounds(displays[index], &bounds) || bounds.w <= 0 ||
+                    bounds.h <= 0) {
+                    continue;
+                }
+                bool const intersects =
+                    (s64)saved->x < (s64)bounds.x + bounds.w &&
+                    (s64)saved->x + initial_width > bounds.x &&
+                    (s64)saved->y < (s64)bounds.y + bounds.h &&
+                    (s64)saved->y + initial_height > bounds.y;
+                if (intersects) {
+                    matched = bounds;
+                    have_match = true;
+                    break;
+                }
+            }
+            SDL_free(displays);
         }
-    }
-    if (scale == 0 || scale > fit) {
-        scale = fit;
+        SDL_Rect primary{};
+        bool const have_primary =
+            SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &primary) && primary.w > 0 &&
+            primary.h > 0;
+        SDL_Rect const* home = have_match ? &matched : (have_primary ? &primary : nullptr);
+        if (home) {
+            if (initial_width > (u32)home->w && home->w >= 320) {
+                initial_width = (u32)home->w;
+            }
+            if (initial_height > (u32)home->h && home->h >= 240) {
+                initial_height = (u32)home->h;
+            }
+            if (have_match) {
+                initial_x = saved->x;
+                initial_y = saved->y;
+            } else {
+                initial_x = initial_width < (u32)home->w
+                                ? home->x + (s32)((u32)home->w - initial_width) / 2
+                                : home->x;
+                initial_y = initial_height < (u32)home->h
+                                ? home->y + (s32)((u32)home->h - initial_height) / 2
+                                : home->y;
+            }
+        } else {
+            initial_x = saved->x;
+            initial_y = saved->y;
+        }
+    } else {
+        u32 const effective =
+            frontend_fit_scale(frontend->output_width, frontend->output_height, scale);
+        initial_width = frontend->output_width * effective;
+        initial_height = frontend->output_height * effective;
     }
 
-    if (!SDL_CreateWindowAndRenderer(window_title_c, (int)(frontend->output_width * scale),
-                                     (int)(frontend->output_height * scale), SDL_WINDOW_RESIZABLE,
-                                     &frontend->window, &frontend->renderer)) {
-        LOG_ERROR(Shell, "SDL_CreateWindowAndRenderer failed: {}", SDL_GetError());
+    SDL_PropertiesID window_props = SDL_CreateProperties();
+    if (window_props == 0) {
+        LOG_ERROR(Shell, "SDL_CreateProperties failed: {}", SDL_GetError());
+        return nullptr;
+    }
+    (void)SDL_SetStringProperty(window_props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, window_title_c);
+    (void)SDL_SetNumberProperty(window_props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, initial_width);
+    (void)SDL_SetNumberProperty(window_props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, initial_height);
+    (void)SDL_SetNumberProperty(window_props, SDL_PROP_WINDOW_CREATE_X_NUMBER, initial_x);
+    (void)SDL_SetNumberProperty(window_props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, initial_y);
+    (void)SDL_SetBooleanProperty(window_props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
+    frontend->window = SDL_CreateWindowWithProperties(window_props);
+    SDL_DestroyProperties(window_props);
+    if (!frontend->window) {
+        LOG_ERROR(Shell, "SDL_CreateWindowWithProperties failed: {}", SDL_GetError());
+        return nullptr;
+    }
+
+    SDL_PropertiesID renderer_props = SDL_CreateProperties();
+    if (renderer_props == 0) {
+        LOG_ERROR(Shell, "SDL_CreateProperties failed: {}", SDL_GetError());
+        return nullptr;
+    }
+    (void)SDL_SetPointerProperty(renderer_props, SDL_PROP_RENDERER_CREATE_WINDOW_POINTER,
+                                 frontend->window);
+    frontend->renderer = SDL_CreateRendererWithProperties(renderer_props);
+    SDL_DestroyProperties(renderer_props);
+    if (!frontend->renderer) {
+        LOG_ERROR(Shell, "SDL_CreateRendererWithProperties failed: {}", SDL_GetError());
         return nullptr;
     }
     (void)SDL_SetRenderVSync(frontend->renderer, 1);
 
-    // Present at whole-number multiples of the base image and letterbox the
-    // rest. SDL recomputes the factor on every resize, so the picture is never
-    // resampled by a fractional amount.
-    if (!SDL_SetRenderLogicalPresentation(frontend->renderer, (int)frontend->output_width,
-                                          (int)frontend->output_height,
-                                          SDL_LOGICAL_PRESENTATION_INTEGER_SCALE)) {
-        LOG_ERROR(Shell, "SDL_SetRenderLogicalPresentation failed: {}", SDL_GetError());
-        return nullptr;
-    }
-    // Below one whole multiple there is no integer factor, so the window floor
-    // is the base image itself. Before a machine exists that is the default
-    // 320x240, which keeps a default-scale launcher at 1x.
-    SDL_SetWindowMinimumSize(frontend->window, (int)frontend->output_width,
-                             (int)frontend->output_height);
+    // The window floor is fixed; it does not track the base image, so a
+    // display-mode change can never grow the window. Below one whole multiple
+    // of the base image the picture is fitted fractionally instead (see
+    // frontend_present).
+    (void)SDL_SetWindowMinimumSize(frontend->window, 320, 240);
+    frontend_refresh_window_placement(frontend);
 
     if (!frontend_ui_init(frontend)) {
         return nullptr;
@@ -581,6 +692,9 @@ bool frontend_wait(Frontend* frontend) {
             }
             if (event.type == SDL_EVENT_DROP_FILE && frontend->on_drop && event.drop.data) {
                 frontend->on_drop(frontend->drop_ctx, str_from_cstr(event.drop.data));
+            }
+            if (event.type == SDL_EVENT_WINDOW_RESIZED || event.type == SDL_EVENT_WINDOW_MOVED) {
+                frontend_refresh_window_placement(frontend);
             }
             if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 return false;
@@ -733,34 +847,66 @@ bool frontend_present(Frontend* frontend) {
     SDL_UnlockMutex(frontend->frame_mutex);
 
     if (has_frame) {
-        u32 out_width = 0;
-        u32 out_height = 0;
-        display_output_size(frame_width, frame_height, &out_width, &out_height);
-        if (out_width != frontend->output_width || out_height != frontend->output_height) {
-            frontend->output_width = out_width;
-            frontend->output_height = out_height;
-            // The base image changed. Keep the integer factor and the letterbox
-            // in step and leave the window exactly where the user put it.
-            (void)SDL_SetRenderLogicalPresentation(frontend->renderer, (int)out_width,
-                                                   (int)out_height,
-                                                   SDL_LOGICAL_PRESENTATION_INTEGER_SCALE);
-            SDL_SetWindowMinimumSize(frontend->window, (int)out_width, (int)out_height);
-        }
+        // The base image changed or not, the window stays exactly where the
+        // user put it; the destination rect below re-fits the picture.
+        display_output_size(frame_width, frame_height, &frontend->output_width,
+                            &frontend->output_height);
     }
 
     SDL_SetRenderDrawColor(frontend->renderer, 0, 0, 0, 255);
     SDL_RenderClear(frontend->renderer);
     if (frontend->has_content) {
         SDL_FRect src_rect{0.0f, 0.0f, (float)frontend->frame_width, (float)frontend->frame_height};
-        SDL_RenderTexture(frontend->renderer, frontend->texture, &src_rect, nullptr);
+        int out_width = 0;
+        int out_height = 0;
+        bool const have_output = SDL_GetRenderOutputSize(frontend->renderer, &out_width,
+                                                         &out_height) &&
+                                 out_width > 0 && out_height > 0;
+        if (have_output && frontend->output_width > 0 && frontend->output_height > 0) {
+            // Fit the picture into the window the user sized: the largest
+            // whole multiple of the base image that fits, centered, or a
+            // fractional fit when the window is smaller than one multiple.
+            u32 const base_width = frontend->output_width;
+            u32 const base_height = frontend->output_height;
+            u32 const fit_x = (u32)out_width / base_width;
+            u32 const fit_y = (u32)out_height / base_height;
+            u32 const scale = fit_x < fit_y ? fit_x : fit_y;
+            u32 dest_width = 0;
+            u32 dest_height = 0;
+            if (scale >= 1) {
+                dest_width = base_width * scale;
+                dest_height = base_height * scale;
+            } else {
+                f32 const fit_w = (f32)out_width / (f32)base_width;
+                f32 const fit_h = (f32)out_height / (f32)base_height;
+                f32 const fit = fit_w < fit_h ? fit_w : fit_h;
+                dest_width = (u32)((f32)base_width * fit);
+                dest_height = (u32)((f32)base_height * fit);
+                if (dest_width == 0) {
+                    dest_width = 1;
+                }
+                if (dest_height == 0) {
+                    dest_height = 1;
+                }
+                if (dest_width > (u32)out_width) {
+                    dest_width = (u32)out_width;
+                }
+                if (dest_height > (u32)out_height) {
+                    dest_height = (u32)out_height;
+                }
+            }
+            SDL_FRect dest_rect{(f32)(((u32)out_width - dest_width) / 2),
+                                (f32)(((u32)out_height - dest_height) / 2), (f32)dest_width,
+                                (f32)dest_height};
+            SDL_RenderTexture(frontend->renderer, frontend->texture, &src_rect, &dest_rect);
+        } else {
+            SDL_RenderTexture(frontend->renderer, frontend->texture, &src_rect, nullptr);
+        }
     }
 
     if (frontend->imgui) {
-        // The shell is laid out in window coordinates, so the integer-scaled
-        // logical presentation is suspended for its pass and restored for the
-        // next game frame.
-        (void)SDL_SetRenderLogicalPresentation(frontend->renderer, 0, 0,
-                                               SDL_LOGICAL_PRESENTATION_DISABLED);
+        // The shell is laid out in window coordinates, the same space the
+        // game pass just rendered into, so no presentation switch is needed.
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
@@ -769,9 +915,6 @@ bool frontend_present(Frontend* frontend) {
         }
         ImGui::Render();
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), frontend->renderer);
-        (void)SDL_SetRenderLogicalPresentation(frontend->renderer, (int)frontend->output_width,
-                                               (int)frontend->output_height,
-                                               SDL_LOGICAL_PRESENTATION_INTEGER_SCALE);
     }
 
     SDL_RenderPresent(frontend->renderer);

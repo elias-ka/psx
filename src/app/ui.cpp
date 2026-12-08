@@ -272,17 +272,6 @@ static bool slider_row(char const* label, int* value, int minimum, int maximum,
     return changed;
 }
 
-static bool scale_item(u32* scale, bool locked) {
-    static char const* const items[] = {"Fit desktop", "1x", "2x", "3x", "4x",
-                                        "5x",          "6x", "7x", "8x"};
-    int current = (int)*scale;
-    bool changed = combo_row("Scale", &current, items, 9, locked);
-    if (changed) {
-        *scale = (u32)current;
-    }
-    return changed;
-}
-
 static bool volume_item(u32* volume) {
     int value = (int)*volume;
     bool changed = slider_row("Volume", &value, 0, 100, "%d%%");
@@ -530,7 +519,22 @@ void ui_frame(Ui* ui, UiModel const& model, UiCommand* command) {
 
         if (ImGui::BeginMenu("Settings")) {
             if (ImGui::BeginMenu("Video")) {
-                command->settings_changed |= scale_item(&options->scale, false);
+                // A window size is a one-shot resize, not a stored setting:
+                // it issues a command and leaves the window where the user
+                // puts it afterwards.
+                if (ImGui::BeginMenu("Window Size")) {
+                    static char const* const items[] = {"1x", "2x", "3x", "4x",
+                                                        "5x", "6x", "7x", "8x"};
+                    if (ImGui::MenuItem("Fit desktop")) {
+                        command->window_scale_request = 0;
+                    }
+                    for (u32 index = 0; index < 8; index++) {
+                        if (ImGui::MenuItem(items[index])) {
+                            command->window_scale_request = (s32)index + 1;
+                        }
+                    }
+                    ImGui::EndMenu();
+                }
                 command->settings_changed |= toggle_item("Fullscreen", &options->fullscreen, false);
                 command->settings_changed |=
                     toggle_item("Frame stats in title", &options->stats, false);

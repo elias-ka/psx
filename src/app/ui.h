@@ -45,6 +45,7 @@ struct UiCommand {
     bool open_card1 = false;
     s32 open_recent = -1;
     bool settings_changed = false;
+    s32 window_scale_request = -1; // one-shot resize: 0 = fit desktop, 1..8 = whole multiples
 };
 
 struct Ui;

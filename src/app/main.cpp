@@ -331,9 +331,10 @@ static void app_open_dialog(App* app, MediaKind kind) {
 }
 
 // Presentation settings take effect on the running window. Boot-time settings
-// are only stored here; the next boot reads them from Options.
+// are only stored here; the next boot reads them from Options. Window size is
+// deliberately absent: it is a one-shot resize command (see
+// UiCommand::window_scale_request), never re-applied from a stored setting.
 static void app_apply_live_settings(App* app) {
-    frontend_set_scale(app->frontend, app->options.scale);
     frontend_set_fullscreen(app->frontend, app->options.fullscreen);
     frontend_set_volume(app->frontend, app->options.no_audio ? 0 : app->options.volume);
     frontend_stats_enable(app->frontend, app->options.stats);
@@ -345,7 +346,13 @@ static void app_apply_live_settings(App* app) {
 static void app_sync_saved_options(App* app) {
     Options& to = app->saved_options;
     Options const& from = app->options;
-    to.scale = from.scale;
+    // `scale` is not synced: it only sizes a window on request and is not
+    // written to psx.ini any more. The geometry below is what persists.
+    to.window_x = from.window_x;
+    to.window_y = from.window_y;
+    to.window_width = from.window_width;
+    to.window_height = from.window_height;
+    to.window_geometry_set = from.window_geometry_set;
     to.fullscreen = from.fullscreen;
     to.stats = from.stats;
     to.no_audio = from.no_audio;
@@ -357,6 +364,33 @@ static void app_sync_saved_options(App* app) {
     to.no_cache = from.no_cache;
     to.card0 = from.card0;
     to.card1 = from.card1;
+}
+
+// Copies the frontend's remembered windowed placement into Options. Returns
+// true when it changed, so the caller can sync the saved snapshot and let the
+// coalesced save persist it. Fullscreen and maximized sizes never reach here:
+// the frontend cache only ever holds windowed geometry.
+static bool app_sync_window_geometry(App* app) {
+    if (!app->frontend) {
+        return false;
+    }
+    FrontendWindowPlacement placement{};
+    frontend_window_geometry(app->frontend, &placement);
+    if (!placement.has_geometry) {
+        return false;
+    }
+    Options& options = app->options;
+    if (options.window_geometry_set && options.window_x == placement.x &&
+        options.window_y == placement.y && options.window_width == placement.width &&
+        options.window_height == placement.height) {
+        return false;
+    }
+    options.window_x = placement.x;
+    options.window_y = placement.y;
+    options.window_width = placement.width;
+    options.window_height = placement.height;
+    options.window_geometry_set = true;
+    return true;
 }
 
 static void app_save_settings(App* app) {
@@ -409,6 +443,9 @@ static void app_apply_commands(App* app) {
         app_apply_live_settings(app);
         app_sync_saved_options(app);
         app->settings_dirty = true;
+    }
+    if (command.window_scale_request >= 0) {
+        frontend_set_scale(app->frontend, (u32)command.window_scale_request);
     }
     if (command.pause && app->state == AppState::Running) {
         app_pause(app);
@@ -545,7 +582,14 @@ int main(int argc, char** argv) {
         app.media.disc = {};
     }
 
-    app.frontend = frontend_create(arena, options.scale, Str{}, app.launch_host.audio_sink);
+    FrontendWindowPlacement saved_placement{};
+    saved_placement.has_geometry = options.window_geometry_set;
+    saved_placement.x = options.window_x;
+    saved_placement.y = options.window_y;
+    saved_placement.width = options.window_width;
+    saved_placement.height = options.window_height;
+    app.frontend = frontend_create(arena, options.scale, options.scale_set, &saved_placement,
+                                   Str{}, app.launch_host.audio_sink);
     if (!app.frontend) {
         return 1;
     }
@@ -577,6 +621,11 @@ int main(int argc, char** argv) {
         frontend_present(app.frontend);
         app_apply_commands(&app);
 
+        if (app_sync_window_geometry(&app)) {
+            app_sync_saved_options(&app);
+            app.settings_dirty = true;
+        }
+
         // Coalesce slider drags into one write every few hundred milliseconds.
         if (app.settings_dirty && frontend_now_ns() - app.settings_saved_ns > 300'000'000ull) {
             app_save_settings(&app);
@@ -602,6 +651,10 @@ int main(int argc, char** argv) {
     }
 
     app_release_launch(&app);
+    if (app_sync_window_geometry(&app)) {
+        app_sync_saved_options(&app);
+        app.settings_dirty = true;
+    }
     if (app.settings_dirty) {
         app_save_settings(&app);
     }

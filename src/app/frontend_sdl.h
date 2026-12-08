@@ -9,15 +9,32 @@
 struct Frontend;
 struct Gpu;
 
+// A saved windowed placement, in SDL window coordinates. `has_geometry` is
+// false when no placement was saved; x/y are only meaningful with it.
+struct FrontendWindowPlacement {
+    bool has_geometry = false;
+    s32 x = 0;
+    s32 y = 0;
+    u32 width = 0;
+    u32 height = 0;
+};
+
 // Creates the window and streaming texture. Prints the SDL error and returns
-// null if initialization fails. The window exists before a machine does, so it
-// starts sized against the default 320x240 base image and adopts the machine's
-// display area when `frontend_set_gpu` is called. `title` is the game title
-// shown after the `psx | ` prefix (or no suffix when empty). When `sink` is
-// supplied it is filled in with a 44.1 kHz stereo audio destination once the
-// window exists. Everything the frontend owns is allocated from `arena`, which
-// must outlive the frontend value.
-Frontend* frontend_create(Arena* arena, u32 scale, Str title, SpuAudioSink* sink);
+// null if initialization fails. The window exists before a machine does, so
+// initial sizing uses the default 320x240 base image. When `saved` holds a
+// geometry and `scale_requested` is false it is reused (validated against the
+// connected displays); otherwise the window opens at `scale` whole multiples
+// of the base image (0 = the largest multiple that fits, reduced to fit).
+// `title` is the game title shown after the `psx | ` prefix (or no suffix
+// when empty). When `sink` is supplied it is filled in with a 44.1 kHz stereo
+// audio destination once the window exists. Everything the frontend owns is
+// allocated from `arena`, which must outlive the frontend value.
+Frontend* frontend_create(Arena* arena, u32 scale, bool scale_requested,
+                          FrontendWindowPlacement const* saved, Str title, SpuAudioSink* sink);
+
+// Copies the last windowed placement (fullscreen, minimized, and maximized
+// sizes never replace it) into `out`.
+void frontend_window_geometry(Frontend* frontend, FrontendWindowPlacement* out);
 
 void frontend_destroy(Frontend* frontend);
 
@@ -77,8 +94,10 @@ void frontend_audio_resume(Frontend* frontend);
 // window. Used when the game returns to the launcher.
 void frontend_clear_content(Frontend* frontend);
 
-// Resizes the window to `scale` whole multiples of the current base image.
-// Scale 0 picks the largest multiple that fits the desktop.
+// One-shot resize of the window to `scale` whole multiples of the current
+// base image. Scale 0 picks the largest multiple that fits the desktop, and
+// an explicit scale is reduced when it would not fit. The result is a
+// placement like any other; nothing re-applies `scale` afterwards.
 void frontend_set_scale(Frontend* frontend, u32 scale);
 
 // Toggles the window between fullscreen and windowed.
@@ -121,6 +140,6 @@ void frontend_audio_stats_enable(Frontend* frontend, bool enabled);
 void frontend_stats_enable(Frontend* frontend, bool enabled);
 
 // Supplies the shell drawing callback. It runs once per presented frame, after
-// the game picture and outside the integer-scaled logical presentation, so the
-// interface is never scaled with the picture. `draw` may be null.
+// the game picture, in window coordinates, so the interface is never scaled
+// with the picture. `draw` may be null.
 void frontend_set_ui(Frontend* frontend, void (*draw)(void* ctx), void* ctx);
