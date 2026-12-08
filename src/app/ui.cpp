@@ -406,6 +406,48 @@ static void draw_about(Ui* ui) {
     ImGui::EndPopup();
 }
 
+// Writes a display label for a recent-media path into a stack buffer: the
+// tail of the path, at most 48 chars cut at a separator, prefixed with "..."
+// when truncated. Full paths run to ~110 chars, which made the Recent submenu
+// wider than the space beside its parent menu, so ImGui opened it below
+// instead of to the side. Callers show the full path in a hover tooltip.
+static void recent_short_label(Str path, char* out, iz out_capacity) {
+    if (!out || out_capacity <= 0) {
+        return;
+    }
+    out[0] = '\0';
+    if (!path.data || path.len <= 0) {
+        return;
+    }
+    static constexpr iz MAX_LABEL = 48;
+    iz start = 0;
+    bool const truncated = path.len > MAX_LABEL;
+    if (truncated) {
+        start = path.len - MAX_LABEL;
+        while (start < path.len && path.data[start] != '\\' && path.data[start] != '/') {
+            start++;
+        }
+        if (start >= path.len) {
+            start = path.len - (MAX_LABEL - 3);
+        }
+    }
+    iz written = 0;
+    if (truncated) {
+        for (int i = 0; i < 3 && written < out_capacity - 1; i++) {
+            out[written++] = '.';
+        }
+    }
+    iz copy = path.len - start;
+    iz const room = out_capacity - 1 - written;
+    if (copy > room) {
+        copy = room;
+    }
+    if (copy > 0) {
+        mem_copy(out + written, path.data + start, copy);
+    }
+    out[written + copy] = '\0';
+}
+
 static void draw_launcher(Ui* ui, UiModel const& model, UiCommand* command) {
     (void)ui;
     UiMedia const& media = model.media;
@@ -449,8 +491,13 @@ static void draw_launcher(Ui* ui, UiModel const& model, UiCommand* command) {
         ImGui::SeparatorText("Recent");
         for (u32 i = 0; i < recent->count; i++) {
             ImGui::PushID((int)i);
-            if (ImGui::Selectable(recent->paths[i].data, false, 0, ImVec2(0.0f, 0.0f))) {
+            char label[64];
+            recent_short_label(recent->paths[i], label, (iz)sizeof(label));
+            if (ImGui::Selectable(label, false, 0, ImVec2(0.0f, 0.0f))) {
                 command->open_recent = (s32)i;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%.*s", (int)recent->paths[i].len, recent->paths[i].data);
             }
             ImGui::PopID();
         }
@@ -503,8 +550,14 @@ void ui_frame(Ui* ui, UiModel const& model, UiCommand* command) {
                 if (ImGui::BeginMenu("Recent", model.recent && model.recent->count > 0)) {
                     for (u32 i = 0; i < model.recent->count; i++) {
                         ImGui::PushID((int)i);
-                        if (ImGui::MenuItem(model.recent->paths[i].data)) {
+                        char label[64];
+                        recent_short_label(model.recent->paths[i], label, (iz)sizeof(label));
+                        if (ImGui::MenuItem(label)) {
                             command->open_recent = (s32)i;
+                        }
+                        if (ImGui::IsItemHovered()) {
+                            ImGui::SetTooltip("%.*s", (int)model.recent->paths[i].len,
+                                              model.recent->paths[i].data);
                         }
                         ImGui::PopID();
                     }
