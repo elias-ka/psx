@@ -57,6 +57,27 @@ fails (as the non-template attempt did), stop and record numbers.
 - Combine modes into phase dispatch only: sustain can be any of the 4
   exp/dec combinations, so phase alone does not determine the body.
 
+## Measured Result — NOT LANDED (gate failed, reverted)
+
+Sampled TSC instrumentation (every 16th sample tick, Crash gameplay
+6,000 fields, identical `env_calls=2,344,840` on both sides; rdtsc
+overhead is equal and dilutes ratios toward 1.0):
+
+| Variant | Env ticks (median, 3 interleaved runs) | vs baseline |
+| --- | ---: | ---: |
+| Baseline (flag tests) | 39.9M | 1.000x |
+| Outlined `voice_env_tick_t` dispatch | 41.2M | 0.97x |
+| Force-inlined bodies | 39.2M | 1.006x |
+
+Sample-tick totals are unchanged within noise in both variants. The
+flag branches are predictable and cheap, most ticks early-return at the
+counter gate, and the exponential-decreasing division path is a small
+minority of calls — there is no mode-test cost of consequence to remove,
+consistent with the archived non-template attempt regressing ~5% from
+the same restructuring. Per D3 the change stops here: instrumentation
+and specialization were removed, tree restored (`git status` clean
+outside this change's artifacts), SPU ctest suite passes 3/3.
+
 ## Risks / Trade-offs
 
 - [Packed mode desyncs from latched flags] -> both written only in
