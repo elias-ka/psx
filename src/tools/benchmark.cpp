@@ -994,7 +994,7 @@ static bool run_raster() {
     state.area_right = 319;
     state.area_bottom = 239;
 
-    auto make_triangle = [](u16 flags, u16 tpage, u16 clut, u8 shade) {
+    auto make_triangle = [](u16 flags, u16 tpage, u16 clut, u8 shade, u16 leg = 255) {
         RasterPrim prim{};
         prim.kind = PrimKind::Triangle;
         prim.flags = flags;
@@ -1002,46 +1002,66 @@ static bool run_raster() {
         prim.clut = clut;
         prim.tpage = tpage;
         prim.verts[0] = {0, 0, shade, shade, shade, 0, 0};
-        prim.verts[1] = {255, 0, shade, shade, shade, 255, 0};
-        prim.verts[2] = {0, 255, shade, shade, shade, 0, 255};
+        prim.verts[1] = {leg, 0, shade, shade, shade, (u8)leg, 0};
+        prim.verts[2] = {0, leg, shade, shade, shade, 0, (u8)leg};
         return prim;
     };
 
     u32 const ITERATIONS = 2000;
     u32 const TRI_PIXELS = 255u * 255u / 2u;
+    // Small triangles run far more iterations so the timed region stays long
+    // enough for stable rates; setup cost dominates at this size.
+    u32 const SMALL_ITERATIONS = 1000000;
+    u32 const SMALL_TRI_PIXELS = 16u * 16u / 2u;
 
     struct Case {
         char const* name;
         RasterPrim prim;
+        u32 iterations;
+        u32 tri_pixels;
     };
     Case cases[] = {
         {"textured 4bpp",
-         make_triangle((u16)(PRIM_TEXTURED | PRIM_GOURAUD), 0, (u16)(256 << 6), 128)},
+         make_triangle((u16)(PRIM_TEXTURED | PRIM_GOURAUD), 0, (u16)(256 << 6), 128), ITERATIONS,
+         TRI_PIXELS},
         {"textured 8bpp",
-         make_triangle((u16)(PRIM_TEXTURED | PRIM_GOURAUD), (u16)(1u << 7), (u16)(256 << 6), 128)},
+         make_triangle((u16)(PRIM_TEXTURED | PRIM_GOURAUD), (u16)(1u << 7), (u16)(256 << 6), 128),
+         ITERATIONS, TRI_PIXELS},
         {"textured 16bpp",
-         make_triangle((u16)(PRIM_TEXTURED | PRIM_GOURAUD), (u16)(2u << 7), (u16)(256 << 6), 128)},
-        {"textured 4bpp flat", make_triangle((u16)PRIM_TEXTURED, 0, (u16)(256 << 6), 128)},
+         make_triangle((u16)(PRIM_TEXTURED | PRIM_GOURAUD), (u16)(2u << 7), (u16)(256 << 6), 128),
+         ITERATIONS, TRI_PIXELS},
+        {"textured 4bpp flat", make_triangle((u16)PRIM_TEXTURED, 0, (u16)(256 << 6), 128),
+         ITERATIONS, TRI_PIXELS},
         {"textured 4bpp semi flat",
-         make_triangle((u16)(PRIM_TEXTURED | PRIM_SEMI), 0, (u16)(256 << 6), 128)},
+         make_triangle((u16)(PRIM_TEXTURED | PRIM_SEMI), 0, (u16)(256 << 6), 128), ITERATIONS,
+         TRI_PIXELS},
         {"textured 4bpp raw flat",
-         make_triangle((u16)(PRIM_TEXTURED | PRIM_RAW), 0, (u16)(256 << 6), 128)},
+         make_triangle((u16)(PRIM_TEXTURED | PRIM_RAW), 0, (u16)(256 << 6), 128), ITERATIONS,
+         TRI_PIXELS},
         {"textured 8bpp flat",
-         make_triangle((u16)PRIM_TEXTURED, (u16)(1u << 7), (u16)(256 << 6), 128)},
+         make_triangle((u16)PRIM_TEXTURED, (u16)(1u << 7), (u16)(256 << 6), 128), ITERATIONS,
+         TRI_PIXELS},
         {"textured 16bpp flat",
-         make_triangle((u16)PRIM_TEXTURED, (u16)(2u << 7), (u16)(256 << 6), 128)},
-        {"gouraud", make_triangle((u16)PRIM_GOURAUD, 0, 0, 128)},
+         make_triangle((u16)PRIM_TEXTURED, (u16)(2u << 7), (u16)(256 << 6), 128), ITERATIONS,
+         TRI_PIXELS},
+        {"gouraud", make_triangle((u16)PRIM_GOURAUD, 0, 0, 128), ITERATIONS, TRI_PIXELS},
+        {"flat small", make_triangle(0, 0, 0, 128, 16), SMALL_ITERATIONS, SMALL_TRI_PIXELS},
+        {"textured flat small", make_triangle((u16)PRIM_TEXTURED, 0, (u16)(256 << 6), 128, 16),
+         SMALL_ITERATIONS, SMALL_TRI_PIXELS},
+        {"gouraud small", make_triangle((u16)PRIM_GOURAUD, 0, 0, 128, 16), SMALL_ITERATIONS,
+         SMALL_TRI_PIXELS},
     };
 
     for (Case& item : cases) {
         u64 start = machine_profile_now_ns();
-        for (u32 i = 0; i < ITERATIONS; i++) {
+        for (u32 i = 0; i < item.iterations; i++) {
             raster_draw(vram, &state, &item.prim);
         }
         f64 seconds = (f64)(machine_profile_now_ns() - start) / 1'000'000'000.0;
-        f64 pixels = (f64)ITERATIONS * (f64)TRI_PIXELS;
+        f64 pixels = (f64)item.iterations * (f64)item.tri_pixels;
         std::println("raster {:>14}: {:.3f} s  {:.1f} Mtris/s  {:.1f} Mpx/s", item.name, seconds,
-                     (f64)ITERATIONS / seconds / 1'000'000.0, pixels / seconds / 1'000'000.0);
+                     (f64)item.iterations / seconds / 1'000'000.0,
+                     pixels / seconds / 1'000'000.0);
     }
 
     RasterPrim fill{};
