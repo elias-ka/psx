@@ -32,6 +32,14 @@ using iz = std::ptrdiff_t; // signed index, pointer difference
 using uz = std::size_t;    // unsigned size
 // NOLINTEND(readability-identifier-naming)
 
+// Force inlining for hot per-instruction helpers. MSVC and GCC/Clang spell it
+// differently; keep the attribute in one place.
+#if defined(_MSC_VER)
+#define PSX_FORCEINLINE __forceinline
+#else
+#define PSX_FORCEINLINE inline __attribute__((always_inline))
+#endif
+
 // Diagnostics
 //
 // CHECK    always enabled.
