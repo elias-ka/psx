@@ -423,8 +423,8 @@ static void copy_word(Gpu* gpu, u32 word) {
         u32 px = gpu->copy_x + gpu->copy_cx;
         u32 py = gpu->copy_y + gpu->copy_cy;
         if ((px & (GPU_VRAM_WIDTH - 1)) + 1 < GPU_VRAM_WIDTH) {
-            iz index = (iz)(py & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH +
-                       (iz)(px & (GPU_VRAM_WIDTH - 1));
+            iz index =
+                (iz)(py & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH + (iz)(px & (GPU_VRAM_WIDTH - 1));
             mem_copy(&gpu->vram[index], &word, (iz)sizeof(word));
             if (gpu->pixel_tags != nullptr) {
                 u32 tag = gpu->prim_ordinal > 0xFFFFu ? 0xFFFFu : gpu->prim_ordinal;
