@@ -307,7 +307,7 @@ template <u32 Width>
 static u32 bus_read(Bus* bus, u32 addr) {
     bus->fault = false;
     u8* page = bus->read_page[addr >> BUS_PAGE_SHIFT];
-    if (page) {
+    if (page) [[likely]] {
         DCHECK((addr & (Width - 1u)) == 0);
         return load_value<Width>(page + (addr & BUS_PAGE_MASK));
     }
@@ -397,7 +397,7 @@ template <u32 Width>
 static void bus_write(Bus* bus, u32 addr, u32 value) {
     bus->fault = false;
     u8* page = bus->write_page[addr >> BUS_PAGE_SHIFT];
-    if (page) {
+    if (page) [[likely]] {
         DCHECK((addr & (Width - 1u)) == 0);
         store_value<Width>(page + (addr & BUS_PAGE_MASK), value);
         return;
@@ -412,7 +412,7 @@ u32 bus_read32(Bus* bus, u32 addr) { return bus_read<4>(bus, addr); }
 u32 bus_fetch32(Bus* bus, u32 addr) {
     bus->fault = false;
     u8* page = bus->read_page[addr >> BUS_PAGE_SHIFT];
-    if (page) {
+    if (page) [[likely]] {
         return load_value<4>(page + (addr & BUS_PAGE_MASK));
     }
     return bus_fetch_slow(bus, addr);

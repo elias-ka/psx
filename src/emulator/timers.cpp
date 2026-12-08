@@ -244,7 +244,7 @@ u32 timers_step(Timers* timers, u32 cycles, u32 hblank_ticks, u32 vblank_ticks) 
         u32 distance_to_target = (u32)((channel->target - channel->counter) & 0xFFFF);
         bool compare_in_window = distance_to_target != 0 && distance_to_target <= ticks;
         bool overflow_in_window = (u32)channel->counter + ticks >= 0xFFFF;
-        if (ticks < 0x10000 && !compare_in_window && !overflow_in_window) {
+        if (ticks < 0x10000 && !compare_in_window && !overflow_in_window) [[likely]] {
             channel->counter = (u16)(channel->counter + ticks);
         } else {
             u32 remaining = ticks;

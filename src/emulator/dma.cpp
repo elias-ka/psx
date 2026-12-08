@@ -603,6 +603,9 @@ void dma_run_pending(Machine* machine) {
     // Iterate only the requested channels. The common case is an empty mask, so
     // this is one load and a branch instead of a seven-channel loop.
     u32 pending = dma->pending_mask;
+    if (pending == 0) [[likely]] {
+        return;
+    }
     while (pending != 0) {
         u32 channel = (u32)std::countr_zero(pending);
         pending &= pending - 1u;

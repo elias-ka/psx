@@ -1668,7 +1668,7 @@ static u32 cpu_run_block_impl(Cpu* cpu, Bus* bus, CachedBlock const* block) {
     for (u8 i = 0; i < block->count; i++) {
         CachedOp const* op = &block->ops[i];
 
-        if ((op->flags & BLOCK_OP_LOCAL) != 0) {
+        if ((op->flags & BLOCK_OP_LOCAL) != 0) [[likely]] {
             state.delay_next = false;
             PendingLoad previous = state.pending_load;
             state.pending_load.valid = false;
