@@ -413,6 +413,37 @@ static void copy_word(Gpu* gpu, u32 word) {
         return;
     }
 
+    bool const unmasked = !gpu->mask_check && !gpu->mask_set;
+    // Adjacent-pair fast path: both halfwords land in the same row at
+    // contiguous VRAM addresses, so one u32 store replaces two indexed
+    // halfword stores. No hold may be pending (it would flush first), and
+    // the pair must not cross the row end or the VRAM right edge.
+    if (unmasked && !gpu->copy_hold_valid && gpu->copy_remaining >= 2 &&
+        gpu->copy_cx + 1 < gpu->copy_w) {
+        u32 px = gpu->copy_x + gpu->copy_cx;
+        u32 py = gpu->copy_y + gpu->copy_cy;
+        if ((px & (GPU_VRAM_WIDTH - 1)) + 1 < GPU_VRAM_WIDTH) {
+            iz index = (iz)(py & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH +
+                       (iz)(px & (GPU_VRAM_WIDTH - 1));
+            mem_copy(&gpu->vram[index], &word, (iz)sizeof(word));
+            if (gpu->pixel_tags != nullptr) {
+                u32 tag = gpu->prim_ordinal > 0xFFFFu ? 0xFFFFu : gpu->prim_ordinal;
+                u32 tag_pair = tag | (tag << 16);
+                mem_copy(&gpu->pixel_tags[index], &tag_pair, (iz)sizeof(tag_pair));
+            }
+            gpu->copy_remaining -= 2;
+            gpu->copy_cx += 2;
+            if (gpu->copy_cx >= gpu->copy_w) {
+                gpu->copy_cx = 0;
+                gpu->copy_cy++;
+            }
+            if (gpu->copy_remaining == 0) {
+                gpu->copy_active = false;
+            }
+            return;
+        }
+    }
+
     for (u32 i = 0; i < 2 && gpu->copy_remaining > 0; i++) {
         u32 px = gpu->copy_x + gpu->copy_cx;
         u32 py = gpu->copy_y + gpu->copy_cy;
@@ -430,7 +461,6 @@ static void copy_word(Gpu* gpu, u32 word) {
             gpu->copy_hold_valid = true;
         } else {
             flush_copy_hold(gpu);
-            bool const unmasked = !gpu->mask_check && !gpu->mask_set;
             if (unmasked && gpu->pixel_tags == nullptr) {
                 vram_put_transfer_plain(gpu, px, py, color);
             } else if (unmasked) {
