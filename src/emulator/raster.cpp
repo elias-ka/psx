@@ -150,11 +150,14 @@ static TextureInfo make_texture(u16 const* vram, u32 tpage, u16 clut, u32 tex_wi
 
 // ps1_docs/gpu/rendering-attributes.md: texture window mask/offset in 8-pixel
 // units, followed by per-axis VRAM wrapping.
+template <bool Window>
 static inline u16 sample_texel_4bpp_cached(TextureInfo const& tex, u16 const* clut, s32 u, s32 v) {
     u &= 0xFF;
     v &= 0xFF;
-    u = (s32)(((u32)u & tex.mask_u) | tex.or_u);
-    v = (s32)(((u32)v & tex.mask_v) | tex.or_v);
+    if constexpr (Window) {
+        u = (s32)(((u32)u & tex.mask_u) | tex.or_u);
+        v = (s32)(((u32)v & tex.mask_v) | tex.or_v);
+    }
 
     s32 tx = (tex.page_x + (u >> 2)) & (RASTER_WIDTH - 1);
     s32 ty = (tex.page_y + v) & (RASTER_HEIGHT - 1);
@@ -163,12 +166,14 @@ static inline u16 sample_texel_4bpp_cached(TextureInfo const& tex, u16 const* cl
     return clut[index];
 }
 
-template <u32 Depth>
+template <u32 Depth, bool Window>
 static inline u16 sample_texel_depth(TextureInfo const& tex, s32 u, s32 v) {
     u &= 0xFF;
     v &= 0xFF;
-    u = (s32)(((u32)u & tex.mask_u) | tex.or_u);
-    v = (s32)(((u32)v & tex.mask_v) | tex.or_v);
+    if constexpr (Window) {
+        u = (s32)(((u32)u & tex.mask_u) | tex.or_u);
+        v = (s32)(((u32)v & tex.mask_v) | tex.or_v);
+    }
 
     if constexpr (Depth == 0) {
         s32 tx = (tex.page_x + (u >> 2)) & (RASTER_WIDTH - 1);
@@ -455,7 +460,7 @@ static void write_span_untextured(SpanParams const& p) {
     }
 }
 
-template <u32 Depth, bool Plain>
+template <u32 Depth, bool Plain, bool Flat, bool Window>
 static void write_span_textured_t(SpanParams const& p) {
     // A four-bit CLUT is 16 entries. Loading it once per span keeps the
     // dependent pixel lookup in L1 instead of walking VRAM for every texel.
@@ -470,14 +475,17 @@ static void write_span_textured_t(SpanParams const& p) {
     s32 r = p.r;
     s32 g = p.g;
     s32 b = p.b;
+    (void)r;
+    (void)g;
+    (void)b;
     s64 u = p.u;
     s64 v = p.v;
     for (s32 i = 0; i < p.count; i++) {
         u16 texel;
         if constexpr (Depth == 0) {
-            texel = sample_texel_4bpp_cached(p.tex, clut, (s32)(u >> 16), (s32)(v >> 16));
+            texel = sample_texel_4bpp_cached<Window>(p.tex, clut, (s32)(u >> 16), (s32)(v >> 16));
         } else {
-            texel = sample_texel_depth<Depth>(p.tex, (s32)(u >> 16), (s32)(v >> 16));
+            texel = sample_texel_depth<Depth, Window>(p.tex, (s32)(u >> 16), (s32)(v >> 16));
         }
         if (texel != 0) {
             u32 tr8 = expand5(texel & 0x1F);
@@ -485,9 +493,9 @@ static void write_span_textured_t(SpanParams const& p) {
             u32 tb8 = expand5((texel >> 10) & 0x1F);
 
             if constexpr (Plain) {
-                u32 cr = p.flat ? (u32)r : clamp_u8(r >> 8);
-                u32 cg = p.flat ? (u32)g : clamp_u8(g >> 8);
-                u32 cb = p.flat ? (u32)b : clamp_u8(b >> 8);
+                u32 cr = Flat ? (u32)p.r : clamp_u8(r >> 8);
+                u32 cg = Flat ? (u32)p.g : clamp_u8(g >> 8);
+                u32 cb = Flat ? (u32)p.b : clamp_u8(b >> 8);
                 tr8 = (tr8 * cr) >> 7;
                 tg8 = (tg8 * cg) >> 7;
                 tb8 = (tb8 * cb) >> 7;
@@ -498,9 +506,9 @@ static void write_span_textured_t(SpanParams const& p) {
                     (u16)((tr8 >> 3) | ((tg8 >> 3) << 5) | ((tb8 >> 3) << 10) | (texel & 0x8000));
             } else {
                 if (!p.raw) {
-                    u32 cr = p.flat ? (u32)r : clamp_u8(r >> 8);
-                    u32 cg = p.flat ? (u32)g : clamp_u8(g >> 8);
-                    u32 cb = p.flat ? (u32)b : clamp_u8(b >> 8);
+                    u32 cr = Flat ? (u32)p.r : clamp_u8(r >> 8);
+                    u32 cg = Flat ? (u32)p.g : clamp_u8(g >> 8);
+                    u32 cb = Flat ? (u32)p.b : clamp_u8(b >> 8);
                     tr8 = (tr8 * cr) >> 7;
                     tg8 = (tg8 * cg) >> 7;
                     tb8 = (tb8 * cb) >> 7;
@@ -545,37 +553,51 @@ static void write_span_textured_t(SpanParams const& p) {
         // texel is zero, so a skipped texel cannot shift the rest of the span.
         u += p.du;
         v += p.dv;
-        r += p.dr;
-        g += p.dg;
-        b += p.db;
+        if constexpr (!Flat) {
+            r += p.dr;
+            g += p.dg;
+            b += p.db;
+        }
+    }
+}
+
+template <u32 Depth, bool Plain, bool Flat>
+static void write_span_textured_flags(SpanParams const& p, bool window) {
+    if (window) {
+        write_span_textured_t<Depth, Plain, Flat, true>(p);
+    } else {
+        write_span_textured_t<Depth, Plain, Flat, false>(p);
     }
 }
 
 static void write_span_textured(SpanParams const& p) {
     bool plain = !p.raw && !p.semi && !p.dither && !p.mask_check && !p.mask_set && !p.tag_dst;
+    bool window =
+        p.tex.mask_x != 0 || p.tex.mask_y != 0 || p.tex.offset_x != 0 || p.tex.offset_y != 0;
+#define WRITE_DEPTH(Depth)                                                                         \
+    if (plain) {                                                                                   \
+        if (p.flat) {                                                                              \
+            write_span_textured_flags<Depth, true, true>(p, window);                               \
+        } else {                                                                                   \
+            write_span_textured_flags<Depth, true, false>(p, window);                              \
+        }                                                                                          \
+    } else if (p.flat) {                                                                           \
+        write_span_textured_flags<Depth, false, true>(p, window);                                  \
+    } else {                                                                                       \
+        write_span_textured_flags<Depth, false, false>(p, window);                                 \
+    }
     switch (p.tex.depth) {
     case 0:
-        if (plain) {
-            write_span_textured_t<0, true>(p);
-        } else {
-            write_span_textured_t<0, false>(p);
-        }
+        WRITE_DEPTH(0)
         break;
     case 1:
-        if (plain) {
-            write_span_textured_t<1, true>(p);
-        } else {
-            write_span_textured_t<1, false>(p);
-        }
+        WRITE_DEPTH(1)
         break;
     default:
-        if (plain) {
-            write_span_textured_t<2, true>(p);
-        } else {
-            write_span_textured_t<2, false>(p);
-        }
+        WRITE_DEPTH(2)
         break;
     }
+#undef WRITE_DEPTH
 }
 
 // Emits one clipped scanline. `p` carries the primitive-wide flags and texture;

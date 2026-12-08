@@ -1021,6 +1021,11 @@ static bool run_raster() {
          make_triangle((u16)(PRIM_TEXTURED | PRIM_GOURAUD), (u16)(1u << 7), (u16)(256 << 6), 128)},
         {"textured 16bpp",
          make_triangle((u16)(PRIM_TEXTURED | PRIM_GOURAUD), (u16)(2u << 7), (u16)(256 << 6), 128)},
+        {"textured 4bpp flat", make_triangle((u16)PRIM_TEXTURED, 0, (u16)(256 << 6), 128)},
+        {"textured 8bpp flat",
+         make_triangle((u16)PRIM_TEXTURED, (u16)(1u << 7), (u16)(256 << 6), 128)},
+        {"textured 16bpp flat",
+         make_triangle((u16)PRIM_TEXTURED, (u16)(2u << 7), (u16)(256 << 6), 128)},
         {"gouraud", make_triangle((u16)PRIM_GOURAUD, 0, 0, 128)},
     };
 
