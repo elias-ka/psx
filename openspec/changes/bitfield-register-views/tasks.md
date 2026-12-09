@@ -40,7 +40,7 @@
 
 ## 10. Integration verification
 
-- [ ] 10.1 Full regression pass on the final tree; verify `ctest --test-dir out/build/x64-windows -R psx --output-on-failure` passes, `./out/build/x64-windows/bin/psx_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt` passes (29/29), and `./out/build/x64-windows/bin/psx_test.exe` exits 0
+- [x] 10.1 Full regression pass on the final tree; verify `ctest --test-dir out/build/x64-windows -R psx --output-on-failure` passes, `./out/build/x64-windows/bin/psx_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt` passes (29/29), and `./out/build/x64-windows/bin/psx_test.exe` exits 0
 
 ## Workflow follow-up
 
