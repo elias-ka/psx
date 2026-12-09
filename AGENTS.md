@@ -133,7 +133,8 @@ guessing.
   (allocation helpers like `push_array` intentionally read like functions).
 - No formatter is configured (no `.clang-format`/`.editorconfig`); match the
   surrounding style and do not reformat untouched code.
-- Prefer plain functions/data over templates.
+- Prefer plain functions/data over templates, but use templates where they
+  meaningfully avoid code duplication, such as custom containers.
 - Memory is arena-based: `arena_create`/`arena_destroy` for long-lived
   allocators; `push_array`, `push_struct`, `push_bytes`, `arena_push` instead
   of `new`/`malloc`/`std::vector`. `push_*` starts object lifetimes — no
