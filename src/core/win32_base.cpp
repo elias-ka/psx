@@ -52,14 +52,16 @@ void os_release(void* map, uz) { VirtualFree(map, 0, MEM_RELEASE); }
 #define MEM_REPLACE_PLACEHOLDER 0x00004000
 #endif
 #ifndef MEM_PRESERVE_PLACEHOLDER
-#define MEM_PRESERVE_PLACEHOLDER 0x00080000
+#define MEM_PRESERVE_PLACEHOLDER 0x00000002
 #endif
 
 using VirtualAlloc2Fn = void*(WINAPI*)(void*, void*, uz, u32, u32, void*, u32);
 using MapViewOfFile3Fn = void*(WINAPI*)(void*, void*, void*, u64, uz, u32, u32, void*, u32);
+using UnmapViewOfFileExFn = BOOL(WINAPI*)(void*, u32);
 
 static VirtualAlloc2Fn g_virtual_alloc2;
 static MapViewOfFile3Fn g_map_view3;
+static UnmapViewOfFileExFn g_unmap_view_ex;
 static u32 g_guest_window_count;
 
 static bool guest_window_load_api() {
@@ -77,8 +79,18 @@ static bool guest_window_load_api() {
 #pragma warning(disable : 4191)
     g_virtual_alloc2 = (VirtualAlloc2Fn)GetProcAddress(kernel, "VirtualAlloc2");
     g_map_view3 = (MapViewOfFile3Fn)GetProcAddress(kernel, "MapViewOfFile3");
+    HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+    if (kernel32 != nullptr) {
+        g_unmap_view_ex = (UnmapViewOfFileExFn)GetProcAddress(kernel32, "UnmapViewOfFileEx");
+    }
+    if (g_unmap_view_ex == nullptr) {
+        g_unmap_view_ex = (UnmapViewOfFileExFn)GetProcAddress(kernel, "UnmapViewOfFileEx");
+    }
 #pragma warning(pop)
-    return g_virtual_alloc2 != nullptr && g_map_view3 != nullptr;
+    // UnmapViewOfFileEx is required so destroy can restore placeholders and
+    // release every fragment of the reservation; without it the window
+    // would leak address space on teardown.
+    return g_virtual_alloc2 != nullptr && g_map_view3 != nullptr && g_unmap_view_ex != nullptr;
 }
 
 GuestWindow* guest_window_create(Arena* arena, iz reserve_size, iz backing_size) {
@@ -127,13 +139,34 @@ void guest_window_destroy(GuestWindow* window) {
         return;
     }
     bool live = window->base != nullptr || window->backing != nullptr;
+    // Splitting placeholders leaves the reservation as many separate
+    // allocations. Restore each view's placeholder on unmap, then free every
+    // reserved fragment: a single VirtualFree(base, 0, MEM_RELEASE) only
+    // releases the allocation containing base and fails outright once the
+    // base piece has been unmapped, leaking all remaining fragments.
     for (u32 i = 0; i < window->map_count; i++) {
-        UnmapViewOfFile(window->base + window->maps[i].guest_offset);
+        void* view = window->base + window->maps[i].guest_offset;
+        if (g_unmap_view_ex != nullptr) {
+            g_unmap_view_ex(view, MEM_PRESERVE_PLACEHOLDER);
+        } else {
+            UnmapViewOfFile(view);
+        }
     }
     window->map_count = 0;
     window->view_count = 0;
     if (window->base) {
-        VirtualFree(window->base, 0, MEM_RELEASE);
+        u8* cursor = window->base;
+        u8* end = cursor + window->size;
+        while (cursor < end) {
+            MEMORY_BASIC_INFORMATION info = {};
+            if (VirtualQuery(cursor, &info, sizeof(info)) == 0 || info.RegionSize == 0) {
+                break;
+            }
+            if (info.State == MEM_RESERVE) {
+                VirtualFree(info.BaseAddress, 0, MEM_RELEASE);
+            }
+            cursor = (u8*)info.BaseAddress + info.RegionSize;
+        }
         window->base = nullptr;
     }
     if (window->backing) {

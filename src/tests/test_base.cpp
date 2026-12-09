@@ -19,6 +19,12 @@
 #include <print>
 #include <thread>
 
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 static void check(bool condition, char const* message) {
     if (!condition) {
         std::println(stderr, "FAIL: {}", message);
@@ -229,6 +235,29 @@ static void test_machine_fastmem_fallback() {
 
     arena_destroy(arena);
 }
+
+#if defined(_WIN32)
+// Destroying a windowed machine must release the entire placeholder
+// reservation, not just the mapped views: every fragment left between views
+// has to return to MEM_FREE.
+static void test_guest_window_teardown_releases_reservation() {
+    Arena* arena = arena_create(64 << 20);
+    for (int i = 0; i < 3; i++) {
+        Machine* machine = machine_create(arena, MachineConfig{});
+        GuestWindow* window = machine->bus.window;
+        if (window == nullptr) {
+            machine_destroy(machine);
+            continue;
+        }
+        void* base = window->base;
+        machine_destroy(machine);
+        MEMORY_BASIC_INFORMATION info = {};
+        check(VirtualQuery(base, &info, sizeof(info)) != 0, "destroyed window range queryable");
+        check(info.State == MEM_FREE, "destroyed window reservation fully released");
+    }
+    arena_destroy(arena);
+}
+#endif
 
 static void test_guest_window_layout() {
     Arena* arena = arena_create(64 << 20);
@@ -5910,6 +5939,9 @@ int main() {
     test_bus_fastmem_surface();
     test_memory_map();
     test_machine_fastmem_fallback();
+#if defined(_WIN32)
+    test_guest_window_teardown_releases_reservation();
+#endif
     test_machine_lifetime();
     test_bus_cycles();
     test_bus_dram_ctrl();
