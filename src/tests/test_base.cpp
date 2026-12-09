@@ -1607,6 +1607,43 @@ static void test_jit_generation_flush() {
     arena_destroy(arena);
 }
 
+static void test_debugger_write_invalidates_jit() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+    DebugServer* server = debug_server_create(arena, machine, DebugServerConfig{});
+
+    u32 pc = 0x00100E00;
+    bus_write32(bus, pc + 0, 0x24080003); // addiu t0, zero, 3
+    write_jump(machine, pc + 4, pc);
+    bus_write32(bus, pc + 8, 0); // delay-slot nop
+    CachedBlock* block = code_cache_lookup(cache, bus, pc, nullptr, 0);
+    check(block != nullptr && block->count == 3, "debugger write block built");
+
+    cache->jit = jit_create(machine->persistent);
+    check(cache->jit != nullptr, "debugger write JIT created");
+    reset_cpu_for_program(machine, pc);
+    cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total + 200, {});
+    check(block->jit_state == JitState::Compiled, "debugger write block compiled first");
+    check(machine->cpu.gpr[8] == 3, "original words execute before the patch");
+
+    // Patch the first instruction through the debug write path, addiu t0, 7.
+    u8 patched[4] = {0x07, 0x00, 0x08, 0x24};
+    u32 generation = bus->code_generation;
+    check(debug_server_write_memory(server, pc, 4, patched), "debugger write succeeds");
+    check(bus->code_generation == generation + 1, "debugger write bumps code generation");
+
+    cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total, {});
+    check(block->jit_entry == nullptr, "patched words discard the compiled block");
+
+    reset_cpu_for_program(machine, pc);
+    cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total + 200, {});
+    check(machine->cpu.gpr[8] == 7, "patched words execute after scheduled resume");
+
+    arena_destroy(arena);
+}
+
 static void test_jit_fastmem_patch() {
     Arena* arena = arena_create(64 << 20);
     Machine* machine = machine_create(arena, MachineConfig{});
@@ -5966,6 +6003,7 @@ int main() {
     test_jit_r0_differential();
     test_jit_hot_threshold();
     test_jit_generation_flush();
+    test_debugger_write_invalidates_jit();
     test_jit_fastmem_patch();
     test_jit_fastmem_single_step();
     test_jit_memory_differential();

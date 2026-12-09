@@ -8,8 +8,8 @@
 
 ## 2. Debugger writes invalidate cached and compiled code (D2)
 
-- [ ] 2.1 Bump `bus->code_generation` after successful RAM writes in the debug server write path (`src/platform/debug_server.cpp`), mirroring the sideload copy in `src/emulator/sideload.cpp:40`; verify the `x64-windows-rel` build of `psx_test` and `psx` succeeds.
-- [ ] 2.2 Add a regression test: build and compile a RAM block, patch its words through the debug write path, resume scheduled execution, and verify the new words execute; verify with `ctest -R psx_base` and confirm the PeterLemon suite still passes unchanged.
+- [x] 2.1 Bump `bus->code_generation` after successful RAM writes in the debug server write path (`src/platform/debug_server.cpp`), mirroring the sideload copy in `src/emulator/sideload.cpp:40`; verify the `x64-windows-rel` build of `psx_test` and `psx` succeeds.
+- [x] 2.2 Add a regression test: build and compile a RAM block, patch its words through the debug write path, resume scheduled execution, and verify the new words execute; verify with `ctest -R psx_base` and confirm the PeterLemon suite still passes unchanged.
 
 ## 3. Sideload rejects loads beyond the active mirror window (D3)
 

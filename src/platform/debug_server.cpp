@@ -566,6 +566,12 @@ static bool write_guest(DebugServer* server, u32 address, u32 len, u8 const* dat
         mem_copy(target + region_offset, data, len);
         return true;
     }
+    if (len > 0) {
+        // A host-side write bypasses the guest flush contract; invalidate
+        // cached and compiled blocks so changed words are revalidated, like
+        // the sideload copy in psx_exe_load.
+        server->machine->bus.code_generation++;
+    }
     for (u32 at = 0; at < len;) {
         u32 current = address + at;
         u32 remaining = len - at;
@@ -590,6 +596,10 @@ static bool write_guest(DebugServer* server, u32 address, u32 len, u8 const* dat
         }
     }
     return true;
+}
+
+bool debug_server_write_memory(DebugServer* server, u32 address, u32 len, u8 const* data) {
+    return write_guest(server, address, len, data);
 }
 
 static void append_field_value(TextBuffer* text, DebugFieldView const& view) {

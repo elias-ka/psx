@@ -33,6 +33,10 @@ bool debug_server_has_client(DebugServer const* server);
 // per step.
 void debug_server_poll_idle(DebugServer* server);
 
+// The same guest write path RSP memory writes use, exposed for tests that
+// verify host-side writes invalidate cached code.
+bool debug_server_write_memory(DebugServer* server, u32 address, u32 len, u8 const* data);
+
 // Stable register-table accessors used by the RSP target description and by
 // tests that keep the XML and g-packet layouts in sync.
 u32 debug_server_register_count();
