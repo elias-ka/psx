@@ -29,10 +29,10 @@
 
 ## 6. Reclaim JIT spans on eviction and teardown (D4)
 
-- [ ] 6.1 Audit JIT backend ownership at call sites (`src/platform/launch.cpp`, test harnesses) and confirm where the final flush belongs; verify the audit result is recorded in the commit/PR description for this group.
-- [ ] 6.2 Add a span index to `CachedBlock`, set it when `jit_compile` publishes a span, and add an optional backend `retire` hook called by `code_cache_build` when overwriting a slot so the fault handler ignores the retired span; verify the `x64-windows-rel` build succeeds and `ctest -R psx_jaczekanski_cpu` passes.
-- [ ] 6.3 Add run-entry reclamation: release retired spans to the asmjit allocator and compact `spans[]`/`sites[]` at the existing safe point in `cpu_run_until` before `jit_bind`, only when retirements are pending; verify `ctest -R psx` passes, including patched-callsite execution after a reclaim.
-- [ ] 6.4 Flush all spans at JIT teardown in `launch_finish` and the test harnesses that own a backend; add a churn test that compiles and evicts many blocks and verifies later blocks still compile (no permanent fallback); verify with `ctest -R psx_base` and the full `ctest -R psx`.
+- [x] 6.1 Audit JIT backend ownership at call sites (`src/platform/launch.cpp`, test harnesses) and confirm where the final flush belongs; verify the audit result is recorded in the commit/PR description for this group.
+- [x] 6.2 Add a span index to `CachedBlock`, set it when `jit_compile` publishes a span, and add an optional backend `retire` hook called by `code_cache_build` when overwriting a slot so the fault handler ignores the retired span; verify the `x64-windows-rel` build succeeds and `ctest -R psx_jaczekanski_cpu` passes.
+- [x] 6.3 Add run-entry reclamation: release retired spans to the asmjit allocator and compact `spans[]`/`sites[]` at the existing safe point in `cpu_run_until` before `jit_bind`, only when retirements are pending; verify `ctest -R psx` passes, including patched-callsite execution after a reclaim.
+- [x] 6.4 Flush all spans at JIT teardown in `launch_finish` and the test harnesses that own a backend; add a churn test that compiles and evicts many blocks and verifies later blocks still compile (no permanent fallback); verify with `ctest -R psx_base` and the full `ctest -R psx`.
 
 ## 7. Integration verification
 

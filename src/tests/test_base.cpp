@@ -1695,6 +1695,45 @@ static void test_debugger_write_invalidates_jit() {
     arena_destroy(arena);
 }
 
+static void test_jit_span_reclaim_churn() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    Bus* bus = &machine->bus;
+    CodeCache* cache = &machine->cache;
+
+    // Two loop blocks hashing to the same cache slot: pc and pc + 64 KiB
+    // differ by BLOCK_CACHE_BLOCKS words (ps1_docs/system/memorymap.md).
+    u32 pc_a = 0x00100000;
+    bus_write32(bus, pc_a + 0, 0x25080001); // addiu t0, t0, 1
+    write_jump(machine, pc_a + 4, pc_a);
+    bus_write32(bus, pc_a + 8, 0); // delay-slot nop
+
+    u32 pc_b = 0x00110000;
+    bus_write32(bus, pc_b + 0, 0x3C091F80);  // lui t1, 0x1F80
+    bus_write32(bus, pc_b + 4, 0x35291070);  // ori t1, t1, 0x1070
+    bus_write32(bus, pc_b + 8, 0x8D280000);  // lw t0, 0(t1) -- I_STAT, patches once
+    write_jump(machine, pc_b + 12, pc_b);
+    bus_write32(bus, pc_b + 16, 0); // delay-slot nop
+
+    cache->jit = jit_create(machine->persistent);
+    check(cache->jit != nullptr, "span churn JIT created");
+
+    for (int round = 0; round < 24; round++) {
+        u32 pc = (round % 2 == 0) ? pc_a : pc_b;
+        reset_cpu_for_program(machine, pc);
+        cpu_run_until(&machine->cpu, bus, cache, machine->cpu.cycles_total + 120, {});
+        CachedBlock* block = code_cache_lookup(cache, bus, pc, nullptr, 0);
+        check(block != nullptr && block->pc == pc, "churn block resident after eviction rounds");
+        check(block->jit_entry != nullptr, "churn block still compiles after evictions");
+    }
+    check(jit_compile_count(cache->jit) >= 20, "compilation remains available after churn");
+    if (bus->fastmem_base != nullptr) {
+        check(jit_patch_count(cache->jit) > 0, "patched callsite survives reclaim cycles");
+    }
+
+    arena_destroy(arena);
+}
+
 static void test_jit_fastmem_patch() {
     Arena* arena = arena_create(64 << 20);
     Machine* machine = machine_create(arena, MachineConfig{});
@@ -6056,6 +6095,7 @@ int main() {
     test_jit_hot_threshold();
     test_jit_generation_flush();
     test_debugger_write_invalidates_jit();
+    test_jit_span_reclaim_churn();
     test_jit_fastmem_patch();
     test_jit_fastmem_single_step();
     test_jit_memory_differential();

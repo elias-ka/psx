@@ -77,6 +77,7 @@ struct JitSpan {
     iz size;
     u32 site_start;
     u32 site_count;
+    bool retired;
 };
 
 struct JitContext {
@@ -88,6 +89,7 @@ struct JitContext {
     u32 site_count;
     u32 slow_pcs[JIT_MAX_SLOW_PCS];
     u32 slow_pc_count;
+    u32 retired_count;
     bool fault_handler;
 };
 
@@ -1520,6 +1522,9 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block, Jit
 static JitCallsite* find_callsite(JitContext* jit, u8* host_pc, JitSpan** out_span) {
     for (u32 i = 0; i < jit->span_count; i++) {
         JitSpan* span = &jit->spans[i];
+        if (span->retired) {
+            continue;
+        }
         if (host_pc < span->rx || host_pc >= span->rx + span->size) {
             continue;
         }
@@ -1761,6 +1766,8 @@ static void* jit_compile(void* ctx, Bus* bus, CachedBlock* block) {
     info.size = (iz)code.code_size();
     info.site_start = site_start;
     info.site_count = emit.count;
+    info.retired = false;
+    block->jit_span_rx = info.rx;
     jit->compile_count++;
     return span.rx();
 }
@@ -1775,6 +1782,51 @@ static void jit_flush(void* ctx) {
     }
     jit->span_count = 0;
     jit->site_count = 0;
+    jit->retired_count = 0;
+}
+
+static void jit_retire(void* ctx, void* span_rx) {
+    JitContext* jit = (JitContext*)ctx;
+    if (jit == nullptr || span_rx == nullptr) {
+        return;
+    }
+    for (u32 i = 0; i < jit->span_count; i++) {
+        JitSpan& span = jit->spans[i];
+        if (span.rx == (u8*)span_rx && !span.retired) {
+            span.retired = true;
+            jit->retired_count++;
+            return;
+        }
+    }
+}
+
+// Releases retired spans and compacts the span/site registries in place.
+// Only call where no JIT code is executing: spans are identified by their RX
+// base, which compaction preserves, so block span pointers stay valid.
+static void jit_reclaim(void* ctx) {
+    JitContext* jit = (JitContext*)ctx;
+    if (jit == nullptr || jit->retired_count == 0) {
+        return;
+    }
+    u32 out_span = 0;
+    u32 out_site = 0;
+    for (u32 i = 0; i < jit->span_count; i++) {
+        JitSpan span = jit->spans[i];
+        if (span.retired) {
+            jit_runtime().allocator().release(span.rx);
+            continue;
+        }
+        if (span.site_count != 0 && span.site_start != out_site) {
+            mem_move(&jit->sites[out_site], &jit->sites[span.site_start],
+                     (iz)span.site_count * (iz)sizeof(JitCallsite));
+        }
+        span.site_start = out_site;
+        jit->spans[out_span++] = span;
+        out_site += span.site_count;
+    }
+    jit->span_count = out_span;
+    jit->site_count = out_site;
+    jit->retired_count = 0;
 }
 
 bool jit_host_supported() { return asmjit::Environment::host().is_arch_x64(); }
@@ -1801,6 +1853,7 @@ JitBackend* jit_create(Arena* arena) {
     ctx->patch_count = 0;
     ctx->site_count = 0;
     ctx->slow_pc_count = 0;
+    ctx->retired_count = 0;
     ctx->fault_handler = install_fault_handler();
 
     JitBackend* jit = push_struct(arena, JitBackend);
@@ -1810,5 +1863,7 @@ JitBackend* jit_create(Arena* arena) {
     jit->bind = jit_bind;
     jit->unbind = jit_unbind;
     jit->clear_slow = jit_clear_slow;
+    jit->retire = jit_retire;
+    jit->reclaim = jit_reclaim;
     return jit;
 }

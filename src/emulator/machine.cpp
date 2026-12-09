@@ -376,6 +376,11 @@ void machine_destroy(Machine* machine) {
     if (!machine) {
         return;
     }
+    // The JIT registry lives in a process-wide allocator, not this arena;
+    // release its spans now so they do not accumulate across machines.
+    if (machine->cache.jit != nullptr && machine->cache.jit->flush != nullptr) {
+        machine->cache.jit->flush(machine->cache.jit->ctx);
+    }
     if (machine->bus.window) {
         guest_window_destroy(machine->bus.window);
         machine->bus.window = nullptr;

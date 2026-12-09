@@ -156,6 +156,9 @@ struct CachedBlock {
     // generated block ends. `hot` counts executions before compilation.
     void* jit_entry;
     void* jit_chain_entry;
+    // RX base of this block's compiled span in the backend registry, or null.
+    // Stable across registry compaction; used to retire the span on eviction.
+    void* jit_span_rx;
     // Last resolved successor for the block-end fast path. The tag is checked
     // by generated code so a reused block slot cannot be entered.
     u32 jit_next_pc;
@@ -176,6 +179,12 @@ struct JitBackend {
     void (*unbind)(void* ctx);
     // Clears the guest PCs that faulted under the previous mapping.
     void (*clear_slow)(void* ctx);
+    // Marks the span at `span_rx` retired after its block was evicted. Memory
+    // is released only at the next run-entry reclaim, where no JIT code runs.
+    void (*retire)(void* ctx, void* span_rx);
+    // Releases retired spans and compacts the registries. No-op when nothing
+    // is retired; called between runs, before binding.
+    void (*reclaim)(void* ctx);
 };
 
 struct CodeCache {

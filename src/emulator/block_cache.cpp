@@ -542,6 +542,11 @@ static bool op_reads_reg(CachedOp const* op, u32 reg) {
 static CachedBlock* code_cache_build(CodeCache* cache, Bus* bus, u32 pc, u32 const* watch_pc,
                                      iz watch_count) {
     CachedBlock* block = &cache->blocks[(pc >> 2) & (BLOCK_CACHE_BLOCKS - 1)];
+    if (block->jit_span_rx != nullptr && cache->jit != nullptr &&
+        cache->jit->retire != nullptr) {
+        cache->jit->retire(cache->jit->ctx, block->jit_span_rx);
+    }
+    block->jit_span_rx = nullptr;
     block->pc = pc;
     block->generation = bus->code_generation;
     block->map_generation = bus->map_generation;

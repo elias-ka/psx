@@ -1812,6 +1812,7 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
                 CachedBlock* block = &cache->blocks[i];
                 block->jit_entry = nullptr;
                 block->jit_chain_entry = nullptr;
+                block->jit_span_rx = nullptr;
                 block->jit_next_pc = 0;
                 block->jit_next_block = nullptr;
                 block->jit_state = JitState::None;
@@ -1824,6 +1825,11 @@ CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, Cpu
         }
         cache->jit_generation = bus->code_generation;
         cache->jit_map_generation = bus->map_generation;
+    }
+    // Safe point for span reclamation: no compiled code is executing on this
+    // thread, so retired spans can be released and registries compacted.
+    if (cache->jit != nullptr && cache->jit->reclaim != nullptr) {
+        cache->jit->reclaim(cache->jit->ctx);
     }
     bool const jit_bound = cache->jit != nullptr && cache->jit->bind != nullptr;
     if (jit_bound) {
