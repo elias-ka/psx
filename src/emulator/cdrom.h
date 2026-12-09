@@ -96,7 +96,10 @@ struct CdromResponse {
 };
 
 struct Cdrom {
-    Disc disc;
+    // Host-owned disc table, borrowed for the machine's lifetime (the host
+    // `Launch` owns it; see machine_create). Never null: cdrom_init points
+    // it at an empty disc when the host supplied none.
+    Disc const* disc;
     // The console region the drive reports through GetID and Test 22h. It is
     // configuration, not drive state, so cdrom_reset preserves it.
     ConsoleRegion region;

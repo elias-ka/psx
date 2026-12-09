@@ -44,6 +44,9 @@ struct MachineConfig {
     iz bios_len = 0;
     PadInputFn pad_input = nullptr;
     void* pad_input_ctx = nullptr;
+    // Borrowed for the machine's lifetime: the host keeps the disc (and its
+    // file mappings) alive until the machine is destroyed. Cdrom reads
+    // through this pointer; it does not copy or own the table.
     Disc const* disc = nullptr;
     ConsoleRegion region = ConsoleRegion::America;
     SpuAudioSink* audio_sink = nullptr;

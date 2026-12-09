@@ -29,8 +29,8 @@ manifest-gated suites may skip — see AGENTS.md "Build and test").
 
 ## 4. Startup and ownership
 
-- [ ] 4.1 Defer `bus_rebuild_pages` during region registration (single rebuild after the last `bus_register` in `machine_create`); verify `ctest -R psx` and PeterLemon green and that a `psx_test_cpu` BIOS boot still works where registered
-- [ ] 4.2 Change `Cdrom` to hold `Disc const*`; update `cdrom_init`/`cdrom_reset` (drop the stack copy) and document the host lifetime requirement on `machine_create`; verify full build, `ctest -R psx`, and PeterLemon green
+- [x] 4.1 Defer `bus_rebuild_pages` during region registration (single rebuild after the last `bus_register` in `machine_create`); verify `ctest -R psx` and PeterLemon green and that a `psx_test_cpu` BIOS boot still works where registered
+- [x] 4.2 Change `Cdrom` to hold `Disc const*`; update `cdrom_init`/`cdrom_reset` (drop the stack copy) and document the host lifetime requirement on `machine_create`; verify full build, `ctest -R psx`, and PeterLemon green
 
 ## 5. Trace gating and sampling
 

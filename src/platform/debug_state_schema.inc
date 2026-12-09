@@ -2,7 +2,7 @@
 // Regenerate with: python tools/gen_debug_state.py
 
 static constexpr u32 DEBUG_STATE_SCHEMA_VERSION = 1;
-static constexpr u32 DEBUG_STATE_BUILD_TAG = 0x24B200D4;
+static constexpr u32 DEBUG_STATE_BUILD_TAG = 0xB6FB2594;
 
 
 static DebugFieldDesc const debug_fields_Machine[] = {
@@ -426,7 +426,7 @@ static DebugFieldDesc const debug_fields_CdromResponse[] = {
 static DebugStructDesc const debug_struct_CdromResponse = {"CdromResponse", DebugSubsystem::Count, debug_fields_CdromResponse, (u32)countof(debug_fields_CdromResponse), sizeof(CdromResponse)};
 
 static DebugFieldDesc const debug_fields_Cdrom[] = {
-    {"disc", DebugValueType::Struct, DebugFieldKind::Child, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cdrom, disc), sizeof(((Cdrom *)0)->disc), 1, 0, {0, 0}, nullptr, DebugSubsystem::Disc},
+    {"disc", DebugValueType::Pointer, DebugFieldKind::Excluded, DebugFieldCategory::Excluded, DebugDecoder::None, "host pointer", offsetof(Cdrom, disc), sizeof(((Cdrom *)0)->disc), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"region", DebugValueType::Enum, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cdrom, region), sizeof(((Cdrom *)0)->region), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"bank", DebugValueType::U8, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cdrom, bank), sizeof(((Cdrom *)0)->bank), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"command", DebugValueType::U8, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::CdromCommand, nullptr, offsetof(Cdrom, command), sizeof(((Cdrom *)0)->command), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},

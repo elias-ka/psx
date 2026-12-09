@@ -120,7 +120,7 @@ static u32 machine_io_read(void* ctx, u32 offset, u32 width) {
     u32 p = offset & 0xFFFu;
     if (p >= CDROM_IO_OFFSET && p < CDROM_IO_OFFSET + CDROM_SIZE) {
         u32 value = 0;
-        if (machine->cdrom.disc.present) {
+        if (machine->cdrom.disc->present) {
             value = cdrom_read(&machine->cdrom, p - CDROM_IO_OFFSET, width);
         }
         machine_trace_access(machine, "cd", p - CDROM_IO_OFFSET, false, value);
@@ -166,7 +166,7 @@ static void machine_io_write(void* ctx, u32 offset, u32 value, u32 width) {
     u32 p = offset & 0xFFFu;
     if (p >= CDROM_IO_OFFSET && p < CDROM_IO_OFFSET + CDROM_SIZE) {
         machine_trace_access(machine, "cd", p - CDROM_IO_OFFSET, true, value);
-        if (machine->cdrom.disc.present) {
+        if (machine->cdrom.disc->present) {
             cdrom_write(&machine->cdrom, p - CDROM_IO_OFFSET, value, width);
         }
         return;
