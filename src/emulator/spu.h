@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base.h"
+#include "bit_field.h"
 
 // Sound Processing Unit. ps1_docs/spu/soundprocessingunitspu.md
 //
@@ -98,20 +99,10 @@ enum : u32 {
 
 // ps1_docs/spu/soundprocessingunitspu.md, ATTR (SPUCNT).
 enum : u32 {
-    SPU_CNT_I2SA_INPUT = 1u << 0,
-    SPU_CNT_I2SB_INPUT = 1u << 1,
-    SPU_CNT_I2SA_REVERB = 1u << 2,
-    SPU_CNT_I2SB_REVERB = 1u << 3,
+    // Transfer-mode bits 4-5, mirrored into SPUSTAT; the register fields
+    // themselves live in the Spu.control view above.
     SPU_CNT_MODE_SHIFT = 4,
     SPU_CNT_MODE_MASK = 3u << SPU_CNT_MODE_SHIFT,
-    SPU_CNT_IRQ_ENABLE = 1u << 6,
-    SPU_CNT_REVERB_ENABLE = 1u << 7,
-    SPU_CNT_NOISE_STEP_SHIFT = 8,
-    SPU_CNT_NOISE_STEP_MASK = 3u << SPU_CNT_NOISE_STEP_SHIFT,
-    SPU_CNT_NOISE_SHIFT_SHIFT = 10,
-    SPU_CNT_NOISE_SHIFT_MASK = 0xFu << SPU_CNT_NOISE_SHIFT_SHIFT,
-    SPU_CNT_UNMUTE = 1u << 14,
-    SPU_CNT_ENABLE = 1u << 15,
 };
 
 // SPUCNT transfer modes (bits 5-4).
@@ -160,8 +151,24 @@ struct SpuVoice {
     u16 vol_right_reg;
     u16 pitch_reg;
     u16 start_address; // SSA, in 8-byte units
-    u16 adsr1_reg;
-    u16 adsr2_reg;
+    // ADSR1/ADSR2 segment fields. ps1_docs/spu/soundprocessingunitspu.md
+    union {
+        u16 adsr1_reg;
+        BitField<0, 4, u16> adsr1_sustain_level;
+        BitField<4, 4, u16> adsr1_decay_shift;
+        BitField<8, 2, u16> adsr1_attack_step;
+        BitField<10, 5, u16> adsr1_attack_shift;
+        BitField<15, 1, u16> adsr1_attack_exp;
+    };
+    union {
+        u16 adsr2_reg;
+        BitField<0, 5, u16> adsr2_release_shift;
+        BitField<5, 1, u16> adsr2_release_exp;
+        BitField<6, 2, u16> adsr2_sustain_step;
+        BitField<8, 5, u16> adsr2_sustain_shift;
+        BitField<14, 1, u16> adsr2_sustain_dec;
+        BitField<15, 1, u16> adsr2_sustain_exp;
+    };
 
     // Sweep volumes. 1F801C00h bit 15 selects sweep mode.
     s16 volume_left;
@@ -227,7 +234,21 @@ struct Spu {
     } cd_source;
 
     u32 cycle_accum;
-    u16 control;
+    // SPUCNT attribute register. ps1_docs/spu/soundprocessingunitspu.md
+    union {
+        u16 control;
+        BitField<0, 1, u16> control_i2sa_input;
+        BitField<1, 1, u16> control_i2sb_input;
+        BitField<2, 1, u16> control_i2sa_reverb;
+        BitField<3, 1, u16> control_i2sb_reverb;
+        BitField<4, 2, u16> control_mode;
+        BitField<6, 1, u16> control_irq_enable;
+        BitField<7, 1, u16> control_reverb_enable;
+        BitField<8, 2, u16> control_noise_step;
+        BitField<10, 4, u16> control_noise_shift;
+        BitField<14, 1, u16> control_unmute;
+        BitField<15, 1, u16> control_enable;
+    };
     u16 status;
     bool transfer_busy;
     bool irq;      // STATX bit 6 latch

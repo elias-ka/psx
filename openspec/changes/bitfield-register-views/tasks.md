@@ -15,7 +15,7 @@
 
 ## 4. SPU control and ADSR
 
-- [ ] 4.1 Add the SPUCNT control view and per-voice ADSR1/ADSR2 segment views, transcribed from the existing decode sites and cross-checked with `ps1_docs/spu/soundprocessingunitspu.md`; verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds and `ctest --test-dir out/build/x64-windows -R psx_spu --output-on-failure` passes
+- [x] 4.1 Add the SPUCNT control view and per-voice ADSR1/ADSR2 segment views, transcribed from the existing decode sites and cross-checked with `ps1_docs/spu/soundprocessingunitspu.md`; verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds and `ctest --test-dir out/build/x64-windows -R psx_spu --output-on-failure` passes
 
 ## 5. GTE command, flag, and color
 

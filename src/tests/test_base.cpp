@@ -4780,25 +4780,34 @@ static void test_spu_cd_audio() {
     machine->spu.cd_source.ctx = &fake;
     machine->spu.regs[SPU_OFFSET_AVOLL >> 1] = 0x7FFF;
     machine->spu.regs[SPU_OFFSET_AVOLR >> 1] = 0x7FFF;
-    machine->spu.control = SPU_CNT_ENABLE | SPU_CNT_UNMUTE | SPU_CNT_I2SA_INPUT;
+    machine->spu.control = 0;
+    machine->spu.control_enable = 1;
+    machine->spu.control_unmute = 1;
+    machine->spu.control_i2sa_input = 1;
 
     spu_step(&machine->spu, SPU_SAMPLE_CYCLES);
     spu_flush(&machine->spu);
     check(capture.count == 1 && capture.frames[0][0] == 0x0FFF && capture.frames[0][1] == 0x1FFF,
           "cd audio is mixed");
 
-    machine->spu.control = SPU_CNT_I2SA_INPUT; // voices disabled, CD still on
+    machine->spu.control = 0; // voices disabled, CD still on
+    machine->spu.control_i2sa_input = 1;
     spu_step(&machine->spu, SPU_SAMPLE_CYCLES);
     spu_flush(&machine->spu);
     check(capture.count == 2 && capture.frames[1][0] == 0x0FFF,
           "cd audio bypasses the spu enable and mute bits");
 
-    machine->spu.control = SPU_CNT_ENABLE | SPU_CNT_UNMUTE; // gate off
+    machine->spu.control = 0; // gate off
+    machine->spu.control_enable = 1;
+    machine->spu.control_unmute = 1;
     spu_step(&machine->spu, SPU_SAMPLE_CYCLES);
     spu_flush(&machine->spu);
     check(capture.count == 3 && capture.frames[2][0] == 0, "cd input enable gates audio");
 
-    machine->spu.control = SPU_CNT_ENABLE | SPU_CNT_UNMUTE | SPU_CNT_I2SA_INPUT;
+    machine->spu.control = 0;
+    machine->spu.control_enable = 1;
+    machine->spu.control_unmute = 1;
+    machine->spu.control_i2sa_input = 1;
     machine->spu.regs[SPU_OFFSET_AVOLL >> 1] = 0x4000;
     machine->spu.regs[SPU_OFFSET_AVOLR >> 1] = 0x4000;
     spu_step(&machine->spu, SPU_SAMPLE_CYCLES);

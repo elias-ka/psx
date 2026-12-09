@@ -97,26 +97,26 @@ static void voice_env_begin(SpuVoice* voice, SpuEnvPhase phase) {
 
     switch (phase) {
     case SpuEnvPhase::Attack:
-        exponential = (voice->adsr1_reg & 0x8000u) != 0;
-        shift = (voice->adsr1_reg >> 10) & 0x1Fu;
-        step_value = (voice->adsr1_reg >> 8) & 3u;
+        exponential = voice->adsr1_attack_exp != 0;
+        shift = (u32)voice->adsr1_attack_shift;
+        step_value = (u32)voice->adsr1_attack_step;
         decreasing = false;
         break;
     case SpuEnvPhase::Decay:
         exponential = true;
-        shift = (voice->adsr1_reg >> 4) & 0x0Fu;
+        shift = (u32)voice->adsr1_decay_shift;
         step_value = 0;
         decreasing = true;
         break;
     case SpuEnvPhase::Sustain:
-        exponential = (voice->adsr2_reg & 0x8000u) != 0;
-        decreasing = (voice->adsr2_reg & 0x4000u) != 0;
-        shift = (voice->adsr2_reg >> 8) & 0x1Fu;
-        step_value = (voice->adsr2_reg >> 6) & 3u;
+        exponential = voice->adsr2_sustain_exp != 0;
+        decreasing = voice->adsr2_sustain_dec != 0;
+        shift = (u32)voice->adsr2_sustain_shift;
+        step_value = (u32)voice->adsr2_sustain_step;
         break;
     case SpuEnvPhase::Release:
-        exponential = (voice->adsr2_reg & 0x0020u) != 0;
-        shift = voice->adsr2_reg & 0x1Fu;
+        exponential = voice->adsr2_release_exp != 0;
+        shift = (u32)voice->adsr2_release_shift;
         step_value = 0;
         decreasing = true;
         break;
@@ -162,7 +162,7 @@ static void voice_env_begin(SpuVoice* voice, SpuEnvPhase phase) {
 }
 
 static u32 voice_sustain_level(SpuVoice const* voice) {
-    u32 level = ((voice->adsr1_reg & 0x0Fu) + 1u) * 0x800u;
+    u32 level = ((u32)voice->adsr1_sustain_level + 1u) * 0x800u;
     return level > 0x7FFFu ? 0x7FFFu : level;
 }
 
@@ -246,7 +246,7 @@ static void spu_drain_fifo(Spu* spu) {
         spu->transfer_current = (spu->transfer_current + 2u) & SPU_RAM_MASK;
     }
     spu->fifo_count = 0;
-    if (wrote && (spu->control & SPU_CNT_IRQ_ENABLE) != 0) {
+    if (wrote && spu->control_irq_enable != 0) {
         spu->irq = true;
     }
 }
@@ -293,7 +293,7 @@ SpuTransferMode spu_transfer_mode(Spu const* spu) {
 
 bool spu_irq_level(Spu const* spu) {
     DCHECK(spu);
-    return spu->irq && (spu->control & SPU_CNT_IRQ_ENABLE) != 0;
+    return spu->irq && spu->control_irq_enable != 0;
 }
 
 u32 spu_transfer_read_word(Spu* spu) {
@@ -331,7 +331,7 @@ void spu_flush(Spu* spu) {
 static void voice_fetch_block(Spu* spu, SpuVoice* voice) {
     u32 address = voice->address & SPU_RAM_MASK;
     u32 irqa = (u32)spu->regs[SPU_OFFSET_IRQA >> 1] * 8u;
-    if (address == irqa && (spu->control & SPU_CNT_IRQ_ENABLE) != 0) {
+    if (address == irqa && spu->control_irq_enable != 0) {
         spu->irq = true;
     }
     for (u32 i = 0; i < 16; i++) {
@@ -573,7 +573,7 @@ static void spu_sample_tick(Spu* spu) {
 
     // ps1_docs/spu/…, ATTR: bit15 enables the SPU and bit14 unmutes it.
     // Main volume is applied after the voice sum.
-    if ((spu->control & SPU_CNT_ENABLE) == 0 || (spu->control & SPU_CNT_UNMUTE) == 0) {
+    if (spu->control_enable == 0 || spu->control_unmute == 0) {
         mix_left = 0;
         mix_right = 0;
     } else {
@@ -594,7 +594,7 @@ static void spu_sample_tick(Spu* spu) {
     if (spu->cd_source.frame) {
         spu->cd_source.frame(spu->cd_source.ctx, &cd_left, &cd_right);
     }
-    if ((spu->control & SPU_CNT_I2SA_INPUT) != 0) {
+    if (spu->control_i2sa_input != 0) {
         s32 vol_left = (s16)spu->regs[SPU_OFFSET_AVOLL >> 1];
         s32 vol_right = (s16)spu->regs[SPU_OFFSET_AVOLR >> 1];
         mix_left += ((s32)cd_left * vol_left) >> 15;
@@ -837,15 +837,15 @@ static void spu_write_halfword(Spu* spu, u32 offset, u32 value) {
     }
     if (offset == SPU_OFFSET_SPUCNT) {
         spu->control = half;
-        if ((half & SPU_CNT_IRQ_ENABLE) == 0) {
+        if (spu->control_irq_enable == 0) {
             spu->irq = false; // ATTR bit 6 clear acknowledges the request
         }
         // The low six bits settle into SPUSTAT. Applying them on write keeps
         // status polls in the test ROMs deterministic and stays inside the
         // documented one-sample window.
         spu->status = (u16)((spu->status & ~SPU_STAT_MODE_MASK) | (half & SPU_STAT_MODE_MASK));
-        u32 noise_shift = (half & SPU_CNT_NOISE_SHIFT_MASK) >> SPU_CNT_NOISE_SHIFT_SHIFT;
-        u32 noise_step = (half & SPU_CNT_NOISE_STEP_MASK) >> SPU_CNT_NOISE_STEP_SHIFT;
+        u32 noise_shift = (u32)spu->control_noise_shift;
+        u32 noise_step = (u32)spu->control_noise_step;
         u32 period = 0x20000u >> (noise_shift > 16u ? 16u : noise_shift);
         u32 divisor = period / (4u + noise_step);
         spu->noise_divisor = divisor > 0u ? divisor : 1u;
