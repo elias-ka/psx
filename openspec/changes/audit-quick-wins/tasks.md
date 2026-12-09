@@ -39,9 +39,9 @@ manifest-gated suites may skip — see AGENTS.md "Build and test").
 
 ## 6. Hygiene
 
-- [ ] 6.1 Fix the stale 256-cycle comment in `machine.h` to match `MACHINE_DEVICE_BATCH_CYCLES = 768`; verify by reading the comment against the constant (docs-only commit)
-- [ ] 6.2 Add `static_assert` that `CHANNEL_NAMES` in `log.cpp` matches `Channel::Count`, and check the reopen `fopen` result in `LogFileSink::truncate()`; verify full build + `ctest -R psx` green
-- [ ] 6.3 Warn on unknown INI sections/keys in `settings.cpp` load (matching the existing bad-value warnings, via `LOG_` channels not `std::print`); verify by loading a hand-written ini with an unknown key through `psx --help`-adjacent startup path and observing the warning, plus `ctest -R psx` green
+- [x] 6.1 Fix the stale 256-cycle comment in `machine.h` to match `MACHINE_DEVICE_BATCH_CYCLES = 768`; verify by reading the comment against the constant (docs-only commit)
+- [x] 6.2 Add `static_assert` that `CHANNEL_NAMES` in `log.cpp` matches `Channel::Count`, and check the reopen `fopen` result in `LogFileSink::truncate()`; verify full build + `ctest -R psx` green
+- [x] 6.3 Warn on unknown INI sections/keys in `settings.cpp` load (matching the existing bad-value warnings, via `LOG_` channels not `std::print`); verify by loading a hand-written ini with an unknown key through `psx --help`-adjacent startup path and observing the warning, plus `ctest -R psx` green
 
 ## Workflow follow-up
 

@@ -407,6 +407,14 @@ static void test_settings_vsync() {
     check(damaged.vsync, "damaged vsync value keeps the default");
     check(warnings.len > 0, "damaged vsync value warns");
 
+    Str unknown_text = "[video]\nbogus_key = 1\n[mystery]\nwhatever = 2\n";
+    check(file_write(path, (u8 const*)unknown_text.data, unknown_text.len),
+          "unknown-key settings written");
+    Options unknown{};
+    settings_load(arena, path, &unknown, &recent, &warnings);
+    check(str_contains(warnings, "unknown key bogus_key"), "unknown ini key warns");
+    check(str_contains(warnings, "unknown section mystery"), "unknown ini section warns");
+
     std::remove(str_to_cstr(arena, path));
     arena_destroy(arena);
 }
