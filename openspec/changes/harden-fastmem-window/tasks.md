@@ -36,8 +36,8 @@
 
 ## 7. Integration verification
 
-- [ ] 7.1 Build all targets (`cmake --build --preset x64-windows-rel --target psx_cli psx psx_test psx_test_cpu psx_test_peterlemon psx_bench`) with no new warnings, then run `ctest --test-dir out/build/x64-windows -R psx --output-on-failure` (20/20) and `psx_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt` (29/29, exit 0).
-- [ ] 7.2 Spot-check the differential fastmem modes already in the suites (`--fastmem on/off` paths in `psx_test`, benchmark scheduled/JIT runs) to confirm guest state and cycles are unchanged by the teardown, invalidation, and reclaim changes.
+- [x] 7.1 Build all targets (`cmake --build --preset x64-windows-rel --target psx_cli psx psx_test psx_test_cpu psx_test_peterlemon psx_bench`) with no new warnings, then run `ctest --test-dir out/build/x64-windows -R psx --output-on-failure` (20/20) and `psx_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt` (29/29, exit 0).
+- [x] 7.2 Spot-check the differential fastmem modes already in the suites (`--fastmem on/off` paths in `psx_test`, benchmark scheduled/JIT runs) to confirm guest state and cycles are unchanged by the teardown, invalidation, and reclaim changes.
 
 ## Workflow follow-up
 
