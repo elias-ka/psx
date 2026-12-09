@@ -149,10 +149,9 @@ static void begin_read(Gpu* gpu) {
     gpu->read_y = (xy >> 16) & 0x1FF;
     gpu->read_w = w;
     gpu->read_h = h;
-    gpu->read_count = w * h;
     gpu->read_cx = 0;
     gpu->read_cy = 0;
-    gpu->read_remaining = gpu->read_count;
+    gpu->read_remaining = w * h;
     gpu->read_active = true;
     gpu->info_valid = false; // a VRAM read replaces the GP1(10) latch
     gpu->gpu_stats.read_pixels += (u64)w * (u64)h;
@@ -395,13 +394,12 @@ static void begin_upload(Gpu* gpu) {
     gpu->copy_y = (xy >> 16) & 0x1FF;
     gpu->copy_w = w;
     gpu->copy_h = h;
-    gpu->copy_pixels = w * h;
     gpu->copy_cx = 0;
     gpu->copy_cy = 0;
-    gpu->copy_remaining = gpu->copy_pixels;
+    gpu->copy_remaining = w * h;
     gpu->copy_hold_valid = false;
-    gpu->copy_active = gpu->copy_pixels != 0;
-    gpu->gpu_stats.upload_pixels += (u64)gpu->copy_pixels;
+    gpu->copy_active = gpu->copy_remaining != 0;
+    gpu->gpu_stats.upload_pixels += (u64)w * h;
 }
 
 static void copy_word(Gpu* gpu, u32 word) {
@@ -1048,8 +1046,8 @@ static void gp1_write_command(Gpu* gpu, u32 command, u32 param) {
         break;
     }
     case 0x09:
-        // The upper-VRAM bit is accepted; the 1 MB model does not change.
-        gpu->vram_upper_enable = (param & 1) != 0;
+        // The upper-VRAM bit is accepted and ignored; the 1 MB model does
+        // not change.
         break;
     default:
         break;

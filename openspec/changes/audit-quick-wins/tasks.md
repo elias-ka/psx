@@ -16,11 +16,11 @@ manifest-gated suites may skip — see AGENTS.md "Build and test").
 
 ## 2. Dead state removal + schema regeneration
 
-- [ ] 2.1 Remove `SpuVoice::vol_left_reg`/`vol_right_reg` writes and fields (`spu.h`, `spu.cpp`); verify full build + `ctest -R psx` green (SPU ROM suites where registered)
-- [ ] 2.2 Remove write-only `Cdrom::hchpctl` and `Gpu::vram_upper_enable`; verify full build + `ctest -R psx` green
-- [ ] 2.3 Remove `Gpu::copy_pixels`/`read_count` duplicates (keep `copy_remaining`/`read_remaining` as the single source) and dead `JitCallsite` fields (`width`/`sign`/`dst`/`load_mode`); verify full build, `ctest -R psx`, and `./out/build/x64-windows/bin/psx_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt` green
-- [ ] 2.4 Remove unreachable `CARD_PHASE_READ_END`/`CARD_PHASE_WRITE_END` phases; verify full build + `ctest -R psx` green
-- [ ] 2.5 Regenerate `src/platform/debug_state_schema.inc` via `tools/gen_debug_state.py` and verify `ctest -R psx` (including the new schema check from 1.3) passes with the removed paths absent
+- [x] 2.1 Remove `SpuVoice::vol_left_reg`/`vol_right_reg` writes and fields (`spu.h`, `spu.cpp`); verify full build + `ctest -R psx` green (SPU ROM suites where registered)
+- [x] 2.2 Remove write-only `Cdrom::hchpctl` and `Gpu::vram_upper_enable`; verify full build + `ctest -R psx` green
+- [x] 2.3 Remove `Gpu::copy_pixels`/`read_count` duplicates (keep `copy_remaining`/`read_remaining` as the single source) and dead `JitCallsite` fields (`width`/`sign`/`dst`/`load_mode`); verify full build, `ctest -R psx`, and `./out/build/x64-windows/bin/psx_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt` green
+- [x] 2.4 Remove unreachable `CARD_PHASE_READ_END`/`CARD_PHASE_WRITE_END` phases; verify full build + `ctest -R psx` green
+- [x] 2.5 Regenerate `src/platform/debug_state_schema.inc` via `tools/gen_debug_state.py` and verify `ctest -R psx` (including the new schema check from 1.3) passes with the removed paths absent
 
 ## 3. Named constants and DMA decode unification
 

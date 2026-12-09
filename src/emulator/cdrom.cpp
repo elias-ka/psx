@@ -268,7 +268,6 @@ static void cdrom_reset_decoder(Cdrom* cdrom) {
     // ps1_docs/cdr/cdromdrive.md, HCLRCTL.
     cdrom->bank = 0;
     cdrom->hintmsk = 0;
-    cdrom->hchpctl = 0;
     cdrom->param_count = 0;
     cdrom->atv[0] = 0x80;
     cdrom->atv[1] = 0;
@@ -312,7 +311,7 @@ static void cdrom_write_hclrctl(Cdrom* cdrom, u8 value) {
 }
 
 static void cdrom_write_hchpctl(Cdrom* cdrom, u8 value) {
-    cdrom->hchpctl = value;
+    // HCHPCTL itself is write-only in this model; only BFRD has an effect.
     if ((value & 0x80u) != 0 && cdrom->data_pending) { // BFRD
         cdrom->data_pos = 0;
         cdrom->data_request = true;

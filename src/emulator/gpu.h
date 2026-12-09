@@ -90,7 +90,6 @@ struct Gpu {
     u32 copy_y;
     u32 copy_w;
     u32 copy_h;
-    u32 copy_pixels;
     u32 copy_cx;
     u32 copy_cy;
     u32 copy_remaining;
@@ -150,8 +149,6 @@ struct Gpu {
     };
     u32 dma_direction;
     bool display_enabled;
-    // GP1(09) VRAM size bit, latched but the 1 MB model is unchanged.
-    bool vram_upper_enable;
 
     // NTSC scanline/field clock. ps1_docs/gpu/status-register.md
     u32 scanline;
@@ -188,7 +185,6 @@ struct Gpu {
     u32 read_y;
     u32 read_w;
     u32 read_h;
-    u32 read_count;
     u32 read_cx;
     u32 read_cy;
     u32 read_remaining;

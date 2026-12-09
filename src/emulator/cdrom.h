@@ -126,7 +126,6 @@ struct Cdrom {
     u32 interrupt_spacing;
 
     u8 hintmsk;
-    u8 hchpctl;
     // SetMode parameter byte. ps1_docs/cdr/cdromdrive.md, Setmode command.
     union {
         u8 mode;

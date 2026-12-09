@@ -2,7 +2,7 @@
 // Regenerate with: python tools/gen_debug_state.py
 
 static constexpr u32 DEBUG_STATE_SCHEMA_VERSION = 1;
-static constexpr u32 DEBUG_STATE_BUILD_TAG = 0xD563C14A;
+static constexpr u32 DEBUG_STATE_BUILD_TAG = 0x24B200D4;
 
 
 static DebugFieldDesc const debug_fields_Machine[] = {
@@ -219,7 +219,6 @@ static DebugFieldDesc const debug_fields_Gpu[] = {
     {"copy_y", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, copy_y), sizeof(((Gpu *)0)->copy_y), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"copy_w", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, copy_w), sizeof(((Gpu *)0)->copy_w), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"copy_h", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, copy_h), sizeof(((Gpu *)0)->copy_h), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
-    {"copy_pixels", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, copy_pixels), sizeof(((Gpu *)0)->copy_pixels), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"copy_cx", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, copy_cx), sizeof(((Gpu *)0)->copy_cx), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"copy_cy", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, copy_cy), sizeof(((Gpu *)0)->copy_cy), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"copy_remaining", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, copy_remaining), sizeof(((Gpu *)0)->copy_remaining), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
@@ -257,7 +256,6 @@ static DebugFieldDesc const debug_fields_Gpu[] = {
     {"display_mode", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, display_mode), sizeof(((Gpu *)0)->display_mode), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"dma_direction", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, dma_direction), sizeof(((Gpu *)0)->dma_direction), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"display_enabled", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, display_enabled), sizeof(((Gpu *)0)->display_enabled), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
-    {"vram_upper_enable", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, vram_upper_enable), sizeof(((Gpu *)0)->vram_upper_enable), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"scanline", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, scanline), sizeof(((Gpu *)0)->scanline), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"hblank_count", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, hblank_count), sizeof(((Gpu *)0)->hblank_count), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"vblank_count", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, vblank_count), sizeof(((Gpu *)0)->vblank_count), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
@@ -278,7 +276,6 @@ static DebugFieldDesc const debug_fields_Gpu[] = {
     {"read_y", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, read_y), sizeof(((Gpu *)0)->read_y), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"read_w", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, read_w), sizeof(((Gpu *)0)->read_w), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"read_h", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, read_h), sizeof(((Gpu *)0)->read_h), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
-    {"read_count", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, read_count), sizeof(((Gpu *)0)->read_count), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"read_cx", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, read_cx), sizeof(((Gpu *)0)->read_cx), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"read_cy", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, read_cy), sizeof(((Gpu *)0)->read_cy), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"read_remaining", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Gpu, read_remaining), sizeof(((Gpu *)0)->read_remaining), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
@@ -357,8 +354,6 @@ static DebugFieldDesc const debug_fields_SpuSweep[] = {
 static DebugStructDesc const debug_struct_SpuSweep = {"SpuSweep", DebugSubsystem::Count, debug_fields_SpuSweep, (u32)countof(debug_fields_SpuSweep), sizeof(SpuSweep)};
 
 static DebugFieldDesc const debug_fields_SpuVoice[] = {
-    {"vol_left_reg", DebugValueType::U16, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(SpuVoice, vol_left_reg), sizeof(((SpuVoice *)0)->vol_left_reg), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
-    {"vol_right_reg", DebugValueType::U16, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(SpuVoice, vol_right_reg), sizeof(((SpuVoice *)0)->vol_right_reg), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"pitch_reg", DebugValueType::U16, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(SpuVoice, pitch_reg), sizeof(((SpuVoice *)0)->pitch_reg), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"start_address", DebugValueType::U16, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(SpuVoice, start_address), sizeof(((SpuVoice *)0)->start_address), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"adsr1_reg", DebugValueType::U16, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::SpuAdsr1, nullptr, offsetof(SpuVoice, adsr1_reg), sizeof(((SpuVoice *)0)->adsr1_reg), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
@@ -451,7 +446,6 @@ static DebugFieldDesc const debug_fields_Cdrom[] = {
     {"promote_timer", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cdrom, promote_timer), sizeof(((Cdrom *)0)->promote_timer), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"interrupt_spacing", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cdrom, interrupt_spacing), sizeof(((Cdrom *)0)->interrupt_spacing), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"hintmsk", DebugValueType::U8, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cdrom, hintmsk), sizeof(((Cdrom *)0)->hintmsk), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
-    {"hchpctl", DebugValueType::U8, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cdrom, hchpctl), sizeof(((Cdrom *)0)->hchpctl), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"mode", DebugValueType::U8, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::CdromMode, nullptr, offsetof(Cdrom, mode), sizeof(((Cdrom *)0)->mode), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"filter_file", DebugValueType::U8, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cdrom, filter_file), sizeof(((Cdrom *)0)->filter_file), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"filter_channel", DebugValueType::U8, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cdrom, filter_channel), sizeof(((Cdrom *)0)->filter_channel), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
