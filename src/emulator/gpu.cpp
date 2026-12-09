@@ -172,11 +172,11 @@ static u32 read_next_halfword(Gpu* gpu) {
     return value;
 }
 
-static bool gpu_interlace_enabled(Gpu const* gpu) { return (gpu->display_mode & 0x20) != 0; }
+static bool gpu_interlace_enabled(Gpu const* gpu) { return gpu->dm_interlace != 0; }
 
 // GP1(08) bit 3 selects NTSC (0) or PAL (1) video mode.
 // ps1_docs/gpu/display-control-commands-gp1.md
-static bool gpu_pal_mode(Gpu const* gpu) { return (gpu->display_mode & 0x08) != 0; }
+static bool gpu_pal_mode(Gpu const* gpu) { return gpu->dm_pal != 0; }
 
 // ps1_docs/gpu/timings.md
 static u32 gpu_line_half_cycles(Gpu const* gpu) {
@@ -229,12 +229,13 @@ static void gpu_update_field_status(Gpu* gpu) {
         // picture, not only inside Y1..Y2. Software polls this bit to detect a
         // new line even when it programs an out-of-field display area.
         // ps1_docs/gpu/status-register.md, bit 31.
-        u32 visible_lines = (gpu->status & (1u << 20)) != 0 ? 256u : 240u;
+        u32 visible_lines = gpu->status_pal ? 256u : 240u;
         bit31 = gpu->scanline < visible_lines ? (gpu->scanline & 1u) : 0u;
         bit13 = 1;
     }
 
-    gpu->status = (gpu->status & ~((1u << 31) | (1u << 13))) | (bit31 << 31) | (bit13 << 13);
+    gpu->status_row_parity = bit31;
+    gpu->status_interlace_field = bit13;
 }
 
 static bool gpu_advance_scanline(Gpu* gpu, u32 line_half_cycles) {
@@ -367,9 +368,9 @@ static void fill_rect(Gpu* gpu, u32 x, u32 y, u32 w, u32 h, u16 color) {
     w = ((w & 0x3FF) + 0x0F) & ~0x0Fu;
     h &= 0x1FF;
 
-    bool const dfe = (gpu->status & (1u << 10)) != 0;
+    bool const dfe = gpu->status_dfe != 0;
     bool const interlace = gpu_interlace_enabled(gpu);
-    u32 const field = (gpu->status >> 31) & 1u;
+    u32 const field = (u32)gpu->status_row_parity;
     u16 const tag = (u16)(gpu->prim_ordinal > 0xFFFFu ? 0xFFFFu : gpu->prim_ordinal);
 
     for (u32 yy = 0; yy < h; yy++) {
@@ -526,8 +527,8 @@ static void vram_copy(Gpu* gpu) {
 static RasterState const* gpu_current_raster_state(Gpu* gpu) {
     RasterState* state = &gpu->raster_state;
     if (gpu->raster_state_dirty) {
-        state->tpage = gpu->tpage;
-        state->tex_window = gpu->tex_window;
+        state->tpage.value = gpu->tpage.value;
+        state->tex_window.value = gpu->tex_window.value;
         state->offset_x = gpu->draw_offset_x;
         state->offset_y = gpu->draw_offset_y;
         state->area_left = gpu->draw_area_left;
@@ -541,9 +542,9 @@ static RasterState const* gpu_current_raster_state(Gpu* gpu) {
 
     // These change with the field clock or the command trace, not with the
     // draw-state registers.
-    state->dfe = (gpu->status & (1u << 10)) != 0 ? 1 : 0;
+    state->dfe = (u8)gpu->status_dfe;
     state->interlace = gpu_interlace_enabled(gpu) ? 1 : 0;
-    state->field_bit = (u8)((gpu->status >> 31) & 1u);
+    state->field_bit = (u8)gpu->status_row_parity;
     state->tags = gpu->pixel_tags;
     state->tag = (u16)(gpu->prim_ordinal > 0xFFFFu ? 0xFFFFu : gpu->prim_ordinal);
     return state;
@@ -672,10 +673,10 @@ static void decode_rect(Gpu* gpu, u8 opcode) {
     if (semi) {
         prim.flags |= PRIM_SEMI;
     }
-    if (gpu->tpage & (1u << 12)) {
+    if (gpu->tpage.flip_x) {
         prim.flags |= PRIM_FLIP_X;
     }
-    if (gpu->tpage & (1u << 13)) {
+    if (gpu->tpage.flip_y) {
         prim.flags |= PRIM_FLIP_Y;
     }
 
@@ -723,11 +724,11 @@ static void apply_draw_state(Gpu* gpu, u32 opcode) {
 
     switch (opcode) {
     case 0xE1:
-        gpu->tpage = param;
+        gpu->tpage.value = param;
         gpu->status = (gpu->status & ~0x7FFu) | (param & 0x7FFu);
         break;
     case 0xE2:
-        gpu->tex_window = param & 0xFFFFF;
+        gpu->tex_window.value = param & 0xFFFFF;
         break;
     case 0xE3:
         gpu->draw_area_left = (s32)(param & 0x3FF);
@@ -744,8 +745,8 @@ static void apply_draw_state(Gpu* gpu, u32 opcode) {
     case 0xE6:
         gpu->mask_set = (param & 1) != 0;
         gpu->mask_check = (param & 2) != 0;
-        gpu->status = (gpu->status & ~0x1800u) | (gpu->mask_set ? 0x800u : 0u) |
-                      (gpu->mask_check ? 0x1000u : 0u);
+        gpu->status_mask_bit_set = gpu->mask_set ? 1u : 0u;
+        gpu->status_mask_bit_check = gpu->mask_check ? 1u : 0u;
         break;
     default:
         break;
@@ -794,7 +795,7 @@ static void gp0_finalize(Gpu* gpu) {
         } else if (opcode == 0x1F) {
             // ps1_docs/gpu/status-register.md: GP0(1Fh) requests IRQ1.
             gpu->irq_request = true;
-            gpu->status |= 1u << 24;
+            gpu->status_irq = 1;
         }
         break;
     case 1:
@@ -922,7 +923,7 @@ static void gp1_read_info(Gpu* gpu, u32 word) {
     u32 value = 0;
     switch (sub) {
     case 0x02:
-        value = gpu->tex_window & 0xFFFFF;
+        value = gpu->tex_window.value & 0xFFFFF;
         break;
     case 0x03:
         value = ((u32)gpu->draw_area_left & 0x3FF) | (((u32)gpu->draw_area_top & 0x3FF) << 10);
@@ -953,24 +954,12 @@ static void gpu_apply_display_mode(Gpu* gpu, u32 mode) {
     gpu->display_mode = mode;
     gpu->line_half_cycles = gpu_line_half_cycles(gpu);
     gpu->raster_state_dirty = true;
-    u32 bits = 0;
-    if ((mode & 0x40) != 0) {
-        bits |= 1u << 16;
-    }
-    bits |= (mode & 3u) << 17;
-    if ((mode & 0x04) != 0) {
-        bits |= 1u << 19;
-    }
-    if ((mode & 0x08) != 0) {
-        bits |= 1u << 20;
-    }
-    if ((mode & 0x10) != 0) {
-        bits |= 1u << 21;
-    }
-    if ((mode & 0x20) != 0) {
-        bits |= 1u << 22;
-    }
-    gpu->status = (gpu->status & ~0x007F0000u) | bits;
+    gpu->status_hres2 = (mode >> 6) & 1u;
+    gpu->status_hres = mode & 3u;
+    gpu->status_vres = (mode >> 2) & 1u;
+    gpu->status_pal = (mode >> 3) & 1u;
+    gpu->status_color24 = (mode >> 4) & 1u;
+    gpu->status_interlace = (mode >> 5) & 1u;
 }
 
 // A Europe console powers up in PAL; the BIOS would normally set it before the
@@ -1006,21 +995,17 @@ static void gp1_write_command(Gpu* gpu, u32 command, u32 param) {
         break;
     case 0x02:
         gpu->irq_request = false;
-        gpu->status &= ~(1u << 24);
+        gpu->status_irq = 0;
         break;
     case 0x03: {
         bool disabled = (param & 1) != 0;
         gpu->display_enabled = !disabled;
-        if (disabled) {
-            gpu->status |= 1u << 23;
-        } else {
-            gpu->status &= ~(1u << 23);
-        }
+        gpu->status_display_disable = disabled ? 1u : 0u;
         break;
     }
     case 0x04:
         gpu->dma_direction = param & 3;
-        gpu->status = (gpu->status & ~(3u << 29)) | ((param & 3) << 29);
+        gpu->status_dma_direction = param & 3u;
         break;
     case 0x05:
         gpu->display_start_x = param & 0x3FE;
@@ -1194,10 +1179,10 @@ GpuResult gpu_scan_peterlemon(Gpu* gpu) {
 // Horizontal resolution from GP1(08). bit6 selects 368, otherwise bits 0-1
 // pick 256/320/512/640. ps1_docs/gpu/display-control-commands-gp1.md
 static u32 display_mode_width(Gpu const* gpu) {
-    if ((gpu->display_mode & 0x40) != 0) {
+    if (gpu->dm_hres2) {
         return 368;
     }
-    switch (gpu->display_mode & 3) {
+    switch ((u32)gpu->dm_hres) {
     case 0:
         return 256;
     case 1:
@@ -1219,13 +1204,13 @@ GpuDisplayArea gpu_display_area(Gpu const* gpu) {
         .x = gpu->display_start_x & (GPU_VRAM_WIDTH - 1),
         .y = gpu->display_start_y & (GPU_VRAM_HEIGHT - 1),
         .enabled = gpu->display_enabled,
-        .bpp24 = (gpu->display_mode & 0x10) != 0,
+        .bpp24 = gpu->dm_color24 != 0,
     };
 
     // width = (((X2 - X1) / clocks_per_pixel) + 2) AND NOT 3
     u32 x1 = gpu->display_h_start;
     u32 x2 = gpu->display_h_end;
-    u32 cpp = (gpu->display_mode & 0x40) != 0 ? 7 : CLOCKS_PER_PIXEL[gpu->display_mode & 3];
+    u32 cpp = gpu->dm_hres2 ? 7 : CLOCKS_PER_PIXEL[(u32)gpu->dm_hres];
     u32 width = x2 > x1 ? ((((x2 - x1) / cpp) + 2) & ~3u) : 0;
     if (width == 0) {
         width = display_mode_width(gpu);
@@ -1240,11 +1225,11 @@ GpuDisplayArea gpu_display_area(Gpu const* gpu) {
     u32 y1 = gpu->display_v_start & 0x3FF;
     u32 y2 = gpu->display_v_end & 0x3FF;
     u32 height = y2 > y1 ? y2 - y1 : 0;
-    if (height != 0 && (gpu->display_mode & 0x20) != 0) {
+    if (height != 0 && gpu->dm_interlace) {
         height <<= 1;
     }
     if (height == 0) {
-        height = (gpu->display_mode & 0x04) != 0 ? 480 : 240;
+        height = gpu->dm_vres ? 480 : 240;
     }
     area.height = height > GPU_VRAM_HEIGHT ? GPU_VRAM_HEIGHT : height;
     return area;

@@ -121,9 +121,9 @@ static u32 effective_tpage(RasterState const* state, RasterPrim const* prim) {
         // Textured polygons take the page base, semi mode, and depth from the
         // packet attribute; dither and flips stay in the draw-mode register.
         // ps1_docs/gpu/rendering-attributes.md
-        return (state->tpage & ~0x1FFu) | ((u32)prim->tpage & 0x1FFu);
+        return (state->tpage.value & ~0x1FFu) | ((u32)prim->tpage & 0x1FFu);
     }
-    return state->tpage;
+    return state->tpage.value;
 }
 
 static TextureInfo make_texture(u16 const* vram, u32 tpage, u16 clut, u32 tex_window) {
@@ -762,7 +762,7 @@ static void draw_triangle_t(u16* vram, RasterState const* state, RasterPrim cons
     bool semi = (prim->flags & PRIM_SEMI) != 0;
     TextureInfo tex{};
     if (textured) {
-        tex = make_texture(vram, tpage, prim->clut, state->tex_window);
+        tex = make_texture(vram, tpage, prim->clut, state->tex_window.value);
     }
 
     RasterVertexEx v[3] = {tri.verts[0], tri.verts[1], tri.verts[2]};
@@ -861,11 +861,11 @@ static void draw_rect(u16* vram, RasterState const* state, RasterPrim const* pri
     bool semi = (prim->flags & PRIM_SEMI) != 0;
     bool flip_x = (prim->flags & PRIM_FLIP_X) != 0;
     bool flip_y = (prim->flags & PRIM_FLIP_Y) != 0;
-    u32 tpage = state->tpage;
+    u32 tpage = state->tpage.value;
     u32 semi_mode = (tpage >> 5) & 3;
     TextureInfo tex{};
     if (textured) {
-        tex = make_texture(vram, tpage, prim->clut, state->tex_window);
+        tex = make_texture(vram, tpage, prim->clut, state->tex_window.value);
     }
 
     SpanParams span{
@@ -941,8 +941,8 @@ void raster_draw_line(u16* vram, RasterState const* state, s32 x0, s32 y0, s32 x
     s32 r1 = (s32)(color1 & 0xFF);
     s32 g1 = (s32)((color1 >> 8) & 0xFF);
     s32 b1 = (s32)((color1 >> 16) & 0xFF);
-    bool dither = (state->tpage & (1u << 9)) != 0;
-    u32 semi_mode = (state->tpage >> 5) & 3;
+    bool dither = state->tpage.dither != 0;
+    u32 semi_mode = (u32)state->tpage.semi_mode;
 
     s32 step_x = x0 < x1 ? 1 : -1;
     s32 step_y = y0 < y1 ? 1 : -1;

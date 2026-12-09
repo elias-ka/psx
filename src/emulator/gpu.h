@@ -52,7 +52,30 @@ struct GpuStats {
 
 struct Gpu {
     u16* vram;
-    u32 status;
+    // GPUSTAT stored bits; bits 25-28 (DREQ/IDLE/RFFL/WFEP) are derived at
+    // read time in gpu_status_value and never stored. ps1_docs/gpu/status-register.md
+    union {
+        u32 status;
+        BitField<0, 4, u32> status_tpage_x;
+        BitField<4, 1, u32> status_tpage_y;
+        BitField<5, 2, u32> status_semi_mode;
+        BitField<7, 2, u32> status_tex_colors;
+        BitField<9, 1, u32> status_dither;
+        BitField<10, 1, u32> status_dfe;
+        BitField<11, 1, u32> status_mask_bit_set;
+        BitField<12, 1, u32> status_mask_bit_check;
+        BitField<13, 1, u32> status_interlace_field;
+        BitField<16, 1, u32> status_hres2;
+        BitField<17, 2, u32> status_hres;
+        BitField<19, 1, u32> status_vres;
+        BitField<20, 1, u32> status_pal;
+        BitField<21, 1, u32> status_color24;
+        BitField<22, 1, u32> status_interlace;
+        BitField<23, 1, u32> status_display_disable;
+        BitField<24, 1, u32> status_irq;
+        BitField<29, 2, u32> status_dma_direction;
+        BitField<31, 1, u32> status_row_parity;
+    };
 
     // GP0 command intake. `gp0_command` keeps the full first word because the
     // low 24 bits carry color or a draw-state parameter.
@@ -90,8 +113,8 @@ struct Gpu {
     u32 line_color;
 
     // Draw state from GP0(E1h)..GP0(E6h).
-    u32 tpage;
-    u32 tex_window;
+    TpageBits tpage;
+    TexWindowBits tex_window;
     s32 draw_area_left;
     s32 draw_area_top;
     s32 draw_area_right;
@@ -114,7 +137,17 @@ struct Gpu {
     u32 display_h_end;
     u32 display_v_start;
     u32 display_v_end;
-    u32 display_mode;
+    // GP1(08h) display mode bits, mirrored into GPUSTAT bits 16-22.
+    // ps1_docs/gpu/display-control-commands-gp1.md
+    union {
+        u32 display_mode;
+        BitField<0, 2, u32> dm_hres;
+        BitField<2, 1, u32> dm_vres;
+        BitField<3, 1, u32> dm_pal;
+        BitField<4, 1, u32> dm_color24;
+        BitField<5, 1, u32> dm_interlace;
+        BitField<6, 1, u32> dm_hres2;
+    };
     u32 dma_direction;
     bool display_enabled;
     // GP1(09) VRAM size bit, latched but the 1 MB model is unchanged.

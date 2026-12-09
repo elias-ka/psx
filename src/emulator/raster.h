@@ -1,13 +1,41 @@
 #pragma once
 
 #include "base.h"
+#include "bit_field.h"
+
+// GP0(E1h) draw mode ("TPage") and GP0(E2h) texture window layouts.
+// ps1_docs/gpu/rendering-attributes.md. Bit 11 (page_y2) selects the second
+// VRAM bank on 2 MB models; the 1 MB model here ignores it. Bits 12-13 are
+// the textured-rectangle flip flags.
+union TpageBits {
+    u32 value;
+    BitField<0, 4, u32> page_x;
+    BitField<4, 1, u32> page_y;
+    BitField<5, 2, u32> semi_mode;
+    BitField<7, 2, u32> color_depth;
+    BitField<9, 1, u32> dither;
+    BitField<10, 1, u32> drawing_allowed;
+    BitField<11, 1, u32> page_y2;
+    BitField<12, 1, u32> flip_x;
+    BitField<13, 1, u32> flip_y;
+};
+
+union TexWindowBits {
+    u32 value;
+    BitField<0, 5, u32> mask_x;
+    BitField<5, 5, u32> mask_y;
+    BitField<10, 5, u32> offset_x;
+    BitField<15, 5, u32> offset_y;
+};
+
+static_assert(sizeof(TpageBits) == 4 && sizeof(TexWindowBits) == 4, "GPU draw-state views changed size");
 
 // Immutable snapshot of the draw registers that apply to one primitive.
 // Field meanings mirror GP0(E1h)..GP0(E6h); see
 // ps1_docs/gpu/rendering-attributes.md.
 struct RasterState {
-    u32 tpage;
-    u32 tex_window;
+    TpageBits tpage;
+    TexWindowBits tex_window;
     s32 offset_x;
     s32 offset_y;
     s32 area_left;

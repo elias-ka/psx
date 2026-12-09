@@ -2,7 +2,7 @@
 
 ## 1. GPU stored registers
 
-- [ ] 1.1 Add GPUSTAT stored-bit fields, shared `TpageBits`/`TexWindowBits`union types used by `Gpu` and `RasterState`, and the display-mode view; audit whole-struct assignments of `Gpu`/`RasterState` first and convert sites to `.value` copies; verify layouts against `ps1_docs/gpu/status-register.md`, `rendering-attributes.md`, and `display-control-commands-gp1.md` in the same commit. Verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds, `ctest --test-dir out/build/x64-windows -R psx_gpu --output-on-failure` passes, and `./out/build/x64-windows/bin/psx_test.exe` exits 0
+- [x] 1.1 Add GPUSTAT stored-bit fields, shared `TpageBits`/`TexWindowBits`union types used by `Gpu` and `RasterState`, and the display-mode view; audit whole-struct assignments of `Gpu`/`RasterState` first and convert sites to `.value` copies; verify layouts against `ps1_docs/gpu/status-register.md`, `rendering-attributes.md`, and `display-control-commands-gp1.md` in the same commit. Verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds, `ctest --test-dir out/build/x64-windows -R psx_gpu --output-on-failure` passes, and `./out/build/x64-windows/bin/psx_test.exe` exits 0
 
 ## 2. GPU packet decode views
 
