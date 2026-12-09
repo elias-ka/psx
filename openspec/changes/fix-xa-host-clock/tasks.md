@@ -22,3 +22,7 @@
 
 - [ ] 4.1 Run the windowed build with Castlevania: Symphony of the Night (USA) and listen to the intro FMV (including the countryside text screen) and the title/menu music: verify no crackling/cut-offs; verify in-game SPU audio is unchanged; optionally confirm `--audio-stats` reports no new empty pushes or trims. Record the result on the change before archiving.
 - [x] 4.2 Run headless with `--trace-cd` for the same disc and spot-check that XA delivery pattern is unchanged (matching sectors every 8th disc sector, no data-ready cause for XA sectors, data sectors still DMA'd). Verify against the pre-change trace pattern.
+
+## 5. Stream-start priming (residual phase gaps)
+
+- [x] 5.1 Prime each XA stream: when a sector is enqueued to an idle CD input, insert `CDROM_XA_PRIME_FRAMES` (2352) of silence before the first pop (`xa_prime` in `Cdrom`, reset by `cdrom_xa_clear`); update `test_cdrom_xa_decode` and the burst/overflow/seek tests for the priming interval. Verify with `psx_test` and `ctest -R psx`.

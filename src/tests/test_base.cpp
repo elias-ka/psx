@@ -4575,6 +4575,16 @@ static void test_cdrom_xa_decode() {
     check(machine->cdrom.xa_active, "xa sector decodes");
     check((bus_read8(&machine->bus, 0x1F801800) & 0x04) != 0, "xa sets ADPBUSY");
     check(machine->cdrom.cause == CDROM_CAUSE_NONE, "xa produces no data-ready");
+    // The stream primes one sector of lag before the first sector plays.
+    bool primed_silent = true;
+    for (u32 i = 0; i < CDROM_XA_PRIME_FRAMES; i++) {
+        s16 prime_left = 0;
+        s16 prime_right = 0;
+        cdrom_cdda_frame(&machine->cdrom, &prime_left, &prime_right);
+        primed_silent = primed_silent && prime_left == 0 && prime_right == 0;
+    }
+    check(primed_silent, "xa stream primes silence before first sector");
+
     s16 left = 0;
     s16 right = 0;
     cdrom_cdda_frame(&machine->cdrom, &left, &right);
@@ -4667,6 +4677,10 @@ static void test_cdrom_xa_burst_consumption() {
     cdrom_step(&burst->cdrom, CDROM_SECTOR_CYCLES);
     cdrom_step(&burst->cdrom, CDROM_SECTOR_CYCLES);
     check(burst->cdrom.xa_queue.count == 2, "two xa sectors queued before consumption");
+    check(burst->cdrom.xa_prime == CDROM_XA_PRIME_FRAMES, "stream start primes one sector of lag");
+    for (u32 i = 0; i < CDROM_XA_PRIME_FRAMES; i++) {
+        check(xa_consume_frame(burst) == 0, "priming frames are silence");
+    }
 
     u32 mismatches = 0;
     s16 boundary = 0;
@@ -4690,6 +4704,11 @@ static void test_cdrom_xa_burst_consumption() {
     mismatches = 0;
     for (u32 s = 0; s < 2; s++) {
         cdrom_step(&paced->cdrom, CDROM_SECTOR_CYCLES);
+        for (u32 i = 0; i < CDROM_XA_PRIME_FRAMES; i++) {
+            if (xa_consume_frame(paced) != 0) {
+                mismatches++;
+            }
+        }
         for (u32 i = 0; i < XA_TEST_SECTOR_FRAMES; i++) {
             if (xa_consume_frame(paced) != (s16)(nibbles[s] << 12)) {
                 mismatches++;
@@ -4708,6 +4727,9 @@ static void test_cdrom_xa_queue_overflow() {
     // Start sector 1 playing, then deliver five more sectors: the queue
     // (depth 4) drops the oldest queued sector (nibble 2) to fit nibble 6.
     cdrom_step(&machine->cdrom, CDROM_SECTOR_CYCLES);
+    for (u32 i = 0; i < CDROM_XA_PRIME_FRAMES; i++) {
+        check(xa_consume_frame(machine) == 0, "priming frames are silence");
+    }
     check(xa_consume_frame(machine) == (s16)(nibbles[0] << 12), "first sector starts playing");
     for (u32 i = 0; i < 5; i++) {
         cdrom_step(&machine->cdrom, CDROM_SECTOR_CYCLES);
@@ -4762,13 +4784,17 @@ static void test_cdrom_xa_queue_clear() {
     cdrom_step(&seeker->cdrom, CDROM_SEEK_CYCLES);
     cdrom_promote(seeker);
     cdrom_clear_cause(seeker);
-    check(seeker->cdrom.xa_queue.count == 0, "seek completion clears queued xa audio");
+    check(seeker->cdrom.xa_queue.count == 0 && seeker->cdrom.xa_prime == 0,
+          "seek completion clears queued xa audio and priming");
 
     cdrom_send_command(seeker, CDROM_CMD_READN);
     machine_step(seeker);
     cdrom_clear_cause(seeker);
     cdrom_step(&seeker->cdrom, CDROM_SEEK_CYCLES);
     cdrom_step(&seeker->cdrom, CDROM_SECTOR_CYCLES);
+    for (u32 i = 0; i < CDROM_XA_PRIME_FRAMES; i++) {
+        check(xa_consume_frame(seeker) == 0, "post-seek stream primes silence");
+    }
     check(xa_consume_frame(seeker) == (s16)(nibbles[2] << 12),
           "post-seek read plays the sector at the seek target");
 

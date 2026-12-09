@@ -23,6 +23,11 @@ enum : u32 {
     // Raw XA sectors waiting to decode. Delivery queues them so consumption
     // pacing (host-clock bursts) cannot overwrite the sector being played.
     CDROM_XA_QUEUE_SECTORS = 4,
+    // Silence inserted before the first sector of a stream plays: one
+    // full-rate sector of lag, more than the largest host-clock burst
+    // (2205 frames), so the next sector is always delivered before it is
+    // needed however consumption is paced.
+    CDROM_XA_PRIME_FRAMES = 2352,
     CDROM_SECTOR_CYCLES = 451584, // 33.8688 MHz / 75 sectors per second
     CDROM_SEEK_CYCLES = 30000,
     CDROM_PROMOTE_CYCLES = 2000,
@@ -198,6 +203,7 @@ struct Cdrom {
     u32 xa_phase;
     u32 xa_step;
     bool xa_active;
+    u32 xa_prime;
     // Raw XA sectors waiting to decode, oldest first. Queued at delivery and
     // decoded on consumption so burst pacing cannot lose or repeat audio at
     // sector boundaries.

@@ -29,7 +29,7 @@ With `Setmode` bit 6 (XA-ADPCM) enabled, a Mode 2 real-time audio sector SHALL b
 #### Scenario: Burst consumption crosses a sector boundary
 
 - **WHEN** two matching XA sectors are delivered before any frames are consumed, and frames for both sectors are then requested in one burst
-- **THEN** the supplied frames are the first sector's frames followed by the second sector's, with no silence or skipped samples between them
+- **THEN** after the stream-start priming interval, the supplied frames are the first sector's frames followed by the second sector's, with no silence or skipped samples between them
 
 ## ADDED Requirements
 
@@ -40,7 +40,12 @@ XA sectors SHALL be supplied to the SPU CD input contiguously and in delivery or
 #### Scenario: Interleaved delivery and consumption
 
 - **WHEN** XA sectors are consumed at the guest-cycle pace (one sector delivered per sector consumed)
-- **THEN** the supplied frames are identical to consuming the same sectors in bursts after delivery
+- **THEN** the supplied sector frames are identical and in the same order as consuming the same sectors in bursts after delivery
+
+#### Scenario: Stream start primes one sector of lag
+
+- **WHEN** the first XA sector is delivered to an idle CD input (no sector playing or queued)
+- **THEN** the CD input supplies silence for one priming interval (2352 output frames) before the first sector's frames, and later sectors follow contiguously
 
 #### Scenario: Consumption ahead of delivery
 

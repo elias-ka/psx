@@ -268,12 +268,21 @@ static void cdrom_xa_clear(Cdrom* cdrom) {
     ring_clear(&cdrom->xa_queue);
     cdrom->xa_frames = 0;
     cdrom->xa_phase = 0;
+    cdrom->xa_prime = 0;
     cdrom->xa_active = false;
 }
 
 static void cdrom_xa_enqueue(Cdrom* cdrom, DiscSector const* sector) {
+    // A sector delivered to an idle input (nothing playing or queued) starts
+    // a new stream: prime one sector of lag so consumption stays behind
+    // production by more than any single consumption burst.
+    bool const idle =
+        (cdrom->xa_phase >> 16) >= cdrom->xa_frames && ring_empty(&cdrom->xa_queue);
     ring_push_drop_oldest(&cdrom->xa_queue, sector);
     cdrom->xa_active = true;
+    if (idle) {
+        cdrom->xa_prime = CDROM_XA_PRIME_FRAMES;
+    }
 }
 
 static void cdrom_reset_decoder(Cdrom* cdrom) {
@@ -1129,6 +1138,11 @@ static void cdrom_xa_decode(Cdrom* cdrom, DiscSector const* sector) {
 }
 
 static void cdrom_xa_frame(Cdrom* cdrom, s16* left, s16* right) {
+    if (cdrom->xa_prime > 0) {
+        cdrom->xa_prime--;
+        return;
+    }
+
     // Decode the next queued sector only once the current one is exhausted,
     // looping past sectors that decode to no frames (e.g. 8-bit XA).
     while ((cdrom->xa_phase >> 16) >= cdrom->xa_frames) {
