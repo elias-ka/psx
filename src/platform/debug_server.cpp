@@ -1217,7 +1217,7 @@ void debug_server_arm_ram_entry(DebugServer* server) {
 }
 
 bool debug_server_has_client(DebugServer const* server) {
-    CHECK(server);
+    DCHECK(server);
     return server->client != OS_SOCKET_INVALID;
 }
 
@@ -1226,7 +1226,7 @@ bool debug_server_has_client(DebugServer const* server) {
 // left behind: an unattached server must not pace the machine, and a blocking
 // accept here costs a whole field per call.
 void debug_server_poll_idle(DebugServer* server) {
-    CHECK(server);
+    DCHECK(server);
     if (server->client != OS_SOCKET_INVALID) {
         return;
     }
@@ -2554,7 +2554,7 @@ static void agent_after_step(DebugServer* server) {
 }
 
 bool debug_server_should_step(DebugServer* server) {
-    CHECK(server);
+    DCHECK(server);
     if (server->json) {
         return agent_should_step(server);
     }
@@ -2638,7 +2638,7 @@ bool debug_server_should_step(DebugServer* server) {
 }
 
 void debug_server_after_step(DebugServer* server) {
-    CHECK(server);
+    DCHECK(server);
     debug_state_invalidate(server->state);
     if (server->json) {
         agent_after_step(server);

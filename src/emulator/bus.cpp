@@ -171,7 +171,7 @@ void bus_init(Bus* bus, Arena* arena, u8* ram, u8* bios, u8* scratch, GuestWindo
 }
 
 void bus_reset(Bus* bus) {
-    CHECK(bus);
+    DCHECK(bus);
     bus->fault = false;
     bus->ram_mirror_size = BUS_RAM_MIRROR_SIZE;
     bus->bios_mirror_enabled = false;

@@ -44,7 +44,7 @@ static bool master_flag_rose(u32 before, u32 after) {
 }
 
 void dma_reset(Dma* dma) {
-    CHECK(dma);
+    DCHECK(dma);
     mem_zero(dma, (iz)sizeof(*dma));
     dma->control = DMA_DPCR_RESET;
     dma->channel[DMA_CHANNEL_OTC].chcr = DMA_CHCR_OTC_IDLE;

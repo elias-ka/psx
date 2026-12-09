@@ -705,9 +705,9 @@ bool code_cache_words_match(CachedBlock const* block, Bus* bus) {
 
 CachedBlock* code_cache_lookup(CodeCache* cache, Bus* bus, u32 pc, u32 const* watch_pc,
                                iz watch_count) {
-    CHECK(cache);
-    CHECK(cache->blocks);
-    CHECK(bus);
+    DCHECK(cache);
+    DCHECK(cache->blocks);
+    DCHECK(bus);
 
     CachedBlock* block = &cache->blocks[(pc >> 2) & (BLOCK_CACHE_BLOCKS - 1)];
     if (block->pc == pc && block->map_generation == bus->map_generation && block->count > 0 &&

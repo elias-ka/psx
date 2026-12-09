@@ -17,7 +17,7 @@ static u16 status_value(Sio1 const* sio1) {
 }
 
 void sio1_reset(Sio1* sio1) {
-    CHECK(sio1);
+    DCHECK(sio1);
     sio1->mode = 0;
     sio1->control = 0;
     sio1->baud = 0;

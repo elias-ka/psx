@@ -392,7 +392,7 @@ void cdrom_write(Cdrom* cdrom, u32 offset, u32 value, u32 width) {
 }
 
 void cdrom_reset(Cdrom* cdrom) {
-    CHECK(cdrom);
+    DCHECK(cdrom);
     Disc disc = cdrom->disc;
     bool trace = cdrom->trace;
     ConsoleRegion region = cdrom->region;

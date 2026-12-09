@@ -977,7 +977,7 @@ static void gpu_apply_display_mode(Gpu* gpu, u32 mode) {
 // shell. The field length is recomputed at the next field wrap, matching a
 // GP1(08) write. ps1_docs/gpu/timings.md
 void gpu_apply_region(Gpu* gpu, ConsoleRegion region) {
-    CHECK(gpu);
+    DCHECK(gpu);
     u32 mode = gpu->display_mode & ~0x08u;
     if (region == ConsoleRegion::Europe) {
         mode |= 0x08u;
@@ -1075,7 +1075,7 @@ void gpu_init(Gpu* gpu, u16* vram) {
 }
 
 void gpu_reset(Gpu* gpu) {
-    CHECK(gpu);
+    DCHECK(gpu);
     u16* vram = gpu->vram;
     ExecutionStats* stats = gpu->stats;
     GpuStats gpu_stats = gpu->gpu_stats;

@@ -66,7 +66,7 @@ static void write_register(TimerChannel* channel, u32 reg, u16 value) {
 }
 
 void timers_reset(Timers* timers) {
-    CHECK(timers);
+    DCHECK(timers);
     mem_zero(timers, (iz)sizeof(*timers));
 }
 

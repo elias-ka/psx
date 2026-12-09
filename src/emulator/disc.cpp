@@ -7,7 +7,7 @@ u8 disc_to_bcd(u8 value) { return (u8)(((value / 10u) << 4) | (value % 10u)); }
 u8 disc_from_bcd(u8 value) { return (u8)((value >> 4) * 10u + (value & 0x0Fu)); }
 
 bool disc_msf_to_lba(DiscMsf msf, u32* lba) {
-    CHECK(lba);
+    DCHECK(lba);
     if (!disc_bcd_valid(msf.minute) || !disc_bcd_valid(msf.second) || !disc_bcd_valid(msf.frame)) {
         return false;
     }
@@ -602,7 +602,7 @@ Str disc_title(Disc const* disc) {
 }
 
 iz disc_track_at(Disc const* disc, u32 lba) {
-    CHECK(disc);
+    DCHECK(disc);
     for (iz i = 0; i < disc->track_count; i++) {
         // INDEX 00 (the pregap) belongs to the track that follows it.
         if (lba >= disc->tracks[i].index0_lba && lba < disc->tracks[i].end_lba) {
@@ -613,8 +613,8 @@ iz disc_track_at(Disc const* disc, u32 lba) {
 }
 
 bool disc_read_sector(Disc const* disc, u32 lba, DiscSector* out) {
-    CHECK(disc);
-    CHECK(out);
+    DCHECK(disc);
+    DCHECK(out);
     mem_zero(out, (iz)sizeof(*out));
 
     iz index = disc_track_at(disc, lba);
@@ -708,8 +708,8 @@ static DiscMsf relative_msf(u32 sectors) {
 }
 
 bool disc_position(Disc const* disc, u32 lba, DiscPosition* out) {
-    CHECK(disc);
-    CHECK(out);
+    DCHECK(disc);
+    DCHECK(out);
     mem_zero(out, (iz)sizeof(*out));
 
     if (lba >= disc->lead_out_lba) {

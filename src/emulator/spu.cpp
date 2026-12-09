@@ -260,7 +260,7 @@ void spu_init(Spu* spu, u8* ram, SpuAudioSink* sink) {
 }
 
 void spu_reset(Spu* spu) {
-    CHECK(spu);
+    DCHECK(spu);
 
     mem_zero(spu->ram, (iz)SPU_RAM_SIZE);
     mem_zero(spu->regs, (iz)sizeof(spu->regs));

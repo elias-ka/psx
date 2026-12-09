@@ -104,7 +104,7 @@ static DebugStructDesc const* struct_for_subsystem(DebugSubsystem subsystem) {
 }
 
 static void copy_struct(u8 const* src, u8* dst, DebugStructDesc const* desc) {
-    CHECK(desc);
+    DCHECK(desc);
     for (u32 i = 0; i < desc->field_count; i++) {
         DebugFieldDesc const* field = &desc->fields[i];
         u8 const* field_src = src + field->offset;
@@ -189,12 +189,12 @@ DebugState* debug_state_create(Arena* arena, Machine* machine) {
 }
 
 void debug_state_invalidate(DebugState* state) {
-    CHECK(state);
+    DCHECK(state);
     state->dirty_mask = DEBUG_STATE_ALL;
 }
 
 void debug_state_invalidate_subsystem(DebugState* state, DebugSubsystem subsystem) {
-    CHECK(state);
+    DCHECK(state);
     if ((u32)subsystem < (u32)DebugSubsystem::Count) {
         state->dirty_mask |= (u32)1 << (u32)subsystem;
     }
@@ -555,8 +555,7 @@ static void fill_view(DebugState* state, DebugResolved const& resolved, DebugFie
         return;
     }
 
-    DebugRegionInfo const* region = region_for_subsystem(resolved.subsystem);
-    CHECK(region);
+    DCHECK(region_for_subsystem(resolved.subsystem) != nullptr);
     if ((state->dirty_mask & ((u32)1 << (u32)resolved.subsystem)) != 0) {
         build_mirror(state, resolved.subsystem);
     }

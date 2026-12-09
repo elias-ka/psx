@@ -594,7 +594,7 @@ void machine_set_spu_clock(Machine* machine, SpuClock clock) {
 
 void machine_audio_sync(Machine* machine, u32 frames) {
     CHECK(machine);
-    CHECK(machine->spu_clock == SpuClock::Host);
+    DCHECK(machine->spu_clock == SpuClock::Host);
     spu_advance_frames(&machine->spu, frames);
 }
 
@@ -714,7 +714,7 @@ u64 machine_profile_now_ns() {
 }
 
 u32 machine_step(Machine* machine) {
-    CHECK(machine);
+    DCHECK(machine);
 
     MachineProfile* profile = machine->profile;
     ExecutionStats* stats = machine->cache.stats;

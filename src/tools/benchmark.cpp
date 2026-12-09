@@ -238,7 +238,7 @@ struct RunResult {
 
 static bool load_workload(Str rom, bool fastmem, Machine** out_machine, Arena** out_arena) {
     Arena* arena = arena_create(64 << 20);
-    CHECK(arena);
+    DCHECK(arena);
     bool keep = false;
     DEFER({
         if (!keep)
@@ -460,7 +460,7 @@ static u16 game_pad_input(void* ctx) {
 // at its 60 Hz target.
 static bool run_game(Options const& options, RunResult* out) {
     Arena* arena = arena_create(256 << 20);
-    CHECK(arena);
+    DCHECK(arena);
     bool keep = false;
     DEFER({
         if (!keep)
@@ -764,7 +764,7 @@ static void print_run_stats(ExecutionStats const& stats, GpuStats const& gpu) {
 // host-path changes. The workload does not depend on a game or a GPU device.
 static bool run_transfers() {
     Arena* arena = arena_create(16 << 20);
-    CHECK(arena);
+    DCHECK(arena);
     DEFER({ arena_destroy(arena); });
 
     u16* vram = push_array(arena, u16, GPU_VRAM_PIXELS);
@@ -961,7 +961,7 @@ static bool run_transfers() {
 // change can be compared without the game's CD and CPU variance.
 static bool run_raster() {
     Arena* arena = arena_create(16 << 20);
-    CHECK(arena);
+    DCHECK(arena);
     DEFER({ arena_destroy(arena); });
 
     u16* vram = push_array(arena, u16, GPU_VRAM_PIXELS);

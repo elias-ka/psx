@@ -1035,7 +1035,7 @@ static void execute(Cpu* cpu, Bus* bus, u32 inst) {
 }
 
 void cpu_reset(Cpu* cpu) {
-    CHECK(cpu);
+    DCHECK(cpu);
     mem_zero(cpu, (iz)sizeof(*cpu));
     gte_reset(&cpu->gte);
     cpu->pc = CPU_RESET_PC;

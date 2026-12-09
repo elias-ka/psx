@@ -87,7 +87,7 @@ void memory_card_format(u8* data) {
 }
 
 void memory_card_reset_protocol(MemoryCard* card) {
-    CHECK(card);
+    DCHECK(card);
     card->command = 0;
     card->phase = CARD_PHASE_IDLE;
     card->address = 0;
@@ -113,7 +113,7 @@ static u8 card_read_checksum(MemoryCard const* card) {
 }
 
 bool memory_card_receive(MemoryCard* card, u8 byte) {
-    CHECK(card);
+    DCHECK(card);
 
     switch (card->phase) {
     case CARD_PHASE_IDLE:

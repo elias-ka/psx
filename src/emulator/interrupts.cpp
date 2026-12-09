@@ -8,7 +8,7 @@ enum : u32 {
 };
 
 void interrupts_reset(Interrupts* interrupts) {
-    CHECK(interrupts);
+    DCHECK(interrupts);
     interrupts->status = 0;
     interrupts->mask = 0;
     interrupts->cpu_line = 0;

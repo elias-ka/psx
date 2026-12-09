@@ -64,7 +64,7 @@ static void sio0_begin_packet(Sio0* sio0) {
 }
 
 void sio0_reset(Sio0* sio0) {
-    CHECK(sio0);
+    DCHECK(sio0);
     sio0->mode = 0;
     sio0->control = 0;
     sio0->baud = 0;
