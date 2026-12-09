@@ -269,15 +269,19 @@ static void cdrom_xa_clear(Cdrom* cdrom) {
     cdrom->xa_frames = 0;
     cdrom->xa_phase = 0;
     cdrom->xa_prime = 0;
+    cdrom->xa_started = false;
     cdrom->xa_active = false;
 }
 
 static void cdrom_xa_enqueue(Cdrom* cdrom, DiscSector const* sector) {
-    // A sector delivered to an idle input (nothing playing or queued) starts
-    // a new stream: prime one sector of lag so consumption stays behind
-    // production by more than any single consumption burst.
-    bool const idle =
-        (cdrom->xa_phase >> 16) >= cdrom->xa_frames && ring_empty(&cdrom->xa_queue);
+    // The first sector of a stream (nothing popped since the last clear)
+    // primes one sector of lag so consumption stays behind production by
+    // more than any single consumption burst. Later idle enqueues mid-stream
+    // (consumption caught up, then a delivery) do not re-prime: the queued
+    // sector itself provides the lag, and re-priming would insert a spurious
+    // pause of a full priming interval.
+    bool const idle = (cdrom->xa_phase >> 16) >= cdrom->xa_frames &&
+                      ring_empty(&cdrom->xa_queue) && !cdrom->xa_started;
     ring_push_drop_oldest(&cdrom->xa_queue, sector);
     cdrom->xa_active = true;
     if (idle) {
@@ -1150,6 +1154,7 @@ static void cdrom_xa_frame(Cdrom* cdrom, s16* left, s16* right) {
         if (queued == nullptr) {
             break;
         }
+        cdrom->xa_started = true;
         cdrom_xa_decode(cdrom, queued);
     }
 

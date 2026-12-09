@@ -4704,7 +4704,9 @@ static void test_cdrom_xa_burst_consumption() {
     mismatches = 0;
     for (u32 s = 0; s < 2; s++) {
         cdrom_step(&paced->cdrom, CDROM_SECTOR_CYCLES);
-        for (u32 i = 0; i < CDROM_XA_PRIME_FRAMES; i++) {
+        // Priming happens once at stream start, not on later idle enqueues.
+        u32 const prime_frames = s == 0 ? CDROM_XA_PRIME_FRAMES : 0;
+        for (u32 i = 0; i < prime_frames; i++) {
             if (xa_consume_frame(paced) != 0) {
                 mismatches++;
             }

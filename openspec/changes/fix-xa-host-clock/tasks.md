@@ -26,3 +26,4 @@
 ## 5. Stream-start priming (residual phase gaps)
 
 - [x] 5.1 Prime each XA stream: when a sector is enqueued to an idle CD input, insert `CDROM_XA_PRIME_FRAMES` (2352) of silence before the first pop (`xa_prime` in `Cdrom`, reset by `cdrom_xa_clear`); update `test_cdrom_xa_decode` and the burst/overflow/seek tests for the priming interval. Verify with `psx_test` and `ctest -R psx`.
+- [x] 5.2 Restrict priming to stream start: track whether any sector has been popped since the last clear (`xa_started`) and only prime on the idle-to-queued transition before the first pop, so mid-stream catch-up does not insert a periodic ~53 ms pause; update the paced-consumption test (prime only before the first sector). Verify with `psx_test` and `ctest -R psx`.

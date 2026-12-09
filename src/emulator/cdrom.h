@@ -204,6 +204,7 @@ struct Cdrom {
     u32 xa_step;
     bool xa_active;
     u32 xa_prime;
+    bool xa_started;
     // Raw XA sectors waiting to decode, oldest first. Queued at delivery and
     // decoded on consumption so burst pacing cannot lose or repeat audio at
     // sector boundaries.
