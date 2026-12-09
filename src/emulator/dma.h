@@ -25,10 +25,6 @@ enum : u32 {
     DMA_DICR_MASTER_ENABLE = 1u << 23,
     DMA_DICR_CHANNEL_FLAGS = 0x7F000000u,
     DMA_DICR_MASTER_FLAG = 1u << 31,
-    // MADR is a 24-bit address. ps1_docs/system/dmachannels.md
-    DMA_ADDRESS_MASK = 0x00FFFFFFu,
-    // A BCR block count or block size of zero means 0x10000 words.
-    DMA_BLOCK_WORDS_WRAP = 0x10000,
 };
 
 struct DmaChannel {

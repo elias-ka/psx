@@ -94,9 +94,7 @@ CHILD_FIELDS = {
     ("Machine", "spu"): "Spu",
     ("Machine", "mdec"): "Mdec",
     ("Cpu", "gte"): "Gte",
-    # Cdrom.disc is a borrowed Disc const*: it is classified as an excluded
-    # host pointer, and the Disc subsystem's own region (live_base) is what
-    # exposes disc fields. Keeping it here would copy through the pointer.
+    ("Cdrom", "disc"): "Disc",
 }
 
 SUBSYSTEMS = {

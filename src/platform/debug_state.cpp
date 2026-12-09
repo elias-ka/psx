@@ -86,7 +86,7 @@ static u8 const* live_base(Machine* machine, DebugSubsystem subsystem) {
     case DebugSubsystem::Sio0:
         return (u8 const*)&machine->sio0;
     case DebugSubsystem::Disc:
-        return (u8 const*)machine->cdrom.disc;
+        return (u8 const*)&machine->cdrom.disc;
     case DebugSubsystem::Gte:
         return (u8 const*)&machine->cpu.gte;
     default:

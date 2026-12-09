@@ -13,11 +13,6 @@ enum : u32 {
     BUS_BIOS_BASE = 0x1FC00000,
     BUS_BIOS_SIZE = 0x80000,
     BUS_BIOS_MIRROR_END = 0x20000000,
-    // Data-access costs in CPU cycles. ps1_docs/cpu/cpuspecifications.md
-    BUS_RAM_DATA_CYCLES = 7,
-    BUS_IO_DATA_CYCLES = 5,
-    BUS_BIOS_DATA_CYCLES_FAST = 27,
-    BUS_BIOS_DATA_CYCLES_SLOW = 33,
 };
 
 // Software fast path. Pages are indexed by the full virtual address, so segment
@@ -97,9 +92,6 @@ struct Bus {
 void bus_init(Bus* bus, Arena* arena, u8* ram, u8* bios, u8* scratch, GuestWindow* window);
 void bus_reset(Bus* bus);
 
-// Registers an I/O region. Registration happens once, in machine_create
-// before any guest execution; it does not rebuild the page tables (see
-// bus_register in bus.cpp).
 bool bus_register(Bus* bus, u32 base, u32 size, BusReadFn read, BusWriteFn write, void* ctx,
                   RegionKind kind);
 void bus_set_ram_mirror(Bus* bus, bool enabled);

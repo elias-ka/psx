@@ -161,12 +161,9 @@ static void sio0_exchange(Sio0* sio0, u8 byte) {
             return;
         }
         sio0->rx = port->pad.tx;
-        // The pad latches buttons at phase 0; later phases reuse the latch.
-        // Sampling the host callback on every byte would discard the result
-        // whenever phase != 0.
-        u16 buttons = port->pad.buttons;
-        if (port->pad.phase == 0 && sio0->pad_input) {
-            buttons = sio0->pad_input(sio0->pad_input_ctx);
+        u16 buttons = sio0->pad_input ? sio0->pad_input(sio0->pad_input_ctx) : PAD_BUTTONS_RELEASED;
+        if (port->pad.phase != 0) {
+            buttons = port->pad.buttons;
         }
         pad_receive(&port->pad, byte, buttons);
         sio0->ack = port->pad.ack;

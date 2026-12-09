@@ -7,8 +7,6 @@
 enum : u32 {
     CPU_RESET_PC = 0xBFC00000,
     CPU_EXCEPTION_VECTOR = 0x80000080,
-    // Divide result latency in CPU cycles. ps1_docs/cpu/cpuspecifications.md
-    CPU_DIVIDE_CYCLES = 36,
 };
 
 enum : u32 {

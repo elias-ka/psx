@@ -146,8 +146,9 @@ struct SpuSweep {
 };
 
 struct SpuVoice {
-    // Register images, kept so a read returns what software wrote. Volume
-    // registers are read back from Spu::regs instead of mirrored here.
+    // Register images, kept so a read returns what software wrote.
+    u16 vol_left_reg;
+    u16 vol_right_reg;
     u16 pitch_reg;
     u16 start_address; // SSA, in 8-byte units
     // ADSR1/ADSR2 segment fields. ps1_docs/spu/soundprocessingunitspu.md

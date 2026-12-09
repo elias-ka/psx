@@ -64,11 +64,13 @@ struct JitCallsite {
     u32 slot_offset;
     u32 stub_offset;
     u32 guest_pc;
-    // Only is_write is consulted by the fault handler; the stub carries the
-    // width/sign/destination/load-mode needed to redo the access.
     union {
         u32 packed;
+        BitField<0, 3, u32> width; // access width in bytes: 1, 2, or 4
+        BitField<3, 1, u32> sign;
         BitField<4, 1, u32> is_write;
+        BitField<5, 5, u32> dst;
+        BitField<10, 2, u32> load_mode;
     };
 };
 
@@ -498,7 +500,7 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
             } else {
                 emit_direct_load(a, width, sign);
                 if ((addr & 0x1FFFFFFFu) < bus->ram_mirror_size) {
-                    a.add(JIT_CYCLES_REG, asmjit::imm(BUS_RAM_DATA_CYCLES - 1));
+                    a.add(JIT_CYCLES_REG, asmjit::imm(6));
                 } else {
                     emit_bios_data_cost(a);
                 }
@@ -574,7 +576,7 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
             access_offset = (u32)a.offset();
             emit_direct_load(a, width, sign);
             // RAM data cost is 7 cycles; the fetch is already counted.
-            a.add(JIT_CYCLES_REG, asmjit::imm(BUS_RAM_DATA_CYCLES - 1));
+            a.add(JIT_CYCLES_REG, asmjit::imm(6));
             a.jmp(commit);
         }
 
@@ -647,7 +649,7 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
         } else {
             emit_direct_load(a, width, sign);
             // RAM data cost is 7 cycles; the fetch is already counted.
-            a.add(JIT_CYCLES_REG, asmjit::imm(BUS_RAM_DATA_CYCLES - 1));
+            a.add(JIT_CYCLES_REG, asmjit::imm(6));
             a.jmp(commit);
         }
 
@@ -711,7 +713,7 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
                 a.mov(x86::eax, x86::dword_ptr(x86::r12, x86::rdx));
             }
             // RAM data cost is 7 cycles; the fetch is already counted.
-            a.add(JIT_CYCLES_REG, asmjit::imm(BUS_RAM_DATA_CYCLES - 1));
+            a.add(JIT_CYCLES_REG, asmjit::imm(6));
             a.jmp(commit);
         }
     }
@@ -1766,7 +1768,11 @@ static void* jit_compile(void* ctx, Bus* bus, CachedBlock* block) {
         site.slot_offset = stub.slot_offset;
         site.stub_offset = stub.stub_offset;
         site.guest_pc = stub.guest_pc;
+        site.width = (u16)(stub.size_sign & 7u);
+        site.sign = (stub.size_sign & 8u) != 0;
         site.is_write = stub.is_store;
+        site.dst = (u8)stub.op->rt;
+        site.load_mode = (u8)stub.op->load_mode;
     }
 
     JitSpan& info = jit->spans[jit->span_count++];

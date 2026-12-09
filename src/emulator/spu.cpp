@@ -759,9 +759,11 @@ static void spu_write_halfword(Spu* spu, u32 offset, u32 value) {
         SpuVoice* v = &spu->voice[voice];
         switch (sub) {
         case SPU_VOICE_VOLL:
+            v->vol_left_reg = half;
             voice_apply_volume(v, true, half);
             break;
         case SPU_VOICE_VOLR:
+            v->vol_right_reg = half;
             voice_apply_volume(v, false, half);
             break;
         case SPU_VOICE_PITCH:

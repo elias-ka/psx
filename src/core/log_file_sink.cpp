@@ -31,25 +31,9 @@ bool LogFileSink::open() {
 }
 
 void LogFileSink::truncate() {
-    if (!file_) {
-        return;
-    }
     std::fclose(file_);
-    file_ = nullptr;
     file_ = std::fopen(path_.c_str(), "w");
-    if (file_) {
-        size_ = 0;
-        return;
-    }
-    // Reopening for write failed (path removed, permissions changed): fall
-    // back to appending so logging continues instead of silently dropping
-    // every record for the rest of the session.
-    file_ = std::fopen(path_.c_str(), "a");
     size_ = 0;
-    if (file_ && std::fseek(file_, 0, SEEK_END) == 0) {
-        long end = std::ftell(file_);
-        size_ = end > 0 ? (u64)end : 0;
-    }
 }
 
 void LogFileSink::sink_it_(spdlog::details::log_msg const& msg) {

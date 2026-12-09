@@ -120,7 +120,7 @@ static u32 machine_io_read(void* ctx, u32 offset, u32 width) {
     u32 p = offset & 0xFFFu;
     if (p >= CDROM_IO_OFFSET && p < CDROM_IO_OFFSET + CDROM_SIZE) {
         u32 value = 0;
-        if (machine->cdrom.disc->present) {
+        if (machine->cdrom.disc.present) {
             value = cdrom_read(&machine->cdrom, p - CDROM_IO_OFFSET, width);
         }
         machine_trace_access(machine, "cd", p - CDROM_IO_OFFSET, false, value);
@@ -166,7 +166,7 @@ static void machine_io_write(void* ctx, u32 offset, u32 value, u32 width) {
     u32 p = offset & 0xFFFu;
     if (p >= CDROM_IO_OFFSET && p < CDROM_IO_OFFSET + CDROM_SIZE) {
         machine_trace_access(machine, "cd", p - CDROM_IO_OFFSET, true, value);
-        if (machine->cdrom.disc->present) {
+        if (machine->cdrom.disc.present) {
             cdrom_write(&machine->cdrom, p - CDROM_IO_OFFSET, value, width);
         }
         return;
@@ -189,9 +189,7 @@ static void machine_io_write(void* ctx, u32 offset, u32 value, u32 width) {
     // COM_DELAY selects the slower BIOS ROM access timing once the CD-ROM
     // code programs it. ps1_docs/cpu/cpuspecifications.md
     if ((p & ~3u) == 0x20) {
-        bus_set_bios_cycles(&machine->bus,
-                            (u8)((value >> 16) == 0 ? BUS_BIOS_DATA_CYCLES_SLOW
-                                                     : BUS_BIOS_DATA_CYCLES_FAST));
+        bus_set_bios_cycles(&machine->bus, (value >> 16) == 0 ? 33 : 27);
     }
     if (machine_io_locked(p)) {
         machine->bus.fault = true;

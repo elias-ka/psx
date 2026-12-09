@@ -70,15 +70,15 @@ static void bus_rebuild_costs(Bus* bus) {
 
     for (iz i = 0; i < countof(SEGMENT_BASES); i++) {
         u32 base = SEGMENT_BASES[i];
-        map_costs(bus, base + BUS_RAM_BASE, bus->ram_mirror_size, BUS_RAM_DATA_CYCLES);
+        map_costs(bus, base + BUS_RAM_BASE, bus->ram_mirror_size, 7);
         map_costs(bus, base + BUS_BIOS_BASE, bios_span, bus->bios_cycles);
         // The on-die I/O and DEV8 regions share the 1F80h page; the I/O cost
         // governs the page and the scratchpad is special-cased by address.
-        map_costs(bus, base + 0x1F801000u, 0x1000u, BUS_IO_DATA_CYCLES);
+        map_costs(bus, base + 0x1F801000u, 0x1000u, 5);
     }
 
     // Cache-control registers at FFFE0000h.
-    map_costs(bus, 0xFFFE0000u, 0x1000u, BUS_IO_DATA_CYCLES);
+    map_costs(bus, 0xFFFE0000u, 0x1000u, 5);
 }
 
 // Keep the window's protection in step with the LUT. RAM aliases above the
@@ -171,7 +171,7 @@ void bus_init(Bus* bus, Arena* arena, u8* ram, u8* bios, u8* scratch, GuestWindo
     bus->write_page = push_array(arena, u8*, BUS_PAGE_COUNT);
     bus->page_cycles = push_array(arena, u8, BUS_PAGE_COUNT);
     bus->discard_page = push_array(arena, u8, BUS_PAGE_SIZE);
-    bus->bios_cycles = BUS_BIOS_DATA_CYCLES_FAST;
+    bus->bios_cycles = 27;
     bus_reset(bus);
 }
 
@@ -180,7 +180,7 @@ void bus_reset(Bus* bus) {
     bus->fault = false;
     bus->ram_mirror_size = BUS_RAM_MIRROR_SIZE;
     bus->bios_mirror_enabled = false;
-    bus->bios_cycles = BUS_BIOS_DATA_CYCLES_FAST;
+    bus->bios_cycles = 27;
     bus->cache_control = 0;
     bus_rebuild_pages(bus);
 }
@@ -201,12 +201,7 @@ bool bus_register(Bus* bus, u32 base, u32 size, BusReadFn read, BusWriteFn write
     region->write = write;
     region->ctx = ctx;
     region->kind = kind;
-    // Registration deliberately does not rebuild the page LUT: the LUT maps
-    // RAM/BIOS only (regions are found by linear scan), and registration
-    // happens in machine_create before any guest execution, so a rebuild
-    // per region (nine at creation) would only re-zero the same tables and
-    // bump the generations. bus_init already rebuilt once; mapping changes
-    // at runtime go through the mirror/cache-control setters.
+    bus_rebuild_pages(bus);
     return true;
 }
 
@@ -251,7 +246,7 @@ u32 bus_data_cycles(Bus const* bus, u32 addr) {
         return 1;
     }
     u8 cost = bus->page_cycles[addr >> BUS_PAGE_SHIFT];
-    return cost ? cost : BUS_RAM_DATA_CYCLES;
+    return cost ? cost : 7;
 }
 
 u32 bus_fetch_cycles(Bus const* bus, u32 addr) {

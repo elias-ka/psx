@@ -54,9 +54,6 @@ static constexpr CdromCommandInfo CDROM_COMMANDS[0x1F] = {
     {"ReadTOC", 0, 0, CDROM_PICKUP_NORMAL},   // 1Eh
 };
 
-// The disc behind a drive with no media inserted: present=false, no tracks.
-static Disc const CDROM_NO_DISC = {};
-
 static CdromCommandInfo const& cdrom_command_info(u8 command) {
     static constexpr CdromCommandInfo UNKNOWN = {nullptr, 0, 0, CDROM_PICKUP_NORMAL};
     return command < 0x1F ? CDROM_COMMANDS[command] : UNKNOWN;
@@ -64,7 +61,7 @@ static CdromCommandInfo const& cdrom_command_info(u8 command) {
 
 static u32 cdrom_pickup_cycles(Cdrom const* cdrom, CdromCommandInfo const& info) {
     u32 cycles = info.pickup == CDROM_PICKUP_INIT ? CDROM_INIT_CYCLES : CDROM_COMMAND_CYCLES;
-    if (cdrom->disc->present) {
+    if (cdrom->disc.present) {
         cycles += CDROM_DISC_PICKUP_EXTRA;
     }
     return cycles;
@@ -271,6 +268,7 @@ static void cdrom_reset_decoder(Cdrom* cdrom) {
     // ps1_docs/cdr/cdromdrive.md, HCLRCTL.
     cdrom->bank = 0;
     cdrom->hintmsk = 0;
+    cdrom->hchpctl = 0;
     cdrom->param_count = 0;
     cdrom->atv[0] = 0x80;
     cdrom->atv[1] = 0;
@@ -314,7 +312,7 @@ static void cdrom_write_hclrctl(Cdrom* cdrom, u8 value) {
 }
 
 static void cdrom_write_hchpctl(Cdrom* cdrom, u8 value) {
-    // HCHPCTL itself is write-only in this model; only BFRD has an effect.
+    cdrom->hchpctl = value;
     if ((value & 0x80u) != 0 && cdrom->data_pending) { // BFRD
         cdrom->data_pos = 0;
         cdrom->data_request = true;
@@ -403,7 +401,7 @@ void cdrom_write(Cdrom* cdrom, u32 offset, u32 value, u32 width) {
 
 void cdrom_reset(Cdrom* cdrom) {
     DCHECK(cdrom);
-    Disc const* disc = cdrom->disc;
+    Disc disc = cdrom->disc;
     bool trace = cdrom->trace;
     ConsoleRegion region = cdrom->region;
 
@@ -420,10 +418,9 @@ void cdrom_reset(Cdrom* cdrom) {
 void cdrom_init(Cdrom* cdrom, Disc const* disc, ConsoleRegion region) {
     CHECK(cdrom);
     mem_zero(cdrom, (iz)sizeof(*cdrom));
-    // Borrow the host's disc table instead of copying it: the table owns OS
-    // file mappings that must be unmapped by their owner, not aliased here.
-    // The host must keep the disc alive for the machine's lifetime.
-    cdrom->disc = (disc && disc->present) ? disc : &CDROM_NO_DISC;
+    if (disc && disc->present) {
+        cdrom->disc = *disc;
+    }
     cdrom->region = region;
     cdrom_reset(cdrom);
 }
@@ -484,9 +481,9 @@ static void cdrom_seek_complete(Cdrom* cdrom) {
     if (cdrom->play_after_seek) {
         // Play's implicit seek: no completion cause, just start playback.
         cdrom->play_after_seek = false;
-        iz track = disc_track_at(cdrom->disc, cdrom->target_lba);
+        iz track = disc_track_at(&cdrom->disc, cdrom->target_lba);
         if (track >= 0) {
-            cdrom->cdda_end_lba = cdrom->disc->tracks[track].end_lba;
+            cdrom->cdda_end_lba = cdrom->disc.tracks[track].end_lba;
         }
         cdrom->reading = false;
         cdrom->playing = true;
@@ -559,8 +556,8 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         bool have_start = false;
 
         if (track_number != 0) {
-            for (iz i = 0; i < cdrom->disc->track_count; i++) {
-                if (cdrom->disc->tracks[i].number == track_number) {
+            for (iz i = 0; i < cdrom->disc.track_count; i++) {
+                if (cdrom->disc.tracks[i].number == track_number) {
                     start_track = i;
                     break;
                 }
@@ -568,25 +565,25 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
             if (start_track < 0) {
                 // Parameters above the last track restart the current track.
                 if (cdrom->position_valid) {
-                    start_track = disc_track_at(cdrom->disc, cdrom->position_lba);
+                    start_track = disc_track_at(&cdrom->disc, cdrom->position_lba);
                 }
             }
             if (start_track >= 0) {
-                start_lba = cdrom->disc->tracks[start_track].start_lba;
+                start_lba = cdrom->disc.tracks[start_track].start_lba;
                 have_start = true;
             }
         } else if (cdrom->setloc_pending) {
             start_lba = cdrom->target_lba;
-            start_track = disc_track_at(cdrom->disc, start_lba);
+            start_track = disc_track_at(&cdrom->disc, start_lba);
             have_start = true;
         } else if (cdrom->position_valid) {
             start_lba = cdrom->position_lba;
-            start_track = disc_track_at(cdrom->disc, start_lba);
+            start_track = disc_track_at(&cdrom->disc, start_lba);
             have_start = true;
         }
 
         if (!have_start || start_track < 0 ||
-            cdrom->disc->tracks[start_track].mode != DiscTrackMode::Audio) {
+            cdrom->disc.tracks[start_track].mode != DiscTrackMode::Audio) {
             cdrom_error(cdrom, cdrom->stat, 0x10);
             break;
         }
@@ -613,7 +610,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
     }
     case CDROM_CMD_SEEKL:
     case CDROM_CMD_SEEKP: {
-        if (cdrom->target_lba >= cdrom->disc->lead_out_lba) {
+        if (cdrom->target_lba >= cdrom->disc.lead_out_lba) {
             cdrom_error(cdrom, (u8)(cdrom->stat | CDROM_STAT_SEEK_ERROR), 0x04);
             break;
         }
@@ -643,7 +640,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         u32 lba = (cdrom->reading && cdrom->last_data_lba != 0xFFFFFFFFu) ? cdrom->last_data_lba
                                                                           : cdrom->position_lba;
         DiscSector sector{};
-        if (!disc_read_sector(cdrom->disc, lba, &sector) || sector.mode == 0) {
+        if (!disc_read_sector(&cdrom->disc, lba, &sector) || sector.mode == 0) {
             cdrom_error(cdrom, cdrom->stat, 0x80);
             break;
         }
@@ -664,7 +661,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         }
         u32 lba = cdrom->position_lba;
         DiscPosition position{};
-        if (!disc_position(cdrom->disc, lba, &position)) {
+        if (!disc_position(&cdrom->disc, lba, &position)) {
             cdrom_error(cdrom, cdrom->stat, 0x80);
             break;
         }
@@ -676,14 +673,14 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         break;
     }
     case CDROM_CMD_GETTN: {
-        if (cdrom->disc->track_count == 0) {
+        if (cdrom->disc.track_count == 0) {
             cdrom_error(cdrom, cdrom->stat, 0x10);
             break;
         }
         u8 response[3] = {
             cdrom->stat,
-            disc_to_bcd(cdrom->disc->tracks[0].number),
-            disc_to_bcd(cdrom->disc->tracks[cdrom->disc->track_count - 1].number),
+            disc_to_bcd(cdrom->disc.tracks[0].number),
+            disc_to_bcd(cdrom->disc.tracks[cdrom->disc.track_count - 1].number),
         };
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, response, 3);
         break;
@@ -694,11 +691,11 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
             break;
         }
         u32 track_number = disc_from_bcd(params[0]);
-        u32 lba = cdrom->disc->lead_out_lba;
+        u32 lba = cdrom->disc.lead_out_lba;
         if (track_number != 0) {
             iz index = -1;
-            for (iz i = 0; i < cdrom->disc->track_count; i++) {
-                if (cdrom->disc->tracks[i].number == track_number) {
+            for (iz i = 0; i < cdrom->disc.track_count; i++) {
+                if (cdrom->disc.tracks[i].number == track_number) {
                     index = i;
                     break;
                 }
@@ -707,7 +704,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
                 cdrom_error(cdrom, cdrom->stat, 0x10);
                 break;
             }
-            lba = cdrom->disc->tracks[index].start_lba;
+            lba = cdrom->disc.tracks[index].start_lba;
         }
         DiscMsf msf = disc_lba_to_msf(lba);
         u8 response[3] = {cdrom->stat, msf.minute, msf.second};
@@ -720,8 +717,8 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         // ps1_docs/cdr/cdromdrive.md, Read Commands.
         if (cdrom->mode_cdda == 0) {
             u32 check_lba = cdrom->setloc_pending ? cdrom->target_lba : cdrom->position_lba;
-            iz track = disc_track_at(cdrom->disc, check_lba);
-            if (track >= 0 && cdrom->disc->tracks[track].mode == DiscTrackMode::Audio) {
+            iz track = disc_track_at(&cdrom->disc, check_lba);
+            if (track >= 0 && cdrom->disc.tracks[track].mode == DiscTrackMode::Audio) {
                 cdrom_error(cdrom, cdrom->stat, 0x40);
                 break;
             }
@@ -757,7 +754,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
     case CDROM_CMD_MOTORON: {
         // ps1_docs/cdr/cdromdrive.md, MotorOn: works only while the motor is
         // off, and does not pause reading or playback.
-        if (!cdrom->disc->present) {
+        if (!cdrom->disc.present) {
             cdrom_error(cdrom, cdrom->stat, 0x80);
             break;
         }
@@ -875,7 +872,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         break;
     }
     case CDROM_CMD_GETID: {
-        if (cdrom->disc->present) {
+        if (cdrom->disc.present) {
             // GetID spins the drive up before it reports.
             cdrom->motor_on = true;
             cdrom->stat_motor = 1;
@@ -958,12 +955,12 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         u32 lba = 0;
         u8 control = 0;
         if (point == 0xA2) {
-            lba = cdrom->disc->lead_out_lba;
+            lba = cdrom->disc.lead_out_lba;
         } else {
             u8 number = disc_from_bcd(point);
             iz track = -1;
-            for (iz i = 0; i < cdrom->disc->track_count; i++) {
-                if (cdrom->disc->tracks[i].number == number) {
+            for (iz i = 0; i < cdrom->disc.track_count; i++) {
+                if (cdrom->disc.tracks[i].number == number) {
                     track = i;
                     break;
                 }
@@ -972,8 +969,8 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
                 cdrom_error(cdrom, cdrom->stat, 0x10);
                 break;
             }
-            lba = cdrom->disc->tracks[track].start_lba;
-            control = cdrom->disc->tracks[track].mode == DiscTrackMode::Audio ? 0 : 4;
+            lba = cdrom->disc.tracks[track].start_lba;
+            control = cdrom->disc.tracks[track].mode == DiscTrackMode::Audio ? 0 : 4;
         }
 
         DiscMsf msf = disc_lba_to_msf(lba);
@@ -1137,7 +1134,7 @@ static void cdrom_xa_frame(Cdrom* cdrom, s16* left, s16* right) {
 }
 
 static void cdrom_deliver_sector(Cdrom* cdrom) {
-    if (cdrom->position_lba >= cdrom->disc->lead_out_lba) {
+    if (cdrom->position_lba >= cdrom->disc.lead_out_lba) {
         cdrom->reading = false;
         cdrom->stat_reading = 0;
         u8 stat = cdrom->stat;
@@ -1146,7 +1143,7 @@ static void cdrom_deliver_sector(Cdrom* cdrom) {
     }
 
     DiscSector sector{};
-    if (!disc_read_sector(cdrom->disc, cdrom->position_lba, &sector)) {
+    if (!disc_read_sector(&cdrom->disc, cdrom->position_lba, &sector)) {
         cdrom->reading = false;
         cdrom->stat_reading = 0;
         u8 stat = cdrom->stat;
@@ -1237,7 +1234,7 @@ static void cdrom_push_play_report(Cdrom* cdrom) {
         return;
     }
     DiscPosition position{};
-    if (!disc_position(cdrom->disc, cdrom->position_lba, &position)) {
+    if (!disc_position(&cdrom->disc, cdrom->position_lba, &position)) {
         return;
     }
     u8 report[8] = {
@@ -1270,7 +1267,7 @@ void cdrom_cdda_frame(Cdrom* cdrom, s16* left, s16* right) {
             return;
         }
         DiscSector sector{};
-        if (!disc_read_sector(cdrom->disc, cdrom->position_lba, &sector) || sector.mode != 0) {
+        if (!disc_read_sector(&cdrom->disc, cdrom->position_lba, &sector) || sector.mode != 0) {
             cdrom_end_playback(cdrom);
             return;
         }
@@ -1329,7 +1326,7 @@ static void cdrom_trace_command(u8 command, u8 const* params, u8 count) {
 
 void cdrom_step(Cdrom* cdrom, u32 cycles) {
     DCHECK(cdrom);
-    if (!cdrom->disc->present) {
+    if (!cdrom->disc.present) {
         return;
     }
 

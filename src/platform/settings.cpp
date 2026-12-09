@@ -113,8 +113,8 @@ static Str clone_cstr(Arena* arena, Str s) {
 
 // Applies one key. `section` is the current [section] header. Returns false
 // when the value could not be parsed so the caller can report it.
-static bool apply_value(Arena* arena, Options* options, RecentMedia* recent, Str* warnings,
-                        Str section, Str key, Str value) {
+static bool apply_value(Arena* arena, Options* options, RecentMedia* recent, Str section, Str key,
+                        Str value) {
     if (section_is(section, "paths")) {
         if (key_is(key, "bios")) {
             options->bios = value;
@@ -128,8 +128,7 @@ static bool apply_value(Arena* arena, Options* options, RecentMedia* recent, Str
             options->exe = value;
             return true;
         }
-        add_warning(arena, warnings, std::format("unknown key {} in section {}", key, section));
-        return true;
+        return true; // unknown key in a known section is ignored
     }
 
     if (section_is(section, "recent")) {
@@ -180,7 +179,6 @@ static bool apply_value(Arena* arena, Options* options, RecentMedia* recent, Str
         if (key_is(key, "stats")) {
             return parse_bool(value, &options->stats);
         }
-        add_warning(arena, warnings, std::format("unknown key {} in section {}", key, section));
         return true;
     }
 
@@ -196,7 +194,6 @@ static bool apply_value(Arena* arena, Options* options, RecentMedia* recent, Str
         if (key_is(key, "volume")) {
             return parse_u32_range(value, 0, 100, &options->volume);
         }
-        add_warning(arena, warnings, std::format("unknown key {} in section {}", key, section));
         return true;
     }
 
@@ -218,7 +215,6 @@ static bool apply_value(Arena* arena, Options* options, RecentMedia* recent, Str
             options->no_cache = !enabled;
             return true;
         }
-        add_warning(arena, warnings, std::format("unknown key {} in section {}", key, section));
         return true;
     }
 
@@ -231,10 +227,8 @@ static bool apply_value(Arena* arena, Options* options, RecentMedia* recent, Str
             options->card1 = value;
             return true;
         }
-        add_warning(arena, warnings, std::format("unknown key {} in section {}", key, section));
         return true;
     }
-    add_warning(arena, warnings, std::format("unknown section {}", section));
     return true;
 }
 
@@ -281,7 +275,7 @@ void settings_load(Arena* arena, Str path, Options* options, RecentMedia* recent
         Str key = trim(str_take_head(line, equals));
         Str value = trim(str_cut_head(line, equals + 1));
 
-        if (!apply_value(arena, options, recent, warnings, section, key, value)) {
+        if (!apply_value(arena, options, recent, section, key, value)) {
             add_warning(arena, warnings,
                         std::format("line {}: bad value for {}", line_number, key));
         }

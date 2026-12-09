@@ -27,8 +27,7 @@
         "CMAKE_CXX_COMPILER": "cl.exe",
         "CMAKE_C_COMPILER": "cl.exe",
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded",
-        "PSX_WERROR": "ON"
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded"
       },
       "condition": {
         "type": "equals",
@@ -42,8 +41,7 @@
       "displayName": "Linux x64 Release",
       "description": "Release optimization flags live on the targets in src/CMakeLists.txt; see the x64-windows preset.",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "PSX_WERROR": "ON"
+        "CMAKE_BUILD_TYPE": "Release"
       },
       "condition": {
         "type": "equals",

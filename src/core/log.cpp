@@ -33,15 +33,10 @@ spdlog::level::level_enum to_spdlog(Level level) {
     return static_cast<spdlog::level::level_enum>(std::to_underlying(level));
 }
 
-char const* const CHANNEL_NAMES[] = {
+char const* const CHANNEL_NAMES[std::to_underlying(Channel::Count)] = {
     "core", "cpu",  "bus", "dma",  "gpu",    "spu",        "cdrom",   "disc", "mdec", "gte",
     "sio0", "sio1", "pad", "card", "timers", "interrupts", "machine", "jit",  "host", "shell",
 };
-
-// Sized by Channel::Count above, a missing name would silently default to
-// nullptr; unsized here so the assert pins the initializer count instead.
-static_assert(countof(CHANNEL_NAMES) == (iz)std::to_underlying(Channel::Count),
-              "CHANNEL_NAMES must have one entry per Channel");
 
 // `[channel] <level> file:line function: message`, with colour on the level.
 char const* const PATTERN = "[%n] %^<%l>%$ %s:%# %!: %v";

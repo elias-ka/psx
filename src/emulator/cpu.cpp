@@ -414,7 +414,7 @@ static void sp_div(Cpu* cpu, Bus*, InstFields f) {
         cpu->lo = (u32)(numerator / denominator);
         cpu->hi = (u32)(numerator % denominator);
     }
-    cpu->muldiv_ready = cpu->cycles_total + cpu->cycles + CPU_DIVIDE_CYCLES;
+    cpu->muldiv_ready = cpu->cycles_total + cpu->cycles + 36;
 }
 
 static void sp_divu(Cpu* cpu, Bus*, InstFields f) {
@@ -427,7 +427,7 @@ static void sp_divu(Cpu* cpu, Bus*, InstFields f) {
         cpu->lo = numerator / denominator;
         cpu->hi = numerator % denominator;
     }
-    cpu->muldiv_ready = cpu->cycles_total + cpu->cycles + CPU_DIVIDE_CYCLES;
+    cpu->muldiv_ready = cpu->cycles_total + cpu->cycles + 36;
 }
 
 static void sp_add(Cpu* cpu, Bus*, InstFields f) {
@@ -1403,7 +1403,7 @@ void cpu_jit_muldiv(Cpu* cpu, u32 rs, u32 rt, u32 kind) {
             cpu->lo = (u32)(numerator / denominator);
             cpu->hi = (u32)(numerator % denominator);
         }
-        cpu->muldiv_ready = cpu->cycles_total + CPU_DIVIDE_CYCLES;
+        cpu->muldiv_ready = cpu->cycles_total + 36;
         break;
     }
     case 3: {
@@ -1414,7 +1414,7 @@ void cpu_jit_muldiv(Cpu* cpu, u32 rs, u32 rt, u32 kind) {
             cpu->lo = rs / rt;
             cpu->hi = rs % rt;
         }
-        cpu->muldiv_ready = cpu->cycles_total + CPU_DIVIDE_CYCLES;
+        cpu->muldiv_ready = cpu->cycles_total + 36;
         break;
     }
     default:

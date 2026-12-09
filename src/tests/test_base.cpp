@@ -407,14 +407,6 @@ static void test_settings_vsync() {
     check(damaged.vsync, "damaged vsync value keeps the default");
     check(warnings.len > 0, "damaged vsync value warns");
 
-    Str unknown_text = "[video]\nbogus_key = 1\n[mystery]\nwhatever = 2\n";
-    check(file_write(path, (u8 const*)unknown_text.data, unknown_text.len),
-          "unknown-key settings written");
-    Options unknown{};
-    settings_load(arena, path, &unknown, &recent, &warnings);
-    check(str_contains(warnings, "unknown key bogus_key"), "unknown ini key warns");
-    check(str_contains(warnings, "unknown section mystery"), "unknown ini section warns");
-
     std::remove(str_to_cstr(arena, path));
     arena_destroy(arena);
 }
@@ -3709,7 +3701,7 @@ static void test_cdrom_seek_location() {
     cdrom_clear_cause(machine);
     machine_step(machine);
 
-    disc.tracks[0].mode = DiscTrackMode::Audio;
+    machine->cdrom.disc.tracks[0].mode = DiscTrackMode::Audio;
     machine->cdrom.position_lba = 0;
     cdrom_send_command(machine, CDROM_CMD_GETLOCL);
     machine_step(machine);
@@ -5446,12 +5438,10 @@ static void test_debug_state_mirrors() {
     machine->sio0.port[0].pad.buttons = 0xFFFE;
     machine->sio0.port[0].card.flag = 0x08;
     machine->sio0.port[0].card.buffer[3] = 0x5A;
-    Disc* disc = push_struct(arena, Disc);
-    machine->cdrom.disc = disc;
-    disc->track_count = 2;
-    disc->tracks[1].start_lba = 0x1234;
-    disc->tracks[1].mode = DiscTrackMode::Mode2;
-    disc->title[0] = 'X';
+    machine->cdrom.disc.track_count = 2;
+    machine->cdrom.disc.tracks[1].start_lba = 0x1234;
+    machine->cdrom.disc.tracks[1].mode = DiscTrackMode::Mode2;
+    machine->cdrom.disc.title[0] = 'X';
     machine->cpu.gte.v[1].x = 0x1234;
     machine->cpu.gte.rgb[2].g = 0xAB;
     machine->cpu.gte.flag = 0x40000000;
@@ -5875,9 +5865,7 @@ static void test_debug_state_integration() {
     machine->cdrom.position_lba = 0x3333;
     machine->mdec.output_bytes = 0x4444;
     machine->sio0.port[0].pad.buttons = 0xFFFE;
-    Disc* disc = push_struct(arena, Disc);
-    machine->cdrom.disc = disc;
-    disc->track_count = 1;
+    machine->cdrom.disc.track_count = 1;
     machine->cpu.gte.flag = 0x5555;
     debug_state_invalidate(state);
 

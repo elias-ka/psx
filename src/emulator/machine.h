@@ -16,9 +16,9 @@
 #include "timers.h"
 #include "trace_dev.h"
 
-// Devices advance on a batch boundary instead of on every instruction. 768
-// CPU cycles is ~22.7 us: below a scanline (2152.5 cycles), equal to one SPU
-// sample period, and small enough that timer interrupt latency stays
+// Devices advance on a batch boundary instead of on every instruction. Two
+// hundred fifty-six CPU cycles is ~7.6 us: far below a scanline (2152.5 cycles)
+// or an SPU sample (768), and small enough that timer interrupt latency stays
 // under one scanline. The trade-off is deliberate: device time is exact in
 // total, only coarser in granularity. `openspec/changes/fast-core/design.md`
 // records the original 32-cycle reasoning; `maximize-frame-throughput` widens
@@ -44,9 +44,6 @@ struct MachineConfig {
     iz bios_len = 0;
     PadInputFn pad_input = nullptr;
     void* pad_input_ctx = nullptr;
-    // Borrowed for the machine's lifetime: the host keeps the disc (and its
-    // file mappings) alive until the machine is destroyed. Cdrom reads
-    // through this pointer; it does not copy or own the table.
     Disc const* disc = nullptr;
     ConsoleRegion region = ConsoleRegion::America;
     SpuAudioSink* audio_sink = nullptr;
