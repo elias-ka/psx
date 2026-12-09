@@ -19,7 +19,7 @@
 ## 4. Latency verification
 
 - [ ] 4.1 Run the manual A/B protocol on a 60 Hz NTSC setup (vsync on + old sampling vs new sampling vs sync off) and record perceived delay change and any tearing/judder in the commit/PR description; verify the run completes a minute of play per mode with no shell or audio regressions.
-- [ ] 4.2 Full regression pass: build all targets (`cmake --build --preset x64-windows-rel --target psx_cli psx psx_test psx_test_cpu psx_test_peterlemon psx_bench`) with no new warnings, then `ctest --test-dir out/build/x64-windows -R psx --output-on-failure` (20/20) and PeterLemon manifest (29/29, exit 0).
+- [x] 4.2 Full regression pass: build all targets (`cmake --build --preset x64-windows-rel --target psx_cli psx psx_test psx_test_cpu psx_test_peterlemon psx_bench`) with no new warnings, then `ctest --test-dir out/build/x64-windows -R psx --output-on-failure` (20/20) and PeterLemon manifest (29/29, exit 0).
 
 ## Workflow follow-up
 
