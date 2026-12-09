@@ -189,7 +189,9 @@ static void machine_io_write(void* ctx, u32 offset, u32 value, u32 width) {
     // COM_DELAY selects the slower BIOS ROM access timing once the CD-ROM
     // code programs it. ps1_docs/cpu/cpuspecifications.md
     if ((p & ~3u) == 0x20) {
-        bus_set_bios_cycles(&machine->bus, (value >> 16) == 0 ? 33 : 27);
+        bus_set_bios_cycles(&machine->bus,
+                            (u8)((value >> 16) == 0 ? BUS_BIOS_DATA_CYCLES_SLOW
+                                                     : BUS_BIOS_DATA_CYCLES_FAST));
     }
     if (machine_io_locked(p)) {
         machine->bus.fault = true;

@@ -70,15 +70,15 @@ static void bus_rebuild_costs(Bus* bus) {
 
     for (iz i = 0; i < countof(SEGMENT_BASES); i++) {
         u32 base = SEGMENT_BASES[i];
-        map_costs(bus, base + BUS_RAM_BASE, bus->ram_mirror_size, 7);
+        map_costs(bus, base + BUS_RAM_BASE, bus->ram_mirror_size, BUS_RAM_DATA_CYCLES);
         map_costs(bus, base + BUS_BIOS_BASE, bios_span, bus->bios_cycles);
         // The on-die I/O and DEV8 regions share the 1F80h page; the I/O cost
         // governs the page and the scratchpad is special-cased by address.
-        map_costs(bus, base + 0x1F801000u, 0x1000u, 5);
+        map_costs(bus, base + 0x1F801000u, 0x1000u, BUS_IO_DATA_CYCLES);
     }
 
     // Cache-control registers at FFFE0000h.
-    map_costs(bus, 0xFFFE0000u, 0x1000u, 5);
+    map_costs(bus, 0xFFFE0000u, 0x1000u, BUS_IO_DATA_CYCLES);
 }
 
 // Keep the window's protection in step with the LUT. RAM aliases above the
@@ -171,7 +171,7 @@ void bus_init(Bus* bus, Arena* arena, u8* ram, u8* bios, u8* scratch, GuestWindo
     bus->write_page = push_array(arena, u8*, BUS_PAGE_COUNT);
     bus->page_cycles = push_array(arena, u8, BUS_PAGE_COUNT);
     bus->discard_page = push_array(arena, u8, BUS_PAGE_SIZE);
-    bus->bios_cycles = 27;
+    bus->bios_cycles = BUS_BIOS_DATA_CYCLES_FAST;
     bus_reset(bus);
 }
 
@@ -180,7 +180,7 @@ void bus_reset(Bus* bus) {
     bus->fault = false;
     bus->ram_mirror_size = BUS_RAM_MIRROR_SIZE;
     bus->bios_mirror_enabled = false;
-    bus->bios_cycles = 27;
+    bus->bios_cycles = BUS_BIOS_DATA_CYCLES_FAST;
     bus->cache_control = 0;
     bus_rebuild_pages(bus);
 }
@@ -246,7 +246,7 @@ u32 bus_data_cycles(Bus const* bus, u32 addr) {
         return 1;
     }
     u8 cost = bus->page_cycles[addr >> BUS_PAGE_SHIFT];
-    return cost ? cost : 7;
+    return cost ? cost : BUS_RAM_DATA_CYCLES;
 }
 
 u32 bus_fetch_cycles(Bus const* bus, u32 addr) {

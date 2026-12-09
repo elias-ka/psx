@@ -24,8 +24,8 @@ manifest-gated suites may skip — see AGENTS.md "Build and test").
 
 ## 3. Named constants and DMA decode unification
 
-- [ ] 3.1 Introduce named cycle constants (`BUS_RAM_DATA_CYCLES`, BIOS fast/slow, divide latency in `cpu.cpp`) and derive the three JIT `cost-1` immediates from them; verify existing bus-cost pins in `psx_test` and PeterLemon CPU suite pass unchanged
-- [ ] 3.2 Name `DMA_ADDRESS_MASK`/`DMA_BLOCK_WORDS_WRAP` and route GPU/CD-ROM/SPU BCR decoding through `dma_block_words()`; verify `ctest -R psx` and PeterLemon CPU suite green with no behavior change
+- [x] 3.1 Introduce named cycle constants (`BUS_RAM_DATA_CYCLES`, BIOS fast/slow, divide latency in `cpu.cpp`) and derive the three JIT `cost-1` immediates from them; verify existing bus-cost pins in `psx_test` and PeterLemon CPU suite pass unchanged
+- [x] 3.2 Name `DMA_ADDRESS_MASK`/`DMA_BLOCK_WORDS_WRAP` and route GPU/CD-ROM/SPU BCR decoding through `dma_block_words()`; verify `ctest -R psx` and PeterLemon CPU suite green with no behavior change
 
 ## 4. Startup and ownership
 

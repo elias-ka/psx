@@ -498,7 +498,7 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
             } else {
                 emit_direct_load(a, width, sign);
                 if ((addr & 0x1FFFFFFFu) < bus->ram_mirror_size) {
-                    a.add(JIT_CYCLES_REG, asmjit::imm(6));
+                    a.add(JIT_CYCLES_REG, asmjit::imm(BUS_RAM_DATA_CYCLES - 1));
                 } else {
                     emit_bios_data_cost(a);
                 }
@@ -574,7 +574,7 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
             access_offset = (u32)a.offset();
             emit_direct_load(a, width, sign);
             // RAM data cost is 7 cycles; the fetch is already counted.
-            a.add(JIT_CYCLES_REG, asmjit::imm(6));
+            a.add(JIT_CYCLES_REG, asmjit::imm(BUS_RAM_DATA_CYCLES - 1));
             a.jmp(commit);
         }
 
@@ -647,7 +647,7 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
         } else {
             emit_direct_load(a, width, sign);
             // RAM data cost is 7 cycles; the fetch is already counted.
-            a.add(JIT_CYCLES_REG, asmjit::imm(6));
+            a.add(JIT_CYCLES_REG, asmjit::imm(BUS_RAM_DATA_CYCLES - 1));
             a.jmp(commit);
         }
 
@@ -711,7 +711,7 @@ void emit_memory(x86::Assembler& a, Bus const* bus, CachedOp const* op, u32 pc,
                 a.mov(x86::eax, x86::dword_ptr(x86::r12, x86::rdx));
             }
             // RAM data cost is 7 cycles; the fetch is already counted.
-            a.add(JIT_CYCLES_REG, asmjit::imm(6));
+            a.add(JIT_CYCLES_REG, asmjit::imm(BUS_RAM_DATA_CYCLES - 1));
             a.jmp(commit);
         }
     }

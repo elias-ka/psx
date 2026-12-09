@@ -13,6 +13,11 @@ enum : u32 {
     BUS_BIOS_BASE = 0x1FC00000,
     BUS_BIOS_SIZE = 0x80000,
     BUS_BIOS_MIRROR_END = 0x20000000,
+    // Data-access costs in CPU cycles. ps1_docs/cpu/cpuspecifications.md
+    BUS_RAM_DATA_CYCLES = 7,
+    BUS_IO_DATA_CYCLES = 5,
+    BUS_BIOS_DATA_CYCLES_FAST = 27,
+    BUS_BIOS_DATA_CYCLES_SLOW = 33,
 };
 
 // Software fast path. Pages are indexed by the full virtual address, so segment
