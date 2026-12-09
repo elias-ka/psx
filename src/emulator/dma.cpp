@@ -7,10 +7,6 @@
 #include <bit>
 
 enum : u32 {
-    DMA_CHCR_DIRECTION = 1u << 0,
-    DMA_CHCR_STEP = 1u << 1,
-    DMA_CHCR_SYNC_SHIFT = 9,
-    DMA_CHCR_SYNC_MASK = 3u << DMA_CHCR_SYNC_SHIFT,
     DMA_CHCR_OTC_WRITABLE = 0x51000000u,
     DMA_CHCR_OTC_PAUSE = 1u << 30,
     DMA_CHCR_OTC_IDLE = 0x00000002u,
@@ -122,7 +118,7 @@ bool dma_write(Dma* dma, u32 offset, u32 value, u32 width) {
                 if (channel == DMA_CHANNEL_GPU || channel == DMA_CHANNEL_CDROM ||
                     channel == DMA_CHANNEL_SPU || channel == DMA_CHANNEL_MDEC_IN ||
                     channel == DMA_CHANNEL_MDEC_OUT) {
-                    if ((ch->chcr & DMA_CHCR_START) != 0) {
+                    if (ch->chcr_start) {
                         dma->pending_mask |= 1u << channel;
                     } else {
                         dma->pending_mask &= ~(1u << channel);
@@ -187,7 +183,8 @@ static void dma_finish_channel(Machine* machine, u32 channel, bool bus_error, u3
         // hardwired bit 1 remain. ps1_docs/system/dmachannels.md
         ch->chcr = (ch->chcr & DMA_CHCR_OTC_PAUSE) | DMA_CHCR_OTC_IDLE;
     } else {
-        ch->chcr &= ~(DMA_CHCR_START | DMA_CHCR_FORCE);
+        ch->chcr_start = 0;
+        ch->chcr_force = 0;
     }
 
     bool irq3 = dma_set_channel_flag(dma, channel);
@@ -307,7 +304,7 @@ static void dma_run_gpu_block(Machine* machine, bool to_device, bool update_madr
     DmaChannel* ch = &dma->channel[DMA_CHANNEL_GPU];
 
     u32 addr = ch->madr & 0x00FFFFFFu;
-    u32 step = (ch->chcr & DMA_CHCR_STEP) != 0 ? 0xFFFFFFFCu : 4u;
+    u32 step = ch->chcr_step ? 0xFFFFFFFCu : 4u;
     u64 words = 0;
     bool bus_error = false;
 
@@ -345,8 +342,8 @@ static void dma_run_gpu_block(Machine* machine, bool to_device, bool update_madr
 
 static void dma_run_gpu(Machine* machine) {
     DmaChannel* ch = &machine->dma.channel[DMA_CHANNEL_GPU];
-    u32 sync = (ch->chcr & DMA_CHCR_SYNC_MASK) >> DMA_CHCR_SYNC_SHIFT;
-    bool to_device = (ch->chcr & DMA_CHCR_DIRECTION) != 0;
+    u32 sync = (u32)ch->chcr_sync;
+    bool to_device = ch->chcr_direction != 0;
 
     if (sync == 2) {
         dma_run_gpu_list(machine, to_device);
@@ -408,8 +405,8 @@ static void dma_run_otc(Machine* machine) {
 static void dma_run_cdrom(Machine* machine) {
     Dma* dma = &machine->dma;
     DmaChannel* ch = &dma->channel[DMA_CHANNEL_CDROM];
-    u32 sync = (ch->chcr & DMA_CHCR_SYNC_MASK) >> DMA_CHCR_SYNC_SHIFT;
-    bool to_device = (ch->chcr & DMA_CHCR_DIRECTION) != 0;
+    u32 sync = (u32)ch->chcr_sync;
+    bool to_device = ch->chcr_direction != 0;
 
     if (to_device) {
         // The CD-ROM data port is read-only for DMA.
@@ -474,8 +471,8 @@ static void dma_run_cdrom(Machine* machine) {
 static void dma_run_spu(Machine* machine) {
     Dma* dma = &machine->dma;
     DmaChannel* ch = &dma->channel[DMA_CHANNEL_SPU];
-    u32 sync = (ch->chcr & DMA_CHCR_SYNC_MASK) >> DMA_CHCR_SYNC_SHIFT;
-    bool to_device = (ch->chcr & DMA_CHCR_DIRECTION) != 0;
+    u32 sync = (u32)ch->chcr_sync;
+    bool to_device = ch->chcr_direction != 0;
 
     u64 word_count = 0;
     if (sync == 0) {
@@ -545,7 +542,7 @@ static void dma_run_spu(Machine* machine) {
 }
 
 static u64 dma_block_words(DmaChannel const* ch) {
-    u32 sync = (ch->chcr & DMA_CHCR_SYNC_MASK) >> DMA_CHCR_SYNC_SHIFT;
+    u32 sync = (u32)ch->chcr_sync;
     u32 blocks = (ch->bcr >> 16) & 0xFFFFu;
     u32 block_size = ch->bcr & 0xFFFFu;
     if (sync == 0) {
@@ -568,7 +565,7 @@ static u64 dma_block_words(DmaChannel const* ch) {
 static void dma_run_mdec(Machine* machine, bool to_device) {
     u32 channel = to_device ? DMA_CHANNEL_MDEC_IN : DMA_CHANNEL_MDEC_OUT;
     DmaChannel* ch = &machine->dma.channel[channel];
-    u32 sync = (ch->chcr & DMA_CHCR_SYNC_MASK) >> DMA_CHCR_SYNC_SHIFT;
+    u32 sync = (u32)ch->chcr_sync;
     u64 word_count = dma_block_words(ch);
 
     u32 addr = ch->madr & 0x00FFFFFFu;

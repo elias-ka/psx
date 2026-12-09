@@ -11,7 +11,7 @@
 
 ## 3. DMA CHCR
 
-- [ ] 3.1 Add the CHCR view (direction, step, sync mode, start, force) to `DmaChannel`, keeping the raw word for OTC masked writes; verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds and `./out/build/x64-windows/bin/psx_test.exe` (DMA cases) exits 0
+- [x] 3.1 Add the CHCR view (direction, step, sync mode, start, force) to `DmaChannel`, keeping the raw word for OTC masked writes; verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds and `./out/build/x64-windows/bin/psx_test.exe` (DMA cases) exits 0
 
 ## 4. SPU control and ADSR
 

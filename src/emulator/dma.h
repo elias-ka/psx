@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base.h"
+#include "bit_field.h"
 
 struct Machine;
 
@@ -29,7 +30,15 @@ enum : u32 {
 struct DmaChannel {
     u32 madr;
     u32 bcr;
-    u32 chcr;
+    // Channel control register. ps1_docs/system/dmachannels.md
+    union {
+        u32 chcr;
+        BitField<0, 1, u32> chcr_direction;
+        BitField<1, 1, u32> chcr_step;
+        BitField<9, 2, u32> chcr_sync;
+        BitField<24, 1, u32> chcr_start;
+        BitField<28, 1, u32> chcr_force;
+    };
 };
 
 struct Dma {
