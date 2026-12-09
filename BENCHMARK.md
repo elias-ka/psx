@@ -138,3 +138,45 @@ cmake --build --preset x64-windows-rel --target psx --clean-first
 
 Run it three times before and three times after the change and compare the
 medians; the change budget is at most 1.10x the pre-change median.
+
+## Compiler flag exploration
+
+Release flags were compared with paired, alternating-order `psx_bench` runs
+(the `tools/bench_interpreter_pairs.py` method, extended to also parse the
+precise/JIT lines and the raster workload). Host: AMD64 development
+machine, MSVC 19.52 and clang-cl 23.1.7 (ThinLTO; the Linux preset's Clang on
+ELF was not measured). Each variant was a clean `psx_bench` build differing
+only in `CMAKE_*_FLAGS_RELEASE`; build times stayed 22-40 s for every variant.
+
+Kept, unchanged from before: MSVC `/O2 /Ob2`, Clang/GCC `-O2`, `NDEBUG`, and
+LTO on the emulator's own targets. The flags now live in
+`psx_set_compile_options` (`src/CMakeLists.txt`) instead of the presets'
+cache variables; no architecture, OS, or fast-math flags are used.
+
+Rejected:
+
+- **MSVC `/Ox /Ob3`** (vs `/O2 /Ob2`): precise path +4 to +10% across three
+  sessions, but scheduled 0.986x and JIT 0.983x in the 9-pair 50M-cycle run,
+  and the raster total-time gain shrank as rounds increased (1.079x at 3
+  rounds, 1.055x at 5 pairs, 1.015x at 9 pairs). `/Ob3` alone rastered at
+  1.010x and `/Ox` alone at 0.978x. Not a reproducible win on the paths games
+  run; rejected.
+- **`/fp:fast` / `-ffast-math`** (and the `-fno-math-errno
+  -fno-trapping-math` subset): the hot paths are integer code; the only float
+  in the emulator core is MDEC's YUV conversion, which none of these
+  workloads exercise. Medians flipped sign between sessions (scheduled
+  0.92x-1.08x) and raster did not improve. No measured benefit, and fast-math
+  can move MDEC's rounding, so rejected.
+- **`/GS-` / `-fno-stack-protector`**: consistently faster only on the
+  precise single-step path, ~0% on scheduled and raster. It removes stack
+  cookies from code that parses guest-controlled data; rejected.
+- **Clang `-O3`**: several times *slower* everywhere - scheduled ~0.26-0.33x
+  and raster total 0.192x of the `-O2` baselines, precise ~0.42-0.47x.
+  Disabling loop/SLP vectorization, capping the inline threshold at 25,
+  fast-math, and `-fno-stack-protector` did not fix it. The mechanism was not
+  isolated; `-O3` objects do bloat (`.text` 606K -> 873K, `raster.cpp.obj`
+  66K -> 152K), consistent with unroll/inline bloat in the dispatch-heavy
+  interpreter and span writers. `-O2` stays for Clang and GCC.
+
+Architecture-specific flags (`-march`, `/arch:AVX2`, `-mtune=native`) were not
+considered: the flags must stay portable across processor architectures.
