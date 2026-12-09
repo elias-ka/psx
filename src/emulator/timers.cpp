@@ -2,16 +2,8 @@
 
 // ps1_docs/system/timers.md
 enum : u16 {
-    TIMER_MODE_GATF = 1u << 0,
-    TIMER_MODE_GATM_MASK = 3u << 1,
-    TIMER_MODE_GATM_SHIFT = 1,
-    TIMER_MODE_ZRET = 1u << 3,
-    TIMER_MODE_CMP = 1u << 4,
-    TIMER_MODE_OVFL = 1u << 5,
-    TIMER_MODE_REPT = 1u << 6,
-    TIMER_MODE_LEVL = 1u << 7,
-    TIMER_MODE_EXTC = 1u << 8,
-    TIMER_MODE_PSCL = 1u << 9,
+    // Stored mode bits live in the TimerChannel.mode view; these flag bits
+    // are composed into the readback value only.
     TIMER_MODE_INTF = 1u << 10,
     TIMER_EQUF = 1u << 11,
     TIMER_OVFF = 1u << 12,
@@ -139,14 +131,14 @@ void timers_write(Timers* timers, u32 offset, u32 value, u32 width) {
 }
 
 static void timer_irq(TimerChannel* channel) {
-    if ((channel->mode & TIMER_MODE_REPT) == 0) {
+    if (channel->mode_repeat == 0) {
         if (channel->one_shot_done) {
             return;
         }
         channel->one_shot_done = true;
     }
 
-    if ((channel->mode & TIMER_MODE_LEVL) != 0) {
+    if (channel->mode_toggle != 0) {
         channel->intf = !channel->intf;
         if (!channel->intf) {
             channel->irq_line = true;
@@ -172,13 +164,13 @@ static void timer_tick(TimerChannel* channel) {
         channel->ovff = true;
     }
 
-    bool request = (compare && (channel->mode & TIMER_MODE_CMP) != 0) ||
-                   (overflow && (channel->mode & TIMER_MODE_OVFL) != 0);
+    bool request = (compare && channel->mode_irq_compare != 0) ||
+                   (overflow && channel->mode_irq_overflow != 0);
     if (request) {
         timer_irq(channel);
     }
 
-    if ((compare && (channel->mode & TIMER_MODE_ZRET) != 0) || overflow) {
+    if ((compare && channel->mode_target_reset != 0) || overflow) {
         channel->counter = 0;
     }
 }
@@ -195,7 +187,7 @@ u32 timers_step(Timers* timers, u32 cycles, u32 hblank_ticks, u32 vblank_ticks) 
         }
 
         u32 ticks = 0;
-        if (i != 2 && (channel->mode & TIMER_MODE_EXTC) != 0) {
+        if (i != 2 && channel->mode_ext_clock != 0) {
             if (i == 0) {
                 // Timer0 dotclock: 53.2224 MHz / 33.8688 MHz ~= 11/7.
                 channel->ext_accumulator += cycles * 11;
@@ -205,7 +197,7 @@ u32 timers_step(Timers* timers, u32 cycles, u32 hblank_ticks, u32 vblank_ticks) 
                 // Timer1 hblank: one tick per scanline event.
                 ticks = hblank_ticks;
             }
-        } else if (i == 2 && (channel->mode & TIMER_MODE_PSCL) != 0) {
+        } else if (i == 2 && channel->mode_prescaler != 0) {
             channel->sub_cycles += cycles;
             ticks = channel->sub_cycles / 8;
             channel->sub_cycles %= 8;
@@ -214,8 +206,8 @@ u32 timers_step(Timers* timers, u32 cycles, u32 hblank_ticks, u32 vblank_ticks) 
         }
 
         // GATF/GATM synchronization. ps1_docs/system/timers.md
-        bool gated = (channel->mode & TIMER_MODE_GATF) != 0;
-        u32 gatm = (channel->mode & TIMER_MODE_GATM_MASK) >> TIMER_MODE_GATM_SHIFT;
+        bool gated = channel->mode_sync_enable != 0;
+        u32 gatm = (u32)channel->mode_sync_mode;
         u32 sync_events = i == 0 ? hblank_ticks : (i == 1 ? vblank_ticks : 0u);
         if (gated) {
             if (i == 2) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base.h"
+#include "bit_field.h"
 
 // Three 16-bit root counters. ps1_docs/system/timers.md
 enum : u32 {
@@ -12,7 +13,20 @@ enum : u32 {
 
 struct TimerChannel {
     u16 counter;
-    u16 mode;
+    // Stored mode bits 0-9; INTF/EQUF/OVFF (bits 10-12) are composed at read
+    // time from the flag bools below. ps1_docs/system/timers.md, MODE.
+    union {
+        u16 mode;
+        BitField<0, 1, u16> mode_sync_enable;
+        BitField<1, 2, u16> mode_sync_mode;
+        BitField<3, 1, u16> mode_target_reset;
+        BitField<4, 1, u16> mode_irq_compare;
+        BitField<5, 1, u16> mode_irq_overflow;
+        BitField<6, 1, u16> mode_repeat;
+        BitField<7, 1, u16> mode_toggle;
+        BitField<8, 1, u16> mode_ext_clock;
+        BitField<9, 1, u16> mode_prescaler;
+    };
     u16 target;
 
     // Bit 10 of the mode register: toggle state for LEVL mode.

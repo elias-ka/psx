@@ -32,7 +32,7 @@
 
 ## 8. Timer mode
 
-- [ ] 8.1 Add the timer mode view over the stored mode word (INTF readback stays composed from the toggle state); verify bit meanings against `ps1_docs/system/timers.md`; verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds and `./out/build/x64-windows/bin/psx_test.exe` exits 0
+- [x] 8.1 Add the timer mode view over the stored mode word (INTF readback stays composed from the toggle state); verify bit meanings against `ps1_docs/system/timers.md`; verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds and `./out/build/x64-windows/bin/psx_test.exe` exits 0
 
 ## 9. SIO0/SIO1 control
 
