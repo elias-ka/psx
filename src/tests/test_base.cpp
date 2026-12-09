@@ -3043,6 +3043,30 @@ static void test_mdec_flat_macroblock() {
     }
     check(white15, "mdec flat 15bpp white");
 
+    // Chromatic flat macroblock: Cr DC only (256), Cb and Y zero. The result
+    // is reddish (R high, B mid, G low), which pins the channel order: a
+    // BGR packing would put the largest byte first instead of last.
+    u32 const chroma_stream[6] = {
+        0xFE000100u, 0xFE000000u, 0xFE000000u, 0xFE000000u, 0xFE000000u, 0xFE000000u,
+    };
+    bus_write32(&machine->bus, MDEC_BASE, (1u << 29) | (2u << 27) | 6u);
+    for (u32 i = 0; i < 6; i++) {
+        bus_write32(&machine->bus, MDEC_BASE, chroma_stream[i]);
+    }
+    u32 const word24 = bus_read32(&machine->bus, MDEC_BASE);
+    u32 const byte0 = word24 & 0xFFu;
+    u32 const byte1 = (word24 >> 8) & 0xFFu;
+    u32 const byte2 = (word24 >> 16) & 0xFFu;
+    check(byte0 > byte2 && byte2 > byte1, "mdec 24bpp output order is RGB");
+
+    bus_write32(&machine->bus, MDEC_BASE, (1u << 29) | (3u << 27) | (1u << 25) | 6u);
+    for (u32 i = 0; i < 6; i++) {
+        bus_write32(&machine->bus, MDEC_BASE, chroma_stream[i]);
+    }
+    u32 const pixel15 = bus_read32(&machine->bus, MDEC_BASE) & 0xFFFFu;
+    check((pixel15 & 0x1Fu) > ((pixel15 >> 10) & 0x1Fu) && (pixel15 & 0x8000u) != 0,
+          "mdec 15bpp output order is RGB");
+
     arena_destroy(arena);
 }
 

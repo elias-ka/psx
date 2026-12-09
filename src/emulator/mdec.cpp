@@ -153,13 +153,15 @@ void compose_macroblock(Mdec* mdec, s16 const blocks[6][64]) {
                 bi += 128;
             }
 
+            // Output follows the VRAM pixel formats: 24bpp stores R,G,B bytes
+            // and 15bpp packs R in bits 0-4. ps1_docs/gpu/video-memory-vram.md
             if (mdec->depth == 2) {
-                mdec->output[mdec->output_bytes++] = (u8)bi;
-                mdec->output[mdec->output_bytes++] = (u8)gi;
                 mdec->output[mdec->output_bytes++] = (u8)ri;
+                mdec->output[mdec->output_bytes++] = (u8)gi;
+                mdec->output[mdec->output_bytes++] = (u8)bi;
             } else {
-                u16 pixel = (u16)(((bi >> 3) & 0x1F) | (((gi >> 3) & 0x1F) << 5) |
-                                  (((ri >> 3) & 0x1F) << 10));
+                u16 pixel = (u16)(((ri >> 3) & 0x1F) | (((gi >> 3) & 0x1F) << 5) |
+                                  (((bi >> 3) & 0x1F) << 10));
                 if (mdec->bit15) {
                     pixel |= 0x8000u;
                 }
