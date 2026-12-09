@@ -196,41 +196,47 @@ static void draw_pill(ImDrawList* draw, ImVec2 pos, float width, float height, b
     draw->AddCircleFilled(ImVec2(knob_x, pos.y + radius), knob_radius, knob);
 }
 
-// A menu row with a pill on the right. The whole row toggles the value.
+// A menu row with a label on the left and a pill switch on the right. Only
+// the pill itself toggles the value; the label is plain text.
 static bool toggle_item(char const* label, bool* value, bool locked) {
     bool changed = false;
     ImGui::PushID(label);
-    if (locked) {
-        ImGui::BeginDisabled();
-    }
 
     float available = ImGui::GetContentRegionAvail().x;
     float height = ImGui::GetTextLineHeight() + 6.0f;
     float pill_width = 34.0f;
+    float pill_height = 18.0f;
     // Request at least the label plus the pill (and the text/pill insets), so
     // an auto-sized popup menu widens to fit the row instead of letting the
     // pill draw over the label. In a wider window the pill still right-aligns
     // via `available` below.
     float row_width = ImGui::CalcTextSize(label).x + pill_width + 24.0f;
     ImVec2 start = ImGui::GetCursorScreenPos();
-    if (ImGui::Selectable("##row", false, ImGuiSelectableFlags_NoAutoClosePopups,
-                          ImVec2(row_width, height))) {
-        *value = !*value;
-        changed = true;
-    }
 
     ImDrawList* draw = ImGui::GetWindowDrawList();
     float text_y = start.y + (height - ImGui::GetTextLineHeight()) * 0.5f;
     draw->AddText(ImVec2(start.x + 6.0f, text_y),
                   ImGui::GetColorU32(locked ? ImGuiCol_TextDisabled : ImGuiCol_Text), label);
 
-    float pill_height = 18.0f;
     ImVec2 pill(start.x + available - pill_width - 6.0f, start.y + (height - pill_height) * 0.5f);
-    draw_pill(draw, pill, pill_width, pill_height, *value, !locked);
-
+    ImGui::SetCursorScreenPos(pill);
+    if (locked) {
+        ImGui::BeginDisabled();
+    }
+    if (ImGui::InvisibleButton("##pill", ImVec2(pill_width, pill_height))) {
+        *value = !*value;
+        changed = true;
+    }
+    if (!locked && ImGui::IsItemHovered()) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    }
     if (locked) {
         ImGui::EndDisabled();
     }
+    draw_pill(draw, pill, pill_width, pill_height, *value, !locked);
+
+    ImGui::SetCursorScreenPos(start);
+    ImGui::Dummy(ImVec2(row_width, height));
     ImGui::PopID();
     return changed;
 }
