@@ -589,6 +589,7 @@ void ui_frame(Ui* ui, UiModel const& model, UiCommand* command) {
             if (ImGui::BeginMenu("Video")) {
                 window_size_item(&ui->window_size_current, &command->window_scale_request);
                 command->settings_changed |= toggle_item("Fullscreen", &options->fullscreen, false);
+                command->settings_changed |= toggle_item("VSync", &options->vsync, false);
                 command->settings_changed |=
                     toggle_item("Frame stats in title", &options->stats, false);
                 ImGui::EndMenu();

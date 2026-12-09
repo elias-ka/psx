@@ -293,6 +293,12 @@ void frontend_set_fullscreen(Frontend* frontend, bool enabled) {
     }
 }
 
+void frontend_set_vsync(Frontend* frontend, bool enabled) {
+    if (frontend && frontend->renderer) {
+        (void)SDL_SetRenderVSync(frontend->renderer, enabled ? 1 : 0);
+    }
+}
+
 void frontend_set_volume(Frontend* frontend, u32 volume) {
     if (!frontend || !frontend->audio) {
         return;

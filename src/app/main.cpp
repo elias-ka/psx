@@ -336,6 +336,7 @@ static void app_open_dialog(App* app, MediaKind kind) {
 // UiCommand::window_scale_request), never re-applied from a stored setting.
 static void app_apply_live_settings(App* app) {
     frontend_set_fullscreen(app->frontend, app->options.fullscreen);
+    frontend_set_vsync(app->frontend, app->options.vsync);
     frontend_set_volume(app->frontend, app->options.no_audio ? 0 : app->options.volume);
     frontend_stats_enable(app->frontend, app->options.stats);
 }
@@ -354,6 +355,7 @@ static void app_sync_saved_options(App* app) {
     to.window_height = from.window_height;
     to.window_geometry_set = from.window_geometry_set;
     to.fullscreen = from.fullscreen;
+    to.vsync = from.vsync;
     to.stats = from.stats;
     to.no_audio = from.no_audio;
     to.volume = from.volume;

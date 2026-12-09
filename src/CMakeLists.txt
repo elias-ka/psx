@@ -242,15 +242,17 @@ if(BUILD_TESTING)
     add_test(NAME psx_cli_help COMMAND psx_cli --help)
     add_test(NAME psx_cli_version COMMAND psx_cli --version)
     add_test(NAME psx_cli_rejects_window_option COMMAND psx_cli --scale 2)
+    add_test(NAME psx_cli_rejects_vsync COMMAND psx_cli --no-vsync)
     if(PSX_BUILD_SDL)
         add_test(NAME psx_app_scale_range COMMAND psx --scale 9)
         add_test(NAME psx_app_help COMMAND psx --help)
         add_test(NAME psx_app_version COMMAND psx --version)
+        add_test(NAME psx_app_vsync_flag COMMAND psx --no-vsync --version)
         set_tests_properties(psx_app_scale_range PROPERTIES WILL_FAIL TRUE)
     endif()
     set_tests_properties(psx_cli_budget_trailing psx_cli_budget_negative
                          psx_cli_manifest_missing psx_cli_unknown
-                         psx_cli_rejects_window_option
+                         psx_cli_rejects_window_option psx_cli_rejects_vsync
                          PROPERTIES WILL_FAIL TRUE)
 endif()
 

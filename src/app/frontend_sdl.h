@@ -109,6 +109,10 @@ void frontend_set_scale(Frontend* frontend, u32 scale);
 // Toggles the window between fullscreen and windowed.
 void frontend_set_fullscreen(Frontend* frontend, bool enabled);
 
+// Sets whether presenting waits for the display refresh. Off lowers latency
+// at the cost of possible tearing. Applies to the next present.
+void frontend_set_vsync(Frontend* frontend, bool enabled);
+
 // Sets the output gain from a percentage (0-100).
 void frontend_set_volume(Frontend* frontend, u32 volume);
 

@@ -34,6 +34,7 @@ struct Options {
     FastmemMode fastmem = FastmemMode::Auto;
     // Window presentation choices that live only in the application.
     bool fullscreen = false;
+    bool vsync = true; // present waits for the display refresh (disable for lowest latency)
     u32 volume = 100; // percent
     bool trace_cd = false;
     Str trace_gpu;

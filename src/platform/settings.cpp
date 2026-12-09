@@ -173,6 +173,9 @@ static bool apply_value(Arena* arena, Options* options, RecentMedia* recent, Str
         if (key_is(key, "fullscreen")) {
             return parse_bool(value, &options->fullscreen);
         }
+        if (key_is(key, "vsync")) {
+            return parse_bool(value, &options->vsync);
+        }
         if (key_is(key, "stats")) {
             return parse_bool(value, &options->stats);
         }
@@ -347,6 +350,7 @@ bool settings_save(Arena* arena, Str path, Options const& options, RecentMedia c
         text += std::format("window_height = {}\n", options.window_height);
     }
     text += std::format("fullscreen = {}\n", options.fullscreen ? 1 : 0);
+    text += std::format("vsync = {}\n", options.vsync ? 1 : 0);
     text += std::format("stats = {}\n", options.stats ? 1 : 0);
 
     text += "\n[audio]\n";

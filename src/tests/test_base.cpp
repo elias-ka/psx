@@ -6,6 +6,7 @@
 #include "guest_window.h"
 #include "machine.h"
 #include "mips_disasm.h"
+#include "settings.h"
 #include "sideload.h"
 
 #if PSX_ENABLE_JIT
@@ -293,6 +294,34 @@ static void test_sideload_mirror_window() {
               "load inside the mirror window succeeds");
         check(bus_read32(&machine->bus, 0x000F0000) == 0xAAAAAAAA, "sideload copy landed");
     }
+    arena_destroy(arena);
+}
+
+static void test_settings_vsync() {
+    Arena* arena = arena_create(64 << 20);
+    Str path = "psx_test_vsync.ini";
+
+    Options saved{};
+    check(saved.vsync, "vsync defaults on");
+    saved.vsync = false;
+    RecentMedia recent{};
+    Str error;
+    check(settings_save(arena, path, saved, recent, &error), "settings save succeeds");
+
+    Options loaded{};
+    Str warnings;
+    settings_load(arena, path, &loaded, &recent, &warnings);
+    check(!loaded.vsync, "stored vsync off survives a restart");
+
+    Str damaged_text = "[video]\nvsync = banana\n";
+    check(file_write(path, (u8 const*)damaged_text.data, damaged_text.len),
+          "damaged settings written");
+    Options damaged{};
+    settings_load(arena, path, &damaged, &recent, &warnings);
+    check(damaged.vsync, "damaged vsync value keeps the default");
+    check(warnings.len > 0, "damaged vsync value warns");
+
+    std::remove(str_to_cstr(arena, path));
     arena_destroy(arena);
 }
 
@@ -6070,6 +6099,7 @@ int main() {
     test_guest_window_teardown_releases_reservation();
 #endif
     test_sideload_mirror_window();
+    test_settings_vsync();
     test_machine_lifetime();
     test_bus_cycles();
     test_bus_dram_ctrl();

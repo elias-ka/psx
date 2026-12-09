@@ -13,8 +13,8 @@
 
 ## 3. Presentation sync setting
 
-- [ ] 3.1 Add the sync setting end to end following the existing presentation-settings pattern: default on, persisted in `psx.ini`, UI toggle in Settings, applied live via `SDL_SetRenderVSync`, command-line override if the options plumbing follows the `--scale` pattern; verify the `x64-windows-rel` build of `psx` succeeds.
-- [ ] 3.2 Add/extend settings coverage next to the existing app-option tests (`x64-windows-rel` `psx_app_*` ctest pattern): default is on, a stored off survives restart, toggling applies without restart; verify with `ctest -R psx_app`.
+- [x] 3.1 Add the sync setting end to end following the existing presentation-settings pattern: default on, persisted in `psx.ini`, UI toggle in Settings, applied live via `SDL_SetRenderVSync`, command-line override if the options plumbing follows the `--scale` pattern; verify the `x64-windows-rel` build of `psx` succeeds.
+- [x] 3.2 Add/extend settings coverage next to the existing app-option tests (`x64-windows-rel` `psx_app_*` ctest pattern): default is on, a stored off survives restart, toggling applies without restart; verify with `ctest -R psx_app`.
 
 ## 4. Latency verification
 

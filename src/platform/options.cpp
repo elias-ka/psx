@@ -43,6 +43,10 @@ static void print_help(char const* program, bool app) {
             "  --stats        show frame rate, ms/frame, and audio queue depth in the title");
         std::println("  --scale N      size the window for this run: 0 = largest whole multiple "
                      "that fits, 1-8 explicit (default 2; overrides the saved window size)");
+        std::println("  --vsync        present waits for the display refresh (default; see "
+                     "--no-vsync)");
+        std::println("  --no-vsync     present without waiting for the refresh (lower latency, "
+                     "may tear)");
     } else {
         std::println("Usage: {} [--precise] [--no-cache] [--paranoid] [--jit MODE] "
                      "[--fastmem MODE] [--trace-cd] [--trace-gpu PATH] [--tag-dump PATH] "
@@ -95,6 +99,10 @@ int options_parse(int argc, char** argv, FrontendKind frontend, Options* options
             options->audio_stats = true;
         } else if (arg == "--stats" && app) {
             options->stats = true;
+        } else if (arg == "--vsync" && app) {
+            options->vsync = true;
+        } else if (arg == "--no-vsync" && app) {
+            options->vsync = false;
         } else if (arg == "--precise") {
             options->precise = true;
         } else if (arg == "--no-cache") {
