@@ -20,7 +20,7 @@
 
 ## 4. Manual verification on the reported title
 
-- [ ] 4.1 Run the windowed build with Castlevania: Symphony of the Night (USA) and listen to the intro FMV (including the countryside text screen) and the title/menu music: verify no crackling/cut-offs; verify in-game SPU audio is unchanged; optionally confirm `--audio-stats` reports no new empty pushes or trims. Record the result on the change before archiving.
+- [x] 4.1 Run the windowed build with Castlevania: Symphony of the Night (USA) and listen to the intro FMV (including the countryside text screen) and the title/menu music: verify no crackling/cut-offs; verify in-game SPU audio is unchanged; optionally confirm `--audio-stats` reports no new empty pushes or trims. Record the result on the change before archiving. (Verified by ear by the user across three iterations: crackle gone after queueing + step-ratio fix, residual phase ticks gone after stream-start priming, periodic pauses gone after restricting priming to stream start.)
 - [x] 4.2 Run headless with `--trace-cd` for the same disc and spot-check that XA delivery pattern is unchanged (matching sectors every 8th disc sector, no data-ready cause for XA sectors, data sectors still DMA'd). Verify against the pre-change trace pattern.
 
 ## 5. Stream-start priming (residual phase gaps)
