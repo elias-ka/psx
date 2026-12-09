@@ -36,6 +36,7 @@ include(CTest)
 option(PSX_BUILD_SDL "Build the SDL windowed application" ON)
 option(PSX_BUILD_JIT "Build the x86-64 R3000 JIT backend" ON)
 option(PSX_BUILD_FASTMEM "Build the guest fastmem window" ON)
+option(PSX_WERROR "Treat compiler warnings as errors in emulator targets" OFF)
 
 include(cmake/CompilerWarnings.cmake)
 # CPM and externals are always needed: logging is part of the core library, so

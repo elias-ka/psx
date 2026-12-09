@@ -34,6 +34,16 @@ function(psx_set_compile_options target)
         $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:MSVC>>:/Ob2>
         $<$<AND:$<CONFIG:Release>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-O2>
         $<$<CONFIG:Release>:-DNDEBUG>
+        # Warnings-as-errors is a target property like the optimization flags
+        # above: the Release presets turn PSX_WERROR on, so CI/release builds
+        # fail on a warning instead of letting it pass silently, while a local
+        # `-DPSX_WERROR=OFF` build still reports the same warnings.
+        $<$<AND:$<BOOL:${PSX_WERROR}>,$<CXX_COMPILER_ID:MSVC>>:/WX>
+        # C4530 fires from the standard library's own headers (pulled in via
+        # spdlog) under /EHs-c-; it is not a warning about our code, so the
+        # warnings-as-errors configuration demotes just that one.
+        $<$<AND:$<BOOL:${PSX_WERROR}>,$<CXX_COMPILER_ID:MSVC>>:/wd4530>
+        $<$<AND:$<BOOL:${PSX_WERROR}>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-Werror>
     )
     # Link-time optimization for the emulator and its tests only. Third-party
     # dependencies are deliberately left out: building SDL with /GL adds minutes
@@ -187,8 +197,11 @@ target_include_directories(psx_testing PUBLIC
 target_link_libraries(psx_testing PUBLIC psx_core)
 psx_set_compile_options(psx_testing)
 
-# Developer check, not part of the default build: regenerate the debug state
-# schema into a temporary file and compare it with the committed output.
+# Debug-state schema check: regenerate the schema into a temporary file and
+# compare it with the committed output. Registered as a ctest test (when a
+# clang++ is available to drive the generator) so a stale
+# debug_state_schema.inc fails `ctest -R psx` instead of passing silently;
+# the custom target remains for running it on demand.
 find_program(PSX_DEBUG_PYTHON NAMES python python3)
 find_program(PSX_DEBUG_CLANGXX NAMES clang++)
 if(PSX_DEBUG_PYTHON AND PSX_DEBUG_CLANGXX)
@@ -198,6 +211,12 @@ if(PSX_DEBUG_PYTHON AND PSX_DEBUG_CLANGXX)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         COMMENT "Checking generated debug state schema"
     )
+    if(BUILD_TESTING)
+        add_test(NAME psx_debug_state_schema
+            COMMAND "${PSX_DEBUG_PYTHON}" "${CMAKE_SOURCE_DIR}/tools/gen_debug_state.py"
+                    --check --clang "${PSX_DEBUG_CLANGXX}"
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    endif()
 endif()
 
 add_executable(psx_cli
