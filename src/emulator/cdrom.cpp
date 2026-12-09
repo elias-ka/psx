@@ -1,6 +1,7 @@
 #include "cdrom.h"
 
-#include <print>
+#include "log.h"
+#include "str_format.h"
 
 // CD-ROM decoder host interface. Register banks and bit layouts follow
 // ps1_docs/cdr/cdromdrive.md ("CDROM Controller I/O Ports").
@@ -176,17 +177,28 @@ u32 cdrom_read(Cdrom* cdrom, u32 offset, u32 width) {
     mem_copy(response->bytes, bytes, count);
 }
 
+// One trace line for a cause and its result bytes: the log formatter writes
+// into a fixed buffer, so the bytes are laid out there first.
+static void cdrom_trace_line(char const* label, u8 cause, u8 const* bytes, u8 count) {
+    char buffer[128];
+    char* out = std::format_to_n(buffer, sizeof(buffer), "{} irq {}:", label, cause).out;
+    u8 shown = count < CDROM_RESULT_SIZE ? count : (u8)CDROM_RESULT_SIZE;
+    for (u8 i = 0; i < shown; i++) {
+        if (sizeof(buffer) - (size_t)(out - buffer) < 4) {
+            break;
+        }
+        out = std::format_to_n(out, sizeof(buffer) - (size_t)(out - buffer), " {:02x}", bytes[i]).out;
+    }
+    LOG_DEBUG(Cdrom, "{}", Str{buffer, (iz)(out - buffer)});
+}
+
 [[maybe_unused]] static void cdrom_push_response(Cdrom* cdrom, u8 cause, u8 const* bytes,
                                                  u8 count) {
     if (cdrom->pending_count >= CDROM_RESPONSE_QUEUE) {
         return;
     }
     if (cdrom->trace) {
-        std::print(stderr, "[cd] response irq {}:", cause);
-        for (u8 i = 0; i < count && i < CDROM_RESULT_SIZE; i++) {
-            std::print(stderr, " {:02x}", bytes[i]);
-        }
-        std::println(stderr);
+        cdrom_trace_line("response", cause, bytes, count);
     }
     cdrom_store_response(&cdrom->pending[cdrom->pending_count++], cause, bytes, count);
 }
@@ -195,15 +207,11 @@ u32 cdrom_read(Cdrom* cdrom, u32 offset, u32 width) {
 // command response. The oldest held cause is dropped when the queue is full.
 static void cdrom_push_drive_cause(Cdrom* cdrom, u8 cause, u8 const* bytes, u8 count) {
     if (cdrom->trace) {
-        std::print(stderr, "[cd] drive cause irq {}:", cause);
-        for (u8 i = 0; i < count && i < CDROM_RESULT_SIZE; i++) {
-            std::print(stderr, " {:02x}", bytes[i]);
-        }
-        std::println(stderr);
+        cdrom_trace_line("drive cause", cause, bytes, count);
     }
     if (cdrom->drive_pending_count >= CDROM_DRIVE_QUEUE) {
         if (cdrom->trace) {
-            std::println(stderr, "[cd] drive cause queue full, dropping oldest");
+            LOG_DEBUG(Cdrom, "drive cause queue full, dropping oldest");
         }
         mem_move(&cdrom->drive_pending[0], &cdrom->drive_pending[1],
                  (iz)sizeof(CdromResponse) * (CDROM_DRIVE_QUEUE - 1));
@@ -325,8 +333,8 @@ static void cdrom_begin_command(Cdrom* cdrom, u8 command) {
                              info.min_params >= pending.min_params;
         if (!replace) {
             if (cdrom->trace) {
-                std::println(stderr, "[cd] drop command {:02x} while {:02x} is pending", command,
-                             cdrom->command);
+                LOG_DEBUG(Cdrom, "drop command {:02x} while {:02x} is pending", command,
+                          cdrom->command);
             }
             cdrom->param_count = 0;
             return;
@@ -1138,7 +1146,7 @@ static void cdrom_deliver_sector(Cdrom* cdrom) {
             cdrom->last_data_lba = cdrom->position_lba;
             cdrom->position_lba++;
             if (cdrom->trace) {
-                std::println(stderr, "[cd] sector {} xa", cdrom->last_data_lba);
+                LOG_DEBUG(Cdrom, "sector {} xa", cdrom->last_data_lba);
             }
             return;
         }
@@ -1150,8 +1158,7 @@ static void cdrom_deliver_sector(Cdrom* cdrom) {
     cdrom->last_data_lba = cdrom->position_lba;
     cdrom->position_lba++;
     if (cdrom->trace) {
-        std::println(stderr, "[cd] sector {} {}", cdrom->last_data_lba,
-                     drop ? "dropped" : "delivered");
+        LOG_DEBUG(Cdrom, "sector {} {}", cdrom->last_data_lba, drop ? "dropped" : "delivered");
     }
     if (drop) {
         return;
@@ -1265,15 +1272,28 @@ char const* cdrom_command_name(u8 command) {
 }
 
 static void cdrom_trace_command(u8 command, u8 const* params, u8 count) {
-    std::print(stderr, "[cd] cmd {:02x} {}", command, cdrom_command_name(command));
+    char buffer[128];
+    char* out =
+        std::format_to_n(buffer, sizeof(buffer), "cmd {:02x} {}", command, cdrom_command_name(command))
+            .out;
     if (count > 0) {
-        std::print(stderr, " (");
+        auto append = [&](char const* text) {
+            while (*text && sizeof(buffer) - (size_t)(out - buffer) > 1) {
+                *out++ = *text++;
+            }
+        };
+        append(" (");
         for (u8 i = 0; i < count; i++) {
-            std::print(stderr, "{}{:02x}", i == 0 ? "" : " ", params[i]);
+            if (sizeof(buffer) - (size_t)(out - buffer) < 8) {
+                break;
+            }
+            out = std::format_to_n(out, sizeof(buffer) - (size_t)(out - buffer), "{}{:02x}",
+                                   i == 0 ? "" : " ", params[i])
+                      .out;
         }
-        std::print(stderr, ")");
+        append(")");
     }
-    std::println(stderr);
+    LOG_DEBUG(Cdrom, "{}", Str{buffer, (iz)(out - buffer)});
 }
 
 void cdrom_step(Cdrom* cdrom, u32 cycles) {

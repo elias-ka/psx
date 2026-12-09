@@ -4,6 +4,7 @@
 #include "fastmem_mode.h"
 #include "gpu.h"
 #include "jit_mode.h"
+#include "log.h"
 #include "machine.h"
 #include "parse.h"
 #include "raster.h"
@@ -1090,6 +1091,11 @@ static f64 rate(RunResult const& result) {
 }
 
 int main(int argc, char** argv) {
+    // The report below stays plain println (scripts parse it); the log only
+    // carries core diagnostics such as the CD-ROM trace.
+    psx::log::init(psx::log::Level::Info);
+    DEFER({ psx::log::shutdown(); });
+
     Options options;
     if (!parse_options(argc, argv, &options)) {
         return 1;

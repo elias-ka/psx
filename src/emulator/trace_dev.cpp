@@ -1,6 +1,6 @@
 #include "trace_dev.h"
 
-#include <print>
+#include "log.h"
 
 static bool trace_active(TraceDev const* trace, u32 field) {
     return trace && trace->file && !trace->finished && field == trace->field;
@@ -133,9 +133,9 @@ void trace_dev_close(TraceDev* trace) {
         trace->file = nullptr;
     }
     if (trace->field || trace->lines || trace->samples) {
-        std::println(
-            "trace-dev: field {} lines={} distinct_pcs={} samples={} cap_hit={} dropped_pcs={}",
-            trace->field, trace->lines, trace->pc_entries, trace->samples, trace->cap_hit,
-            trace->pc_dropped);
+        LOG_INFO(Machine,
+                 "trace-dev: field {} lines={} distinct_pcs={} samples={} cap_hit={} dropped_pcs={}",
+                 trace->field, trace->lines, trace->pc_entries, trace->samples, trace->cap_hit,
+                 trace->pc_dropped);
     }
 }

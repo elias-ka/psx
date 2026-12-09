@@ -5,9 +5,10 @@
 
 #include <asmjit/x86.h>
 
+#include "log.h"
+
 #include <cstddef>
 #include <cstdint>
-#include <print>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -1689,7 +1690,7 @@ static void* jit_compile(void* ctx, Bus* bus, CachedBlock* block) {
     asmjit::CodeHolder code;
     asmjit::Error err = code.init(runtime.environment(), runtime.cpu_features());
     if (err != asmjit::Error::kOk) {
-        std::println(stderr, "jit: code.init failed: {}", (u32)err);
+        LOG_WARNING(Jit, "code.init failed: {}", (u32)err);
         return nullptr;
     }
 
@@ -1698,12 +1699,12 @@ static void* jit_compile(void* ctx, Bus* bus, CachedBlock* block) {
     emit_block(a, bus, block, &emit, jit->fault_handler, jit);
     err = a.finalize();
     if (err != asmjit::Error::kOk) {
-        std::println(stderr, "jit: assembler failed: {}", (u32)err);
+        LOG_WARNING(Jit, "assembler failed: {}", (u32)err);
         return nullptr;
     }
     err = code.flatten();
     if (err != asmjit::Error::kOk) {
-        std::println(stderr, "jit: code.flatten failed: {}", (u32)err);
+        LOG_WARNING(Jit, "code.flatten failed: {}", (u32)err);
         return nullptr;
     }
 
@@ -1711,14 +1712,14 @@ static void* jit_compile(void* ctx, Bus* bus, CachedBlock* block) {
     err =
         runtime.allocator().alloc(asmjit::Out<asmjit::JitAllocator::Span>(span), code.code_size());
     if (err != asmjit::Error::kOk) {
-        std::println(stderr, "jit: span alloc failed: {}", (u32)err);
+        LOG_WARNING(Jit, "span alloc failed: {}", (u32)err);
         return nullptr;
     }
 
     err = code.relocate_to_base((uint64_t)(uintptr_t)span.rx());
     if (err != asmjit::Error::kOk) {
         runtime.allocator().release(span.rx());
-        std::println(stderr, "jit: relocate failed: {}", (u32)err);
+        LOG_WARNING(Jit, "relocate failed: {}", (u32)err);
         return nullptr;
     }
 
@@ -1730,7 +1731,7 @@ static void* jit_compile(void* ctx, Bus* bus, CachedBlock* block) {
     });
     if (err != asmjit::Error::kOk) {
         runtime.allocator().release(span.rx());
-        std::println(stderr, "jit: span write failed: {}", (u32)err);
+        LOG_WARNING(Jit, "span write failed: {}", (u32)err);
         return nullptr;
     }
 

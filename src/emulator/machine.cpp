@@ -1,8 +1,8 @@
 #include "machine.h"
 
 #include "guest_window.h"
-
-#include <print>
+#include "log.h"
+#include "str_format.h"
 
 #if defined(_MSC_VER)
 #include <intrin.h>
@@ -489,6 +489,10 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
     }
     cdrom_init(&machine->cdrom, config.disc, config.region);
     machine->cdrom.trace = config.trace_cd;
+    if (config.trace_cd) {
+        // The trace bool gates the call sites; this makes the log show them.
+        psx::log::set_level(psx::log::Channel::Cdrom, psx::log::Level::Debug);
+    }
     spu_init(&machine->spu, spu_ram, config.audio_sink);
     machine->spu.cd_source.frame = machine_cd_audio;
     machine->spu.cd_source.ctx = &machine->cdrom;
@@ -523,7 +527,7 @@ void machine_save_cards(Machine* machine) {
             continue;
         }
         if (!file_write(path, data, MEMORY_CARD_SIZE)) {
-            std::println(stderr, "psx: could not write a memory card image");
+            LOG_ERROR(Card, "could not write memory card image: {}", path);
         }
     }
 }
@@ -642,8 +646,8 @@ static void sync_cdrom_irq(Machine* machine) {
     if (level && !machine->cdrom.irq_line) {
         machine->cdrom.irq_line = true;
         if (machine->cdrom.trace) {
-            std::println(stderr, "[cd] irq2 raise (hintsts {:02x} mask {:02x})",
-                         machine->cdrom.cause, machine->cdrom.hintmsk);
+            LOG_DEBUG(Cdrom, "irq2 raise (hintsts {:02x} mask {:02x})", machine->cdrom.cause,
+                      machine->cdrom.hintmsk);
         }
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CDROM);
     } else if (!level) {

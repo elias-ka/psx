@@ -2,8 +2,9 @@
 
 #include "machine.h"
 
+#include "log.h"
+
 #include <bit>
-#include <print>
 
 enum : u32 {
     DMA_CHCR_DIRECTION = 1u << 0,
@@ -436,7 +437,7 @@ static void dma_run_cdrom(Machine* machine) {
     }
 
     if (!machine->cdrom.data_request && !dma->cdrom_underflow_reported) {
-        std::print(stderr, "psx: CD-ROM DMA started with no prepared sector\n");
+        LOG_WARNING(Dma, "CD-ROM DMA started with no prepared sector");
         dma->cdrom_underflow_reported = true;
     }
 
@@ -465,7 +466,7 @@ static void dma_run_cdrom(Machine* machine) {
         ch->bcr &= 0xFFFFu;
     }
     if (machine->cdrom.trace) {
-        std::println(stderr, "[cd] dma {} words -> {:08x}", words, addr);
+        LOG_DEBUG(Cdrom, "dma {} words -> {:08x}", words, addr);
     }
     dma_finish_channel(machine, DMA_CHANNEL_CDROM, bus_error, words);
 }
