@@ -97,6 +97,9 @@ struct Bus {
 void bus_init(Bus* bus, Arena* arena, u8* ram, u8* bios, u8* scratch, GuestWindow* window);
 void bus_reset(Bus* bus);
 
+// Registers an I/O region. Registration happens once, in machine_create
+// before any guest execution; it does not rebuild the page tables (see
+// bus_register in bus.cpp).
 bool bus_register(Bus* bus, u32 base, u32 size, BusReadFn read, BusWriteFn write, void* ctx,
                   RegionKind kind);
 void bus_set_ram_mirror(Bus* bus, bool enabled);

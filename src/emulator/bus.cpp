@@ -201,7 +201,12 @@ bool bus_register(Bus* bus, u32 base, u32 size, BusReadFn read, BusWriteFn write
     region->write = write;
     region->ctx = ctx;
     region->kind = kind;
-    bus_rebuild_pages(bus);
+    // Registration deliberately does not rebuild the page LUT: the LUT maps
+    // RAM/BIOS only (regions are found by linear scan), and registration
+    // happens in machine_create before any guest execution, so a rebuild
+    // per region (nine at creation) would only re-zero the same tables and
+    // bump the generations. bus_init already rebuilt once; mapping changes
+    // at runtime go through the mirror/cache-control setters.
     return true;
 }
 
