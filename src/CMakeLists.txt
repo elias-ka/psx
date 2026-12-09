@@ -17,12 +17,23 @@ set(PSX_WARNINGS_CXX ${PSX_WARNINGS_CXX})
 list(REMOVE_ITEM PSX_WARNINGS_CXX -Wold-style-cast)
 
 function(psx_set_compile_options target)
+    # Release optimization is a target property, not a preset or cache one, so
+    # an emptied CMAKE_*_FLAGS_RELEASE cannot silently build /Od. Each compiler
+    # gets its speed level and nothing architecture- or OS-specific: no
+    # -march/-mtune, /arch, or fast-math. Paired psx_bench runs (BENCHMARK.md,
+    # "Compiler flag exploration") kept -O2: MSVC /Ox /Ob3 did not reproducibly
+    # beat it on the scheduled/JIT/raster paths, /fp:fast and -ffast-math have
+    # no hot float code to speed up, and Clang -O3 was several times slower.
     target_compile_options(${target} PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:${PSX_WARNINGS_CXX}>
         $<$<CXX_COMPILER_ID:MSVC>:/EHs-c->
         $<$<CXX_COMPILER_ID:MSVC>:/GR->
         $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-exceptions>
         $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-rtti>
+        $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:MSVC>>:/O2>
+        $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:MSVC>>:/Ob2>
+        $<$<AND:$<CONFIG:Release>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-O2>
+        $<$<CONFIG:Release>:-DNDEBUG>
     )
     # Link-time optimization for the emulator and its tests only. Third-party
     # dependencies are deliberately left out: building SDL with /GL adds minutes

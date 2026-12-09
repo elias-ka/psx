@@ -20,8 +20,8 @@ than from whatever flags happen to be in a build tree's cache.
 - **THEN** every emulator translation unit is compiled with an optimization flag and with `NDEBUG` defined
 
 #### Scenario: A stale cache does not disable optimization
-- **WHEN** a build tree whose cache has lost its `CMAKE_*_FLAGS_RELEASE` values is reconfigured with the preset
-- **THEN** the Release optimization flags are restored without deleting the tree by hand
+- **WHEN** a build tree whose cache has lost or emptied its `CMAKE_*_FLAGS_RELEASE` values is reconfigured with the preset
+- **THEN** every emulator translation unit is still compiled with the Release optimization flag and `NDEBUG`, because both are target properties rather than cache variables
 
 ### Requirement: A Release build sustains real-time emulation
 
