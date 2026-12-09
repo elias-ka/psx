@@ -21,7 +21,7 @@ static void decode_cached_op(Bus* bus, u32 pc, u32 inst, CachedOp* op, bool* con
     InstFields f = decode_fields(inst);
 
     op->aux = 0;
-    op->id = (u8)BlockOp::Illegal;
+    op->id = BlockOp::Illegal;
     op->rs = (u8)f.rs;
     op->rt = (u8)f.rt;
     op->rd = (u8)f.rd;
@@ -40,115 +40,115 @@ static void decode_cached_op(Bus* bus, u32 pc, u32 inst, CachedOp* op, bool* con
         switch (f.funct) {
         case 0x00:
             if (inst == 0) {
-                op->id = (u8)BlockOp::Nop;
+                op->id = BlockOp::Nop;
             } else {
-                op->id = (u8)BlockOp::Sll;
+                op->id = BlockOp::Sll;
                 set_writes(op, f.rd);
             }
             break;
         case 0x02:
-            op->id = (u8)BlockOp::Srl;
+            op->id = BlockOp::Srl;
             set_writes(op, f.rd);
             break;
         case 0x03:
-            op->id = (u8)BlockOp::Sra;
+            op->id = BlockOp::Sra;
             set_writes(op, f.rd);
             break;
         case 0x04:
-            op->id = (u8)BlockOp::Sllv;
+            op->id = BlockOp::Sllv;
             set_writes(op, f.rd);
             break;
         case 0x06:
-            op->id = (u8)BlockOp::Srlv;
+            op->id = BlockOp::Srlv;
             set_writes(op, f.rd);
             break;
         case 0x07:
-            op->id = (u8)BlockOp::Srav;
+            op->id = BlockOp::Srav;
             set_writes(op, f.rd);
             break;
         case 0x08:
-            op->id = (u8)BlockOp::Jr;
+            op->id = BlockOp::Jr;
             *control = true;
             break;
         case 0x09:
-            op->id = (u8)BlockOp::Jalr;
+            op->id = BlockOp::Jalr;
             set_writes(op, f.rd);
             *control = true;
             break;
         case 0x0C:
-            op->id = (u8)BlockOp::Syscall;
+            op->id = BlockOp::Syscall;
             op->flags |= BLOCK_OP_CAN_FAULT;
             break;
         case 0x0D:
-            op->id = (u8)BlockOp::Break;
+            op->id = BlockOp::Break;
             op->flags |= BLOCK_OP_CAN_FAULT;
             break;
         case 0x10:
-            op->id = (u8)BlockOp::Mfhi;
+            op->id = BlockOp::Mfhi;
             set_writes(op, f.rd);
             break;
         case 0x11:
-            op->id = (u8)BlockOp::Mthi;
+            op->id = BlockOp::Mthi;
             break;
         case 0x12:
-            op->id = (u8)BlockOp::Mflo;
+            op->id = BlockOp::Mflo;
             set_writes(op, f.rd);
             break;
         case 0x13:
-            op->id = (u8)BlockOp::Mtlo;
+            op->id = BlockOp::Mtlo;
             break;
         case 0x18:
-            op->id = (u8)BlockOp::Mult;
+            op->id = BlockOp::Mult;
             break;
         case 0x19:
-            op->id = (u8)BlockOp::Multu;
+            op->id = BlockOp::Multu;
             break;
         case 0x1A:
-            op->id = (u8)BlockOp::Div;
+            op->id = BlockOp::Div;
             break;
         case 0x1B:
-            op->id = (u8)BlockOp::Divu;
+            op->id = BlockOp::Divu;
             break;
         case 0x20:
-            op->id = (u8)BlockOp::Add;
+            op->id = BlockOp::Add;
             op->flags |= BLOCK_OP_CAN_FAULT;
             set_writes(op, f.rd);
             break;
         case 0x21:
-            op->id = (u8)BlockOp::Addu;
+            op->id = BlockOp::Addu;
             set_writes(op, f.rd);
             break;
         case 0x22:
-            op->id = (u8)BlockOp::Sub;
+            op->id = BlockOp::Sub;
             op->flags |= BLOCK_OP_CAN_FAULT;
             set_writes(op, f.rd);
             break;
         case 0x23:
-            op->id = (u8)BlockOp::Subu;
+            op->id = BlockOp::Subu;
             set_writes(op, f.rd);
             break;
         case 0x24:
-            op->id = (u8)BlockOp::And;
+            op->id = BlockOp::And;
             set_writes(op, f.rd);
             break;
         case 0x25:
-            op->id = (u8)BlockOp::Or;
+            op->id = BlockOp::Or;
             set_writes(op, f.rd);
             break;
         case 0x26:
-            op->id = (u8)BlockOp::Xor;
+            op->id = BlockOp::Xor;
             set_writes(op, f.rd);
             break;
         case 0x27:
-            op->id = (u8)BlockOp::Nor;
+            op->id = BlockOp::Nor;
             set_writes(op, f.rd);
             break;
         case 0x2A:
-            op->id = (u8)BlockOp::Slt;
+            op->id = BlockOp::Slt;
             set_writes(op, f.rd);
             break;
         case 0x2B:
-            op->id = (u8)BlockOp::Sltu;
+            op->id = BlockOp::Sltu;
             set_writes(op, f.rd);
             break;
         default:
@@ -158,7 +158,7 @@ static void decode_cached_op(Bus* bus, u32 pc, u32 inst, CachedOp* op, bool* con
         break;
 
     case 0x01:
-        op->id = (u8)BlockOp::Regimm;
+        op->id = BlockOp::Regimm;
         op->aux = pc + 4u + (imm_se(f) << 2);
         if ((f.rt & 0x1Eu) == 0x10u) {
             set_writes(op, 31);
@@ -167,93 +167,93 @@ static void decode_cached_op(Bus* bus, u32 pc, u32 inst, CachedOp* op, bool* con
         break;
 
     case 0x02:
-        op->id = (u8)BlockOp::J;
+        op->id = BlockOp::J;
         op->aux = ((pc + 4u) & 0xF0000000u) | (f.target << 2);
         *control = true;
         break;
 
     case 0x03:
-        op->id = (u8)BlockOp::Jal;
+        op->id = BlockOp::Jal;
         op->aux = ((pc + 4u) & 0xF0000000u) | (f.target << 2);
         set_writes(op, 31);
         *control = true;
         break;
 
     case 0x04:
-        op->id = (u8)BlockOp::Beq;
+        op->id = BlockOp::Beq;
         op->aux = pc + 4u + (imm_se(f) << 2);
         *control = true;
         break;
 
     case 0x05:
-        op->id = (u8)BlockOp::Bne;
+        op->id = BlockOp::Bne;
         op->aux = pc + 4u + (imm_se(f) << 2);
         *control = true;
         break;
 
     case 0x06:
-        op->id = (u8)BlockOp::Blez;
+        op->id = BlockOp::Blez;
         op->aux = pc + 4u + (imm_se(f) << 2);
         *control = true;
         break;
 
     case 0x07:
-        op->id = (u8)BlockOp::Bgtz;
+        op->id = BlockOp::Bgtz;
         op->aux = pc + 4u + (imm_se(f) << 2);
         *control = true;
         break;
 
     case 0x08:
-        op->id = (u8)BlockOp::Addi;
+        op->id = BlockOp::Addi;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_CAN_FAULT;
         set_writes(op, f.rt);
         break;
 
     case 0x09:
-        op->id = (u8)BlockOp::Addiu;
+        op->id = BlockOp::Addiu;
         op->aux = imm_se(f);
         set_writes(op, f.rt);
         break;
 
     case 0x0A:
-        op->id = (u8)BlockOp::Slti;
+        op->id = BlockOp::Slti;
         op->aux = imm_se(f);
         set_writes(op, f.rt);
         break;
 
     case 0x0B:
-        op->id = (u8)BlockOp::Sltiu;
+        op->id = BlockOp::Sltiu;
         op->aux = imm_se(f);
         set_writes(op, f.rt);
         break;
 
     case 0x0C:
-        op->id = (u8)BlockOp::Andi;
+        op->id = BlockOp::Andi;
         op->aux = f.imm;
         set_writes(op, f.rt);
         break;
 
     case 0x0D:
-        op->id = (u8)BlockOp::Ori;
+        op->id = BlockOp::Ori;
         op->aux = f.imm;
         set_writes(op, f.rt);
         break;
 
     case 0x0E:
-        op->id = (u8)BlockOp::Xori;
+        op->id = BlockOp::Xori;
         op->aux = f.imm;
         set_writes(op, f.rt);
         break;
 
     case 0x0F:
-        op->id = (u8)BlockOp::Lui;
+        op->id = BlockOp::Lui;
         op->aux = f.imm;
         set_writes(op, f.rt);
         break;
 
     case 0x10:
-        op->id = (u8)BlockOp::Cop0;
+        op->id = BlockOp::Cop0;
         op->flags |= BLOCK_OP_CAN_FAULT;
         if (f.rs == 0) {
             set_writes(op, f.rt);
@@ -268,7 +268,7 @@ static void decode_cached_op(Bus* bus, u32 pc, u32 inst, CachedOp* op, bool* con
         break;
 
     case 0x11:
-        op->id = (u8)BlockOp::Cop1;
+        op->id = BlockOp::Cop1;
         op->flags |= BLOCK_OP_CAN_FAULT;
         if (f.rs == 0) {
             set_writes(op, f.rt);
@@ -277,11 +277,11 @@ static void decode_cached_op(Bus* bus, u32 pc, u32 inst, CachedOp* op, bool* con
 
     case 0x12:
         if (f.rs == 8) {
-            op->id = (u8)BlockOp::Bc2;
+            op->id = BlockOp::Bc2;
             op->aux = pc + 4u + (imm_se(f) << 2);
             *control = true;
         } else {
-            op->id = (u8)BlockOp::Cop2;
+            op->id = BlockOp::Cop2;
             op->flags |= BLOCK_OP_CAN_FAULT;
             if (f.rs == 0 || f.rs == 2) {
                 set_writes(op, f.rt);
@@ -297,7 +297,7 @@ static void decode_cached_op(Bus* bus, u32 pc, u32 inst, CachedOp* op, bool* con
         break;
 
     case 0x13:
-        op->id = (u8)BlockOp::Cop3;
+        op->id = BlockOp::Cop3;
         op->flags |= BLOCK_OP_CAN_FAULT;
         if (f.rs == 0) {
             set_writes(op, f.rt);
@@ -305,112 +305,112 @@ static void decode_cached_op(Bus* bus, u32 pc, u32 inst, CachedOp* op, bool* con
         break;
 
     case 0x20:
-        op->id = (u8)BlockOp::Lb;
+        op->id = BlockOp::Lb;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_LOADS | BLOCK_OP_CAN_FAULT;
         set_writes(op, f.rt);
         break;
     case 0x21:
-        op->id = (u8)BlockOp::Lh;
+        op->id = BlockOp::Lh;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_LOADS | BLOCK_OP_CAN_FAULT;
         set_writes(op, f.rt);
         break;
     case 0x22:
-        op->id = (u8)BlockOp::Lwl;
+        op->id = BlockOp::Lwl;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_LOADS | BLOCK_OP_CAN_FAULT;
         set_writes(op, f.rt);
         break;
     case 0x23:
-        op->id = (u8)BlockOp::Lw;
+        op->id = BlockOp::Lw;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_LOADS | BLOCK_OP_CAN_FAULT;
         set_writes(op, f.rt);
         break;
     case 0x24:
-        op->id = (u8)BlockOp::Lbu;
+        op->id = BlockOp::Lbu;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_LOADS | BLOCK_OP_CAN_FAULT;
         set_writes(op, f.rt);
         break;
     case 0x25:
-        op->id = (u8)BlockOp::Lhu;
+        op->id = BlockOp::Lhu;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_LOADS | BLOCK_OP_CAN_FAULT;
         set_writes(op, f.rt);
         break;
     case 0x26:
-        op->id = (u8)BlockOp::Lwr;
+        op->id = BlockOp::Lwr;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_LOADS | BLOCK_OP_CAN_FAULT;
         set_writes(op, f.rt);
         break;
 
     case 0x28:
-        op->id = (u8)BlockOp::Sb;
+        op->id = BlockOp::Sb;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_STORE | BLOCK_OP_CAN_FAULT;
         break;
     case 0x29:
-        op->id = (u8)BlockOp::Sh;
+        op->id = BlockOp::Sh;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_STORE | BLOCK_OP_CAN_FAULT;
         break;
     case 0x2A:
-        op->id = (u8)BlockOp::Swl;
+        op->id = BlockOp::Swl;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_STORE | BLOCK_OP_CAN_FAULT;
         break;
     case 0x2B:
-        op->id = (u8)BlockOp::Sw;
+        op->id = BlockOp::Sw;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_STORE | BLOCK_OP_CAN_FAULT;
         break;
     case 0x2E:
-        op->id = (u8)BlockOp::Swr;
+        op->id = BlockOp::Swr;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_STORE | BLOCK_OP_CAN_FAULT;
         break;
 
     case 0x30:
-        op->id = (u8)BlockOp::Lwc0;
+        op->id = BlockOp::Lwc0;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_CAN_FAULT;
         break;
     case 0x31:
-        op->id = (u8)BlockOp::Lwc1;
+        op->id = BlockOp::Lwc1;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_CAN_FAULT;
         break;
     case 0x32:
-        op->id = (u8)BlockOp::Lwc2;
+        op->id = BlockOp::Lwc2;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_CAN_FAULT;
         break;
     case 0x33:
-        op->id = (u8)BlockOp::Lwc3;
+        op->id = BlockOp::Lwc3;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_CAN_FAULT;
         break;
 
     case 0x38:
-        op->id = (u8)BlockOp::Swc0;
+        op->id = BlockOp::Swc0;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_STORE | BLOCK_OP_CAN_FAULT;
         break;
     case 0x39:
-        op->id = (u8)BlockOp::Swc1;
+        op->id = BlockOp::Swc1;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_STORE | BLOCK_OP_CAN_FAULT;
         break;
     case 0x3A:
-        op->id = (u8)BlockOp::Swc2;
+        op->id = BlockOp::Swc2;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_STORE | BLOCK_OP_CAN_FAULT;
         break;
     case 0x3B:
-        op->id = (u8)BlockOp::Swc3;
+        op->id = BlockOp::Swc3;
         op->aux = imm_se(f);
         op->flags |= BLOCK_OP_STORE | BLOCK_OP_CAN_FAULT;
         break;
@@ -445,7 +445,7 @@ static bool op_queues_load(CachedOp const* op) {
 // Whether the successor reads `reg` as an operand. Used to decide whether a
 // load's result can commit immediately, must stay delayed for the next
 // instruction, or is overwritten before being read.
-static bool op_reads_reg(CachedOp const* op, u32 reg) {
+bool op_reads_reg(CachedOp const* op, u32 reg) {
     if (reg >= 32) {
         return false;
     }
@@ -579,7 +579,7 @@ static CachedBlock* code_cache_build(CodeCache* cache, Bus* bus, u32 pc, u32 con
         bool control = false;
         bool ends = false;
         decode_cached_op(bus, addr, inst, &op, &control, &ends);
-        block->ops[n] = op;
+        mem_copy(&block->ops[n], &op, (iz)sizeof(CachedOp));
         block->words[n] = inst;
         n++;
 
@@ -622,14 +622,14 @@ static CachedBlock* code_cache_build(CodeCache* cache, Bus* bus, u32 pc, u32 con
 
         bool const trace_branch = cache->trace && slot_inst == 0 && n + 1 < BLOCK_MAX_OPS &&
                                   block->side_exit_count < 4 &&
-                                  (op.id == (u8)BlockOp::Beq || op.id == (u8)BlockOp::Bne ||
-                                   op.id == (u8)BlockOp::Blez || op.id == (u8)BlockOp::Bgtz) &&
+                                  (op.id == BlockOp::Beq || op.id == BlockOp::Bne ||
+                                   op.id == BlockOp::Blez || op.id == BlockOp::Bgtz) &&
                                   op.aux != slot_addr + 4;
         if (trace_branch) {
             slot.flags |= BLOCK_OP_SIDE_EXIT;
         }
 
-        block->ops[n] = slot;
+        mem_copy(&block->ops[n], &slot, (iz)sizeof(CachedOp));
         block->words[n] = slot_inst;
         n++;
         if (trace_branch) {
@@ -639,18 +639,6 @@ static CachedBlock* code_cache_build(CodeCache* cache, Bus* bus, u32 pc, u32 con
         }
         block->slot_index = (u8)(n - 1);
         break;
-    }
-
-    // Record the guest registers each op reads. The JIT uses this to decide
-    // whether a result is worth keeping in a host register.
-    for (iz i = 0; i < n; i++) {
-        u32 mask = 0;
-        for (u32 reg = 1; reg < 32; reg++) {
-            if (op_reads_reg(&block->ops[i], reg)) {
-                mask |= 1u << reg;
-            }
-        }
-        block->ops[i].reads = mask;
     }
 
     // A load whose successor neither reads nor overwrites its destination can

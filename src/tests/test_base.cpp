@@ -1141,11 +1141,11 @@ static void test_block_build() {
     check(block->pc == pc, "block tag");
     check(block->generation == bus->code_generation, "block generation");
     check(block->count == 5, "block count includes branch and delay slot");
-    check(block->ops[0].id == (u8)BlockOp::Addiu, "block addiu id");
+    check(block->ops[0].id == BlockOp::Addiu, "block addiu id");
     check(block->ops[0].rt == 8 && block->ops[0].aux == 3, "block addiu operands");
-    check(block->ops[2].id == (u8)BlockOp::Addu, "block addu id");
+    check(block->ops[2].id == BlockOp::Addu, "block addu id");
     check(block->ops[2].rd == 10, "block addu destination");
-    check(block->ops[3].id == (u8)BlockOp::J, "block jump id");
+    check(block->ops[3].id == BlockOp::J, "block jump id");
     check(block->ops[3].aux == pc, "block jump target");
     check((block->ops[4].flags & BLOCK_OP_DELAY_SLOT) != 0, "block delay slot flag");
 

@@ -1679,7 +1679,7 @@ static u32 cpu_run_block_impl(Cpu* cpu, Bus* bus, CachedBlock const* block) {
 
             block_execute_local(cpu, op, &state, block->pc + 4u * i);
             block_finish_local(cpu, &state, previous);
-            state.cycles_total += op->fetch_cycles ? op->fetch_cycles : 1;
+            state.cycles_total += (u32)op->fetch_cycles ? (u32)op->fetch_cycles : 1;
         } else {
             // The existing handler switch performs its own per-op bookkeeping
             // and must see the state left by the previous local op.

@@ -64,22 +64,31 @@ struct JitCallsite {
     u32 slot_offset;
     u32 stub_offset;
     u32 guest_pc;
-    u16 width;
-    u8 sign;
-    u8 is_write;
-    u8 dst;
-    u8 load_mode;
-    u8 pad[2];
+    union {
+        u32 packed;
+        BitField<0, 3, u32> width; // access width in bytes: 1, 2, or 4
+        BitField<3, 1, u32> sign;
+        BitField<4, 1, u32> is_write;
+        BitField<5, 5, u32> dst;
+        BitField<10, 2, u32> load_mode;
+    };
 };
+
+static_assert(sizeof(JitCallsite) == 20, "JitCallsite packing changed size");
 
 struct JitSpan {
     u8* rx;
     u8* rw;
-    iz size;
-    u32 site_start;
-    u32 site_count;
-    bool retired;
+    u32 size;
+    union {
+        u32 packed;
+        BitField<0, 18, u32> site_start; // 0..JIT_MAX_SITES
+        BitField<18, 13, u32> site_count;
+        BitField<31, 1, u32> retired;
+    };
 };
+
+static_assert(sizeof(JitSpan) == 24, "JitSpan packing changed size");
 
 struct JitContext {
     JitSpan spans[JIT_MAX_SPANS];
@@ -246,7 +255,7 @@ static void emit_load_commit(x86::Assembler& a, CachedOp const* op, JitRegCache*
         cache_write(a, cache, op->rt, x86::eax, keep);
     } else if (op->load_mode == BLOCK_LOAD_DELAYED) {
         a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, pending_load) + offsetof(PendingLoad, reg)),
-              asmjit::imm(op->rt));
+              asmjit::imm((u32)op->rt));
         a.mov(x86::dword_ptr(x86::rbx, offsetof(Cpu, pending_load) + offsetof(PendingLoad, value)),
               x86::eax);
         a.mov(x86::byte_ptr(x86::rbx, offsetof(Cpu, pending_load) + offsetof(PendingLoad, valid)),
@@ -816,7 +825,7 @@ static void emit_cached_shift(x86::Assembler& a, JitRegCache* cache, CachedOp co
         if (variable) {
             a.shl(x86::eax, x86::cl);
         } else {
-            a.shl(x86::eax, asmjit::imm(op->sa));
+            a.shl(x86::eax, asmjit::imm((u32)op->sa));
         }
         break;
     case BlockOp::Srl:
@@ -824,7 +833,7 @@ static void emit_cached_shift(x86::Assembler& a, JitRegCache* cache, CachedOp co
         if (variable) {
             a.shr(x86::eax, x86::cl);
         } else {
-            a.shr(x86::eax, asmjit::imm(op->sa));
+            a.shr(x86::eax, asmjit::imm((u32)op->sa));
         }
         break;
     case BlockOp::Sra:
@@ -832,7 +841,7 @@ static void emit_cached_shift(x86::Assembler& a, JitRegCache* cache, CachedOp co
         if (variable) {
             a.sar(x86::eax, x86::cl);
         } else {
-            a.sar(x86::eax, asmjit::imm(op->sa));
+            a.sar(x86::eax, asmjit::imm((u32)op->sa));
         }
         break;
     default:
@@ -1262,7 +1271,11 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block, Jit
     u32 future = 0;
     for (u32 i = block->count; i-- > 0;) {
         emit->future_reads[i] = future;
-        future |= block->ops[i].reads;
+        for (u32 reg = 1; reg < 32; reg++) {
+            if (op_reads_reg(&block->ops[i], reg)) {
+                future |= 1u << reg;
+            }
+        }
     }
     cache_clear(&emit->cache);
     asmjit::Label return_block = a.new_label();
@@ -1735,7 +1748,8 @@ static void* jit_compile(void* ctx, Bus* bus, CachedBlock* block) {
         return nullptr;
     }
 
-    if (jit->span_count >= JIT_MAX_SPANS || jit->site_count + emit.count > JIT_MAX_SITES) {
+    if (jit->span_count >= JIT_MAX_SPANS || jit->site_count + emit.count > JIT_MAX_SITES ||
+        emit.count > 0x1FFFu || code.code_size() > 0xFFFFFFFFu) {
         runtime.allocator().release(span.rx());
         return nullptr;
     }
@@ -1749,7 +1763,7 @@ static void* jit_compile(void* ctx, Bus* bus, CachedBlock* block) {
     for (u32 i = 0; i < emit.count; i++) {
         JitStub const& stub = emit.stubs[i];
         JitCallsite& site = jit->sites[jit->site_count++];
-        site = {};
+        mem_zero(&site, (iz)sizeof(JitCallsite));
         site.access_offset = stub.access_offset;
         site.slot_offset = stub.slot_offset;
         site.stub_offset = stub.stub_offset;
@@ -1757,14 +1771,14 @@ static void* jit_compile(void* ctx, Bus* bus, CachedBlock* block) {
         site.width = (u16)(stub.size_sign & 7u);
         site.sign = (stub.size_sign & 8u) != 0;
         site.is_write = stub.is_store;
-        site.dst = stub.op->rt;
-        site.load_mode = stub.op->load_mode;
+        site.dst = (u8)stub.op->rt;
+        site.load_mode = (u8)stub.op->load_mode;
     }
 
     JitSpan& info = jit->spans[jit->span_count++];
     info.rx = (u8*)span.rx();
     info.rw = (u8*)span.rw();
-    info.size = (iz)code.code_size();
+    info.size = (u32)code.code_size();
     info.site_start = site_start;
     info.site_count = emit.count;
     info.retired = false;
@@ -1822,7 +1836,7 @@ static void jit_reclaim(void* ctx) {
                      (iz)span.site_count * (iz)sizeof(JitCallsite));
         }
         span.site_start = out_site;
-        jit->spans[out_span++] = span;
+        mem_copy(&jit->spans[out_span++], &span, (iz)sizeof(JitSpan));
         out_site += span.site_count;
     }
     jit->span_count = out_span;

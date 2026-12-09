@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base.h"
+#include "bit_field.h"
 #include "execution_stats.h"
 
 struct Bus;
@@ -101,10 +102,11 @@ enum : u8 {
     BLOCK_OP_LOCAL = 1u << 5,
 };
 
-constexpr bool block_op_is_local(u8 id) {
+constexpr bool block_op_is_local(BlockOp op_id) {
     // BlockOp ids 0..63. The mask is the local set: Nop, the register and
     // immediate ALU ops, and the branch/jump ops handled by BlockState.
     constexpr u64 LOCAL_LOW = 0x001FDFFFA003FEull;
+    u32 id = (u32)op_id;
     return id < 64 && ((LOCAL_LOW >> id) & 1u) != 0;
 }
 
@@ -115,20 +117,32 @@ enum : u8 {
     BLOCK_LOAD_CANCEL = 2,
 };
 
+// One decoded instruction. Operand fields mirror the instruction encoding
+// (ps1_docs/cpu/cpuspecifications.md) and are packed into two viewed words;
+// `aux` holds the sign-extended immediate, absolute jump target, or GTE
+// command, precomputed by the decoder. The register-read mask the JIT
+// liveness pass needs is derived on demand via op_reads_reg, not stored.
 struct CachedOp {
-    u32 aux;   // sign-extended imm, absolute target, or GTE command
-    u32 reads; // bit mask of guest registers read by this op
-    u8 id;     // BlockOp
-    u8 rs;
-    u8 rt;
-    u8 rd;
-    u8 sa;
-    u8 funct;
-    u8 writes_reg; // 0..31, or 32 for none
-    u8 flags;
-    u8 fetch_cycles;
-    u8 load_mode;
+    u32 aux; // sign-extended imm, absolute target, or GTE command
+    union {
+        u32 packed_lo;
+        BitField<0, 7, BlockOp, u32> id;
+        BitField<7, 5, u32> rs;
+        BitField<12, 5, u32> rt;
+        BitField<17, 5, u32> rd;
+        BitField<22, 5, u32> sa;
+    };
+    union {
+        u32 packed_hi;
+        BitField<0, 6, u32> funct;
+        BitField<6, 6, u32> writes_reg; // 0..31, or 32 for none
+        BitField<12, 6, u32> flags;
+        BitField<18, 6, u32> fetch_cycles;
+        BitField<24, 2, u32> load_mode;
+    };
 };
+
+static_assert(sizeof(CachedOp) == 12, "CachedOp packing changed size");
 
 // State of the optional host-code backend for one cached block. The block
 // interpreter remains the fallback whenever this is not `Compiled`.
@@ -167,6 +181,8 @@ struct CachedBlock {
     JitState jit_state;
     u8 jit_pad[1];
 };
+
+static_assert(sizeof(CachedBlock) == 448, "CachedBlock packing changed size");
 
 // Host-code backend over CachedBlock. The core owns only this table pointer;
 // the JIT library fills it in. A null `CodeCache::jit` means the JIT is off.
@@ -211,6 +227,10 @@ struct CodeCache {
     // Optional execution-tier attribution. Null on normal runs.
     ExecutionStats* stats;
 };
+
+// True when `op` reads guest register `reg` (register 0 never counts). Used
+// by the builder's load-delay pass and by JIT liveness at compile time.
+bool op_reads_reg(CachedOp const* op, u32 reg);
 
 void code_cache_init(CodeCache* cache, Arena* arena);
 CachedBlock* code_cache_lookup(CodeCache* cache, Bus* bus, u32 pc, u32 const* watch_pc,
