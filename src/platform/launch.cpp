@@ -2,6 +2,7 @@
 
 #include "debug_server.h"
 #include "gpu.h"
+#include "log.h"
 #include "machine.h"
 #include "region.h"
 #include "session.h"
@@ -12,10 +13,9 @@
 #endif
 
 #include <cstdio>
-#include <print>
 
 static bool launch_fail(Launch* launch, std::string_view message) {
-    std::println(stderr, "{}", message);
+    LOG_ERROR(Host, "{}", message);
     launch->error =
         str_clone(launch->persistent, Str{(char const*)message.data(), (iz)message.size()});
     return false;
@@ -65,7 +65,7 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
             return launch_fail(launch,
                                std::format("could not load disc {}: {}", options.cd, error));
         }
-        std::println("mounted disc: {}", options.cd);
+        LOG_INFO(Host, "mounted disc: {}", options.cd);
     }
 
     // A disc without a BIOS has no shell to load it. Host PS-EXEs keep their
@@ -82,7 +82,7 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
     if (!options.region_set && options.exe.len > 0) {
         region = region_from_exe(exe_data, region);
     }
-    std::println("console region: {}", region_name(region));
+    LOG_INFO(Host, "console region: {}", region_name(region));
 
     MachineConfig config{
         .bios = (u8 const*)bios_data.data,
@@ -100,7 +100,7 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
     Machine* machine = machine_create(persistent, config);
     launch->machine = machine;
     if (options.fastmem == FastmemMode::On && machine->bus.fastmem_base == nullptr) {
-        std::println(stderr, "fastmem is not available; using the checked path");
+        LOG_WARNING(Host, "fastmem is not available; using the checked path");
     }
     machine->cache.enabled = !options.no_cache;
     machine->cache.paranoid = options.paranoid;
@@ -108,7 +108,7 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
 #if PSX_ENABLE_JIT
     bool jit_supported = jit_host_supported();
     if (options.jit == JitMode::On && !jit_supported) {
-        std::println(stderr, "JIT is not available on this host; using the interpreter");
+        LOG_WARNING(Host, "JIT is not available on this host; using the interpreter");
     }
     if (jit_supported && options.trace_dev.len == 0 &&
         (options.jit == JitMode::On || options.jit == JitMode::Auto)) {
@@ -144,7 +144,7 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
         machine->gpu.pixel_tags = push_array(persistent, u16, GPU_VRAM_PIXELS);
         machine->gpu.tag_snapshot = push_array(persistent, u16, GPU_VRAM_PIXELS);
         machine->gpu.trace_field = options.trace_field;
-        std::println("GPU trace: {} (field {})", options.trace_gpu, options.trace_field);
+        LOG_INFO(Host, "GPU trace: {} (field {})", options.trace_gpu, options.trace_field);
     }
 
     // Device access trace. Assigned before the worker starts, so the device
@@ -157,7 +157,7 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
                                std::format("could not open device trace: {}", options.trace_dev));
         }
         machine->trace_dev = &launch->trace_dev;
-        std::println("device trace: {} (field {})", options.trace_dev, options.trace_field);
+        LOG_INFO(Host, "device trace: {} (field {})", options.trace_dev, options.trace_field);
     }
 
     if (options.exe.len > 0) {
@@ -166,7 +166,7 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
         // EXE is loaded when the boot reaches the sideload hook.
         launch->sideload_pending = bios_data.len > 0;
         if (launch->sideload_pending) {
-            std::println("EXE {} sideloads after BIOS boot", options.exe);
+            LOG_INFO(Host, "EXE {} sideloads after BIOS boot", options.exe);
         } else {
             if (!session_apply_sideload(machine, exe_data, launch->debug, options.break_at_entry)) {
                 return launch_fail(launch, "invalid PS-EXE");
@@ -176,13 +176,13 @@ bool launch_prepare(Options const& options, LaunchHost const& host, Launch* laun
     } else if (launch->disc.present) {
         // No host EXE: let the real BIOS shell read SYSTEM.CNF and load the
         // disc executable through the emulated CD-ROM.
-        std::println("disc boot: BIOS shell");
+        LOG_INFO(Host, "disc boot: BIOS shell");
         if (launch->debug && options.break_at_entry) {
             debug_server_arm_ram_entry(launch->debug);
         }
         launch->title = disc_title(&launch->disc);
     } else {
-        std::println("loaded BIOS: {}", options.bios);
+        LOG_INFO(Host, "loaded BIOS: {}", options.bios);
     }
     return true;
 }

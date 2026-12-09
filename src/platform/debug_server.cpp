@@ -1,5 +1,7 @@
 #include "debug_server.h"
 
+#include "log.h"
+
 #include "agent_protocol.h"
 #include "debug_state.h"
 #include "machine.h"
@@ -1175,21 +1177,22 @@ DebugServer* debug_server_create(Arena* arena, Machine* machine, DebugServerConf
 bool debug_server_start(DebugServer* server) {
     CHECK(server);
     if (!os_socket_init()) {
-        std::println(stderr, "debug: socket initialization failed");
+        LOG_ERROR(Host, "debug socket initialization failed");
         return false;
     }
     server->listener = os_socket_listen(server->host, server->port, &server->bound_port);
     if (server->listener == OS_SOCKET_INVALID) {
-        std::println(stderr, "debug: could not listen on {}:{}", server->host, server->port);
+        LOG_ERROR(Host, "debug could not listen on {}:{}", server->host, server->port);
         return false;
     }
     if (server->json) {
+        // Machine-readable readiness line for agent tooling; not a log record.
         std::println("{{\"event\":\"debug-ready\",\"transport\":\"json\",\"port\":{}}}",
                      server->bound_port);
     } else {
-        std::println("debug: listening on {}:{}", server->host, server->bound_port);
+        LOG_INFO(Host, "debug listening on {}:{}", server->host, server->bound_port);
         if (server->wait) {
-            std::println("debug: waiting for a client");
+            LOG_INFO(Host, "debug waiting for a client");
         }
     }
     std::fflush(stdout);

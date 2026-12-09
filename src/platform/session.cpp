@@ -2,12 +2,12 @@
 
 #include "debug_server.h"
 #include "gpu.h"
+#include "log.h"
 #include "machine.h"
 #include "sideload.h"
 #include "tty.h"
 
 #include <cstdio>
-#include <print>
 
 static void flush_tty(Tty* tty) {
     if (tty->len == 0) {
@@ -35,11 +35,12 @@ bool session_apply_sideload(Machine* machine, Str exe_data, DebugServer* debug,
                             bool break_at_entry) {
     PsxExe exe{};
     if (!psx_exe_load(machine, exe_data, &exe)) {
-        std::println(stderr, "invalid PS-EXE");
+        LOG_ERROR(Host, "invalid PS-EXE");
         return false;
     }
     bool pal = (machine->gpu.status & (1u << 20)) != 0;
-    std::println("sideloaded EXE at entry {:08x} (video {})", exe.entry, pal ? "PAL" : "NTSC");
+    LOG_INFO(Host, "sideloaded EXE at entry {:08x} (video {})", exe.entry,
+             pal ? "PAL" : "NTSC");
     std::fflush(stdout);
     if (debug && break_at_entry) {
         debug_server_arm_entry(debug, exe.entry);
@@ -63,7 +64,7 @@ static SideloadStep sideload_step(Machine* machine, SideloadState* sideload, u64
     }
     if (*boot_budget <= cycles) {
         *boot_budget = 0;
-        std::println(stderr, "BIOS did not reach the sideload hook");
+        LOG_ERROR(Host, "BIOS did not reach the sideload hook");
         return SideloadStep::Failed;
     }
     *boot_budget -= cycles;
@@ -119,9 +120,9 @@ static void maybe_dump_tags(Machine* machine, TagDump* dump) {
     }
 
     GpuDisplayArea area = gpu_display_area(&machine->gpu);
-    std::println("trace: field {} tags {} vram {} display {},{} {}x{}", machine->gpu.field_index,
-                 ok ? "written" : "failed", ok ? "written" : "failed", area.x, area.y, area.width,
-                 area.height);
+    LOG_INFO(Host, "trace: field {} tags {} vram {} display {},{} {}x{}", machine->gpu.field_index,
+             ok ? "written" : "failed", ok ? "written" : "failed", area.x, area.y, area.width,
+             area.height);
     std::fflush(stdout);
 }
 
