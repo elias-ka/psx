@@ -624,13 +624,16 @@ static void decode_polygon(Gpu* gpu, u8 opcode) {
         }
 
         RasterVertex* v = &prim.verts[i];
-        v->r = (u8)(color & 0xFF);
-        v->g = (u8)((color >> 8) & 0xFF);
-        v->b = (u8)((color >> 16) & 0xFF);
+        Gp0WordBits color_bits;
+        color_bits.value = color;
+        v->r = (u8)color_bits.red;
+        v->g = (u8)color_bits.green;
+        v->b = (u8)color_bits.blue;
 
-        u32 xy = gpu->gp0_params[p++];
-        v->x = sign_extend_11(xy & 0xFFFF);
-        v->y = sign_extend_11((xy >> 16) & 0xFFFF);
+        VertexWordBits xy_bits;
+        xy_bits.value = gpu->gp0_params[p++];
+        v->x = xy_bits.x;
+        v->y = xy_bits.y;
 
         if (textured) {
             u32 uv = gpu->gp0_params[p++];
@@ -682,13 +685,16 @@ static void decode_rect(Gpu* gpu, u8 opcode) {
 
     u32 color = gpu->gp0_command & 0xFFFFFF;
     RasterVertex* v = &prim.verts[0];
-    v->r = (u8)(color & 0xFF);
-    v->g = (u8)((color >> 8) & 0xFF);
-    v->b = (u8)((color >> 16) & 0xFF);
+    Gp0WordBits color_bits;
+    color_bits.value = color;
+    v->r = (u8)color_bits.red;
+    v->g = (u8)color_bits.green;
+    v->b = (u8)color_bits.blue;
 
-    u32 xy = gpu->gp0_params[0];
-    v->x = sign_extend_11(xy & 0xFFFF);
-    v->y = sign_extend_11((xy >> 16) & 0xFFFF);
+    VertexWordBits xy_bits;
+    xy_bits.value = gpu->gp0_params[0];
+    v->x = xy_bits.x;
+    v->y = xy_bits.y;
 
     iz p = 1;
     if (textured) {
@@ -764,23 +770,27 @@ static void decode_line(Gpu* gpu, u8 opcode) {
     bool gouraud = (opcode & 0x10) != 0;
     bool semi = (opcode & 0x02) != 0;
     u32 color0 = gpu->gp0_command & 0xFFFFFF;
-    u32 xy0 = gpu->gp0_params[0];
-    s32 x0 = sign_extend_11(xy0 & 0xFFFF);
-    s32 y0 = sign_extend_11(xy0 >> 16);
+    VertexWordBits xy0_bits;
+    xy0_bits.value = gpu->gp0_params[0];
+    s32 x0 = xy0_bits.x;
+    s32 y0 = xy0_bits.y;
 
     iz p = 1;
     u32 color1 = color0;
     if (gouraud) {
         color1 = gpu->gp0_params[p++];
     }
-    u32 xy1 = gpu->gp0_params[p];
-    s32 x1 = sign_extend_11(xy1 & 0xFFFF);
-    s32 y1 = sign_extend_11(xy1 >> 16);
+    VertexWordBits xy1_bits;
+    xy1_bits.value = gpu->gp0_params[p];
+    s32 x1 = xy1_bits.x;
+    s32 y1 = xy1_bits.y;
     draw_line_segment(gpu, x0, y0, x1, y1, color0, color1, gouraud, semi);
 }
 
 static void gp0_finalize(Gpu* gpu) {
-    u8 opcode = (u8)(gpu->gp0_command >> 24);
+    Gp0WordBits command_bits;
+    command_bits.value = gpu->gp0_command;
+    u8 opcode = (u8)command_bits.command;
     u32 code = (u32)opcode >> 5;
 
     trace_command(gpu, opcode, gpu->gp0_params, gpu->gp0_param_count);
@@ -974,7 +984,21 @@ void gpu_apply_region(Gpu* gpu, ConsoleRegion region) {
     gpu_apply_display_mode(gpu, mode);
 }
 
+// GP1(05h)..GP1(07h) display-range parameter layouts; overlapping fields
+// belong to different commands. ps1_docs/gpu/display-control-commands-gp1.md
+union Gp1ParamBits {
+    u32 value;
+    BitField<1, 9, u32> display_start_x; // bit 0 of the range word is dropped
+    BitField<10, 9, u32> display_start_y;
+    BitField<0, 12, u32> display_h_start;
+    BitField<12, 12, u32> display_h_end;
+    BitField<0, 10, u32> display_v_start;
+    BitField<10, 10, u32> display_v_end;
+};
+
 static void gp1_write_command(Gpu* gpu, u32 command, u32 param) {
+    Gp1ParamBits param_bits;
+    param_bits.value = param;
     switch (command) {
     case 0x00:
         gpu_clear_state(gpu);
@@ -1008,16 +1032,16 @@ static void gp1_write_command(Gpu* gpu, u32 command, u32 param) {
         gpu->status_dma_direction = param & 3u;
         break;
     case 0x05:
-        gpu->display_start_x = param & 0x3FE;
-        gpu->display_start_y = (param >> 10) & 0x1FF;
+        gpu->display_start_x = param_bits.display_start_x;
+        gpu->display_start_y = param_bits.display_start_y;
         break;
     case 0x06:
-        gpu->display_h_start = param & 0xFFF;
-        gpu->display_h_end = (param >> 12) & 0xFFF;
+        gpu->display_h_start = param_bits.display_h_start;
+        gpu->display_h_end = param_bits.display_h_end;
         break;
     case 0x07:
-        gpu->display_v_start = param & 0x3FF;
-        gpu->display_v_end = (param >> 10) & 0x3FF;
+        gpu->display_v_start = param_bits.display_v_start;
+        gpu->display_v_end = param_bits.display_v_end;
         break;
     case 0x08: {
         gpu_apply_display_mode(gpu, param & 0xFF);

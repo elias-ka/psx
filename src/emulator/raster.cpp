@@ -126,18 +126,30 @@ static u32 effective_tpage(RasterState const* state, RasterPrim const* prim) {
     return state->tpage.value;
 }
 
+union ClutBits {
+    u16 value;
+    BitField<0, 6, u16> clut_x;
+    BitField<6, 9, u16> clut_y;
+};
+
 static TextureInfo make_texture(u16 const* vram, u32 tpage, u16 clut, u32 tex_window) {
+    TpageBits tpage_bits;
+    tpage_bits.value = tpage;
+    TexWindowBits window_bits;
+    window_bits.value = tex_window;
+    ClutBits clut_bits;
+    clut_bits.value = clut;
     TextureInfo tex{
         .vram = vram,
-        .page_x = (s32)((tpage & 0xF) * 64),
-        .page_y = (s32)(((tpage >> 4) & 1) * 256),
-        .clut_x = (s32)((clut & 0x3F) * 16),
-        .clut_y = (s32)((clut >> 6) & 0x1FF),
-        .mask_x = (s32)(tex_window & 0x1F),
-        .mask_y = (s32)((tex_window >> 5) & 0x1F),
-        .offset_x = (s32)((tex_window >> 10) & 0x1F),
-        .offset_y = (s32)((tex_window >> 15) & 0x1F),
-        .depth = (tpage >> 7) & 3,
+        .page_x = (s32)((u32)tpage_bits.page_x * 64),
+        .page_y = (s32)((u32)tpage_bits.page_y * 256),
+        .clut_x = (s32)((u32)clut_bits.clut_x * 16),
+        .clut_y = (s32)((u32)clut_bits.clut_y),
+        .mask_x = (s32)((u32)window_bits.mask_x),
+        .mask_y = (s32)((u32)window_bits.mask_y),
+        .offset_x = (s32)((u32)window_bits.offset_x),
+        .offset_y = (s32)((u32)window_bits.offset_y),
+        .depth = (u32)tpage_bits.color_depth,
     };
     // The window runs in 8-pixel units. Fold the mask/offset pair once per
     // primitive instead of recomputing it for every texel.
@@ -754,11 +766,13 @@ static void draw_triangle_t(u16* vram, RasterState const* state, RasterPrim cons
     }
 
     u32 tpage = effective_tpage(state, prim);
-    u32 semi_mode = (tpage >> 5) & 3;
+    TpageBits tpage_bits;
+    tpage_bits.value = tpage;
+    u32 semi_mode = (u32)tpage_bits.semi_mode;
     constexpr bool textured = Textured;
     bool raw = (prim->flags & PRIM_RAW) != 0;
     constexpr bool gouraud = Gouraud;
-    bool dither = (tpage & (1u << 9)) != 0 && (gouraud || (textured && !raw));
+    bool dither = tpage_bits.dither != 0 && (gouraud || (textured && !raw));
     bool semi = (prim->flags & PRIM_SEMI) != 0;
     TextureInfo tex{};
     if (textured) {
@@ -862,7 +876,7 @@ static void draw_rect(u16* vram, RasterState const* state, RasterPrim const* pri
     bool flip_x = (prim->flags & PRIM_FLIP_X) != 0;
     bool flip_y = (prim->flags & PRIM_FLIP_Y) != 0;
     u32 tpage = state->tpage.value;
-    u32 semi_mode = (tpage >> 5) & 3;
+    u32 semi_mode = (u32)state->tpage.semi_mode;
     TextureInfo tex{};
     if (textured) {
         tex = make_texture(vram, tpage, prim->clut, state->tex_window.value);
@@ -935,12 +949,16 @@ void raster_draw_line(u16* vram, RasterState const* state, s32 x0, s32 y0, s32 x
     s32 top = max_s32(state->area_top, 0);
     s32 bottom = min_s32(state->area_bottom + 1, RASTER_HEIGHT);
 
-    s32 r0 = (s32)(color0 & 0xFF);
-    s32 g0 = (s32)((color0 >> 8) & 0xFF);
-    s32 b0 = (s32)((color0 >> 16) & 0xFF);
-    s32 r1 = (s32)(color1 & 0xFF);
-    s32 g1 = (s32)((color1 >> 8) & 0xFF);
-    s32 b1 = (s32)((color1 >> 16) & 0xFF);
+    Gp0WordBits color0_bits;
+    color0_bits.value = color0;
+    Gp0WordBits color1_bits;
+    color1_bits.value = color1;
+    s32 r0 = (s32)(u32)color0_bits.red;
+    s32 g0 = (s32)(u32)color0_bits.green;
+    s32 b0 = (s32)(u32)color0_bits.blue;
+    s32 r1 = (s32)(u32)color1_bits.red;
+    s32 g1 = (s32)(u32)color1_bits.green;
+    s32 b1 = (s32)(u32)color1_bits.blue;
     bool dither = state->tpage.dither != 0;
     u32 semi_mode = (u32)state->tpage.semi_mode;
 

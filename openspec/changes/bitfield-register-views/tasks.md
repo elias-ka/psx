@@ -6,8 +6,8 @@
 
 ## 2. GPU packet decode views
 
-- [ ] 2.1 Add temporary views for GP0 command words, GP1 parameter unpacking, `RasterPrim` CLUT coordinates, and signed vertex halves at their existing decode sites in gpu.cpp/raster.cpp (no stored-state shape changes); verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds and `ctest --test-dir out/build/x64-windows -R psx_gpu --output-on-failure` passes
-- [ ] 2.2 Bench spot-check the GPU decode paths before/after (`psx_bench --path all`, plus `--path raster` when available, same scenario); verify no regression beyond run-to-run noise and record the numbers in the commit message
+- [x] 2.1 Add temporary views for GP0 command words, GP1 parameter unpacking, `RasterPrim` CLUT coordinates, and signed vertex halves at their existing decode sites in gpu.cpp/raster.cpp (no stored-state shape changes); verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds and `ctest --test-dir out/build/x64-windows -R psx_gpu --output-on-failure` passes
+- [x] 2.2 Bench spot-check the GPU decode paths before/after (`psx_bench --path all`, plus `--path raster` when available, same scenario); verify no regression beyond run-to-run noise and record the numbers in the commit message
 
 ## 3. DMA CHCR
 

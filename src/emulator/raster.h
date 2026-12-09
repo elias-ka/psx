@@ -86,6 +86,24 @@ struct RasterVertex {
     u8 v;
 };
 
+// GP0 packet word layouts: the command word carries a 0x00BBGGRR color in
+// its low 24 bits under the command byte; vertex words carry two 11-bit
+// signed coordinates. ps1_docs/gpu/render-polygon-commands.md,
+// render-line-commands.md, render-rectangle-commands.md
+union Gp0WordBits {
+    u32 value;
+    BitField<0, 8, u32> red;
+    BitField<8, 8, u32> green;
+    BitField<16, 8, u32> blue;
+    BitField<24, 8, u32> command;
+};
+
+union VertexWordBits {
+    u32 value;
+    BitField<0, 11, s32> x;
+    BitField<16, 11, s32> y;
+};
+
 // The largest rendering primitive is a quad, which becomes two triangles.
 // `clut` and `tpage` are the packed packet attributes; `tpage` is ignored for
 // rectangles, which take their page from RasterState.
