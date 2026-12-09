@@ -6,6 +6,7 @@
 #include "guest_window.h"
 #include "machine.h"
 #include "mips_disasm.h"
+#include "sideload.h"
 
 #if PSX_ENABLE_JIT
 #include "jit.h"
@@ -258,6 +259,42 @@ static void test_guest_window_teardown_releases_reservation() {
     arena_destroy(arena);
 }
 #endif
+
+static void write_u32le(u8* p, u32 value) {
+    p[0] = (u8)value;
+    p[1] = (u8)(value >> 8);
+    p[2] = (u8)(value >> 16);
+    p[3] = (u8)(value >> 24);
+}
+
+static void test_sideload_mirror_window() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    if (machine->bus.window != nullptr) {
+        iz image_size = 0x800 + 0x20000;
+        u8* image = push_array(arena, u8, image_size);
+        mem_zero(image, image_size);
+        mem_copy(image, "PS-X EXE", 8);
+        write_u32le(image + 0x10, 0x800F0000); // entry
+        write_u32le(image + 0x18, 0x800F0000); // load address: physical 0xF0000
+        write_u32le(image + 0x1C, 0x20000);    // size ends past a 1 MiB mirror
+        for (iz i = 0x800; i < image_size; i++) {
+            image[i] = 0xAA;
+        }
+
+        bus_set_ram_mirror_size(&machine->bus, BUS_RAM_MIRROR_MIN);
+        PsxExe exe = {};
+        check(!psx_exe_load(machine, {(char const*)image, image_size}, &exe),
+              "load past the mirror window is rejected");
+        check(bus_read32(&machine->bus, 0x000F0000) == 0, "rejected load left RAM unchanged");
+
+        bus_set_ram_mirror_size(&machine->bus, BUS_RAM_MIRROR_SIZE);
+        check(psx_exe_load(machine, {(char const*)image, image_size}, &exe),
+              "load inside the mirror window succeeds");
+        check(bus_read32(&machine->bus, 0x000F0000) == 0xAAAAAAAA, "sideload copy landed");
+    }
+    arena_destroy(arena);
+}
 
 static void test_guest_window_layout() {
     Arena* arena = arena_create(64 << 20);
@@ -5979,6 +6016,7 @@ int main() {
 #if defined(_WIN32)
     test_guest_window_teardown_releases_reservation();
 #endif
+    test_sideload_mirror_window();
     test_machine_lifetime();
     test_bus_cycles();
     test_bus_dram_ctrl();

@@ -13,8 +13,8 @@
 
 ## 3. Sideload rejects loads beyond the active mirror window (D3)
 
-- [ ] 3.1 In `psx_exe_load`, when a guest window is active, reject loads whose `physical + size` exceeds `bus->ram_mirror_size` before copying; keep the arena-fallback validation unchanged; verify the `x64-windows-rel` build succeeds and normal in-mirror sideloads still boot.
-- [ ] 3.2 Add a test: shrink the mirror to `BUS_RAM_MIRROR_MIN`, attempt a PS-EXE load ending past it, and verify the load fails, host RAM bytes at the range are unchanged, and the process continues; verify with `ctest -R psx` (JaCzekanski sideload/TTY coverage included).
+- [x] 3.1 In `psx_exe_load`, when a guest window is active, reject loads whose `physical + size` exceeds `bus->ram_mirror_size` before copying; keep the arena-fallback validation unchanged; verify the `x64-windows-rel` build succeeds and normal in-mirror sideloads still boot.
+- [x] 3.2 Add a test: shrink the mirror to `BUS_RAM_MIRROR_MIN`, attempt a PS-EXE load ending past it, and verify the load fails, host RAM bytes at the range are unchanged, and the process continues; verify with `ctest -R psx` (JaCzekanski sideload/TTY coverage included).
 
 ## 4. Mirror-write pinning and dedup (D6)
 

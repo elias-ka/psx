@@ -30,6 +30,13 @@ bool psx_exe_load(Machine* machine, Str exe_data, PsxExe* out) {
     if (physical >= BUS_RAM_SIZE || size > BUS_RAM_SIZE - physical) {
         return false;
     }
+    // In window mode the copy target is guest-window memory: past the active
+    // mirror window those pages are guards, and copying would fault the host.
+    // Reject instead; the arena fallback buffer is writable to full RAM size.
+    if (machine->bus.window != nullptr &&
+        (physical >= machine->bus.ram_mirror_size || size > machine->bus.ram_mirror_size - physical)) {
+        return false;
+    }
     if (exe_data.len < HEADER_SIZE + (iz)size) {
         return false;
     }
