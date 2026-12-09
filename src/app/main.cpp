@@ -418,6 +418,8 @@ static bool path_ends_with_fold(Str path, char const* extension) {
 static void app_apply_commands(App* app) {
     UiCommand command = app->commands;
     app->commands = {};
+    UiCommand empty = {};
+    bool any_command = memcmp(&command, &empty, sizeof(command)) != 0;
 
     if (command.open_bios) {
         app_open_dialog(app, MediaKind::Bios);
@@ -464,6 +466,11 @@ static void app_apply_commands(App* app) {
     }
     if (command.quit) {
         app->quit = true;
+    }
+    if (any_command) {
+        // Command effects (pause, settings, media) are not SDL events, so the
+        // next iteration must present even if no event arrives.
+        frontend_invalidate(app->frontend);
     }
 }
 

@@ -63,9 +63,15 @@ void frontend_capture(Frontend* frontend);
 // Returns false when the window should close.
 bool frontend_wait(Frontend* frontend);
 
-// Main-thread: uploads and presents the newest published frame. Returns false
-// when no frame is pending or the window is minimized.
+// Main-thread: uploads and presents the newest published frame, or redraws
+// the shell after drained events. Skips the vsync-blocking present entirely
+// when nothing new was published and no event needs a redraw. Returns false
+// when the window is minimized.
 bool frontend_present(Frontend* frontend);
+
+// Main-thread: marks the window as needing a present on the next iteration,
+// for state changes that produce no SDL event.
+void frontend_invalidate(Frontend* frontend);
 
 // Monotonic host time in nanoseconds. Used to anchor a field deadline before
 // the emulated field runs.

@@ -8,7 +8,7 @@
 ## 2. Input sampling independent of presentation
 
 - [x] 2.1 If the spike passes: move keyboard sampling to the worker (per-poll in the pad callback or per-field hook, per spike cost) including an atomic publish of ImGui's `WantCaptureKeyboard` from the main thread, keeping the main-thread snapshot as fallback where the spike failed; verify the `x64-windows-rel` build of `psx` and `psx_test` succeeds. (Not taken: spike failed, see 1.1/1.2 evidence; fallback below is the implementation.)
-- [ ] 2.2 If the spike fails on a platform: implement present-on-dirty cadence in `frontend_present`/main loop (present only on a new frame or drained shell event) for that platform instead, keeping paused/launcher redraws event-driven; verify the `x64-windows-rel` build succeeds and the paused/launcher windows still redraw on interaction.
+- [x] 2.2 If the spike fails on a platform: implement present-on-dirty cadence in `frontend_present`/main loop (present only on a new frame or drained shell event) for that platform instead, keeping paused/launcher redraws event-driven; verify the `x64-windows-rel` build succeeds and the paused/launcher windows still redraw on interaction.
 - [ ] 2.3 Manual smoke while a game runs in the windowed app: keys registered during window drags and menu typing still force released buttons in-game, and shell input remains responsive; verify with `ctest -R psx` passing (headless paths untouched).
 
 ## 3. Presentation sync setting

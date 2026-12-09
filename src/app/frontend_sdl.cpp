@@ -23,6 +23,9 @@ struct Frontend {
     Gpu const* gpu;
     Arena* arena; // owns the title and the conversion buffers
     bool has_content;
+    // Main thread only: a drained event or explicit invalidation means the
+    // next present has something new to draw even without a published frame.
+    bool present_dirty;
     u32 output_width;
     u32 output_height;
     FrontendWindowPlacement window_placement; // last windowed geometry; never a fullscreen size
@@ -224,6 +227,7 @@ void frontend_audio_resume(Frontend* frontend) {
 void frontend_clear_content(Frontend* frontend) {
     if (frontend) {
         frontend->has_content = false;
+        frontend->present_dirty = true;
     }
 }
 
@@ -504,6 +508,7 @@ Frontend* frontend_create(Arena* arena, u32 scale, bool scale_requested,
     frontend->rgba = push_array(arena, u32, GPU_VRAM_PIXELS);
     frontend->frame = push_array(arena, u32, GPU_VRAM_PIXELS);
     SDL_SetAtomicInt(&frontend->pad_buttons, (int)PAD_BUTTONS_RELEASED);
+    frontend->present_dirty = true;
 
     // Before a machine exists the shell is sized against the default 320x240
     // base image; the first published frame adopts the real display area.
@@ -685,8 +690,10 @@ bool frontend_wait(Frontend* frontend) {
     CHECK(frontend);
 
     SDL_Event event;
+    bool drained = false;
     if (SDL_WaitEventTimeout(&event, 100)) {
         for (;;) {
+            drained = true;
             if (frontend->imgui) {
                 ImGui_ImplSDL3_ProcessEvent(&event);
             }
@@ -708,6 +715,9 @@ bool frontend_wait(Frontend* frontend) {
         }
     }
 
+    if (drained) {
+        frontend->present_dirty = true;
+    }
     SDL_SetAtomicInt(&frontend->pad_buttons, (int)frontend_pad_buttons(frontend));
     return true;
 }
@@ -810,6 +820,11 @@ bool frontend_present(Frontend* frontend) {
     }
     if (!frontend->frame_mutex) {
         return false;
+    }
+    // Nothing new to draw: skip the vsync-blocked present so the main thread
+    // stays responsive to input instead of re-presenting the same picture.
+    if (SDL_GetAtomicInt(&frontend->has_frame) == 0 && !frontend->present_dirty) {
+        return true;
     }
 
     // Upload only a newly published frame. Without one the last uploaded frame
@@ -918,8 +933,15 @@ bool frontend_present(Frontend* frontend) {
     }
 
     SDL_RenderPresent(frontend->renderer);
+    frontend->present_dirty = false;
     frontend_stats_tick(frontend);
     return true;
+}
+
+void frontend_invalidate(Frontend* frontend) {
+    if (frontend) {
+        frontend->present_dirty = true;
+    }
 }
 
 u64 frontend_now_ns() { return (u64)SDL_GetTicksNS(); }
