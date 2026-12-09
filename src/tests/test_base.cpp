@@ -2449,11 +2449,11 @@ static void test_cpu_state_differential() {
     actual.gpr[8] ^= 1;
     check(!cpu_state_same(&expected, &actual), "differential detects a register divergence");
 
-    actual = expected;
+    mem_copy(&actual, &expected, (iz)sizeof(Cpu));
     actual.cycles_total++;
     check(!cpu_state_same(&expected, &actual), "differential detects a cycle divergence");
 
-    actual = expected;
+    mem_copy(&actual, &expected, (iz)sizeof(Cpu));
     actual.cop0[COP0_CAUSE] ^= 1;
     check(!cpu_state_same(&expected, &actual), "differential detects a COP0 divergence");
 
@@ -2499,7 +2499,7 @@ static void test_load_delay_modes() {
           "load is cancelled by a write to its destination");
     reset_cpu_for_program(machine, base);
     cycles = cpu_run_block(&machine->cpu, bus, block);
-    block_cpu = machine->cpu;
+    mem_copy(&block_cpu, &machine->cpu, (iz)sizeof(Cpu));
     check(machine->cpu.gpr[8] == 7, "cancelled load leaves the later write");
     reset_cpu_for_program(machine, base);
     while (machine->cpu.cycles_total < cycles) {
@@ -2533,7 +2533,7 @@ static void test_load_delay_modes() {
 
     reset_cpu_for_program(machine, base);
     cycles = cpu_run_block(&machine->cpu, bus, block);
-    block_cpu = machine->cpu;
+    mem_copy(&block_cpu, &machine->cpu, (iz)sizeof(Cpu));
     reset_cpu_for_program(machine, base);
     while (machine->cpu.cycles_total < cycles) {
         cpu_step(&machine->cpu, bus);
@@ -5443,7 +5443,7 @@ static void test_debug_state_mirrors() {
     machine->cdrom.disc.tracks[1].mode = DiscTrackMode::Mode2;
     machine->cdrom.disc.title[0] = 'X';
     machine->cpu.gte.v[1].x = 0x1234;
-    machine->cpu.gte.rgb[2].c[1] = 0xAB;
+    machine->cpu.gte.rgb[2].g = 0xAB;
     machine->cpu.gte.flag = 0x40000000;
     debug_state_invalidate(state);
 

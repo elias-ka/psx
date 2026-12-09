@@ -2,7 +2,7 @@
 // Regenerate with: python tools/gen_debug_state.py
 
 static constexpr u32 DEBUG_STATE_SCHEMA_VERSION = 1;
-static constexpr u32 DEBUG_STATE_BUILD_TAG = 0x2583BF8C;
+static constexpr u32 DEBUG_STATE_BUILD_TAG = 0xD563C14A;
 
 
 static DebugFieldDesc const debug_fields_Machine[] = {
@@ -119,13 +119,15 @@ static DebugFieldDesc const debug_fields_Cpu[] = {
     {"delay_next", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Cpu, delay_next), sizeof(((Cpu *)0)->delay_next), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"exception_taken", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Cpu, exception_taken), sizeof(((Cpu *)0)->exception_taken), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"branch_taken", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cpu, branch_taken), sizeof(((Cpu *)0)->branch_taken), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"icache_code", DebugValueType::U32, DebugFieldKind::Array, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cpu, icache_code), sizeof(((Cpu *)0)->icache_code[0]), sizeof(((Cpu *)0)->icache_code) / (sizeof(((Cpu *)0)->icache_code[0])), 1, {1024, 1}, nullptr, DebugSubsystem::Count},
+    {"icache_tag", DebugValueType::U32, DebugFieldKind::Array, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cpu, icache_tag), sizeof(((Cpu *)0)->icache_tag[0]), sizeof(((Cpu *)0)->icache_tag) / (sizeof(((Cpu *)0)->icache_tag[0])), 1, {256, 1}, nullptr, DebugSubsystem::Count},
     {"pending_load", DebugValueType::Struct, DebugFieldKind::Struct, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Cpu, pending_load), sizeof(((Cpu *)0)->pending_load), 1, 0, {0, 0}, &debug_struct_PendingLoad, DebugSubsystem::Count},
     {"previous_load", DebugValueType::Struct, DebugFieldKind::Struct, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Cpu, previous_load), sizeof(((Cpu *)0)->previous_load), 1, 0, {0, 0}, &debug_struct_PendingLoad, DebugSubsystem::Count},
 };
 static DebugStructDesc const debug_struct_Cpu = {"Cpu", DebugSubsystem::Cpu, debug_fields_Cpu, (u32)countof(debug_fields_Cpu), sizeof(Cpu)};
 
 static DebugFieldDesc const debug_fields_GteColor[] = {
-    {"c", DebugValueType::U8, DebugFieldKind::Array, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(GteColor, c), sizeof(((GteColor *)0)->c[0]), sizeof(((GteColor *)0)->c) / (sizeof(((GteColor *)0)->c[0])), 1, {4, 1}, nullptr, DebugSubsystem::Count},
+    {"c", DebugValueType::U8, DebugFieldKind::Array, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(GteColor, value), 1, sizeof(((GteColor *)0)->value), 1, {4, 1}, nullptr, DebugSubsystem::Count},
 };
 static DebugStructDesc const debug_struct_GteColor = {"GteColor", DebugSubsystem::Count, debug_fields_GteColor, (u32)countof(debug_fields_GteColor), sizeof(GteColor)};
 

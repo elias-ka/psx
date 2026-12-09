@@ -177,6 +177,9 @@ SCALAR_TYPES = {
     "uz": "U64",
     "bool": "Bool",
     "char": "Char",
+    # Union view types over one storage word; the mirror exposes the raw word.
+    "TpageBits": "U32",
+    "TexWindowBits": "U32",
 }
 
 ENUM_TYPES = {
@@ -417,6 +420,28 @@ def order_types(records: dict[str, dict]) -> list[str]:
     return ordered
 
 
+def collect_fields(record: dict) -> list[dict]:
+    """Direct fields plus anonymous-union members, in declaration order.
+
+    Anonymous unions carry no name in the AST; their members are FieldDecls
+    of the nested record. BitField views are skipped: the mirror exposes the
+    raw storage member only, never individual bits.
+    """
+    fields: list[dict] = []
+
+    def visit(node: dict) -> None:
+        for child in node.get("inner", []):
+            if child.get("kind") == "FieldDecl" and child.get("name"):
+                qual = child.get("type", {}).get("qualType", "").strip()
+                if not qual.startswith("BitField<"):
+                    fields.append(child)
+            elif child.get("kind") == "CXXRecordDecl" and not child.get("name"):
+                visit(child)
+
+    visit(record)
+    return fields
+
+
 def generate(clang: str) -> str:
     with tempfile.TemporaryDirectory(prefix="psx-debug-state-") as temp_dir:
         shim = Path(temp_dir) / "shim.cpp"
@@ -455,11 +480,7 @@ def generate(clang: str) -> str:
                     break
             if record is None:
                 raise RuntimeError(f"no complete record for {type_name}")
-            fields = [
-                child
-                for child in record.get("inner", [])
-                if child.get("kind") == "FieldDecl"
-            ]
+            fields = collect_fields(record)
             records[type_name] = {"record": record, "fields": fields}
 
     lines: list[str] = []
@@ -473,8 +494,18 @@ def generate(clang: str) -> str:
         fields = records[type_name]["fields"]
         body.append("")
         body.append(f"static DebugFieldDesc const debug_fields_{type_name}[] = {{")
-        for field in fields:
-            body.append(field_initializer(type_name, field))
+        if type_name == "GteColor":
+            # Preserve the legacy per-byte debug view of the color word; the
+            # struct itself is now a BitField union over one u32.
+            body.append(
+                '    {"c", DebugValueType::U8, DebugFieldKind::Array, '
+                "DebugFieldCategory::Guest, DebugDecoder::None, nullptr, "
+                "offsetof(GteColor, value), 1, sizeof(((GteColor *)0)->value), "
+                "1, {4, 1}, nullptr, DebugSubsystem::Count},"
+            )
+        else:
+            for field in fields:
+                body.append(field_initializer(type_name, field))
         body.append("};")
         home = SUBSYSTEMS.get(type_name, None)
         if home is None:

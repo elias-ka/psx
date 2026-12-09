@@ -74,9 +74,9 @@ static inline s64 check_mac(Gte* gte, u32 index, s64 value) {
 static inline s64 clamp_mac0(Gte* gte, s64 value) {
     gte->s_mac0 = value;
     if (value < -0x80000000ll) {
-        gte->flag |= 0x8000;
+        gte->flag_mac0_underflow = 1;
     } else if (value > 0x7FFFFFFFll) {
-        gte->flag |= 0x10000;
+        gte->flag_mac0_overflow = 1;
     }
     return value;
 }
@@ -114,7 +114,7 @@ static inline s32 clamp_ir3(Gte* gte, s64 value) {
     s32 minimum = gte->lm ? 0 : -0x8000;
 
     if (value_12 < -0x8000 || value_12 > 0x7FFF) {
-        gte->flag |= 1u << 22;
+        gte->flag_ir3_overflow = 1;
     }
     if (value_sf < minimum) {
         return minimum;
@@ -127,11 +127,11 @@ static inline s32 clamp_ir3(Gte* gte, s64 value) {
 
 static inline s32 clamp_ir0(Gte* gte, s32 value) {
     if (value < 0) {
-        gte->flag |= 0x1000;
+        gte->flag_ir0_overflow = 1;
         return 0;
     }
     if (value > 0x1000) {
-        gte->flag |= 0x1000;
+        gte->flag_ir0_overflow = 1;
         return 0x1000;
     }
     return value;
@@ -151,11 +151,11 @@ static inline s32 clamp_sxy(Gte* gte, u32 index, s64 value) {
 
 static inline s32 clamp_sz3(Gte* gte, s32 value) {
     if (value < 0) {
-        gte->flag |= 0x40000;
+        gte->flag_sz3_overflow = 1;
         return 0;
     }
     if (value > 0xFFFF) {
-        gte->flag |= 0x40000;
+        gte->flag_sz3_overflow = 1;
         return 0xFFFF;
     }
     return value;
@@ -177,7 +177,8 @@ static inline u8 clamp_rgb(Gte* gte, u32 index, s32 value) {
 // to 1FFFFh on overflow or division by zero.
 static u32 gte_divide(Gte* gte, u32 h, u32 sz3) {
     if (sz3 == 0 || h >= sz3 * 2) {
-        gte->flag |= 0x80000000u | (1u << 17);
+        gte->flag_error = 1;
+        gte->flag_divide_overflow = 1;
         return 0x1FFFF;
     }
 
@@ -237,12 +238,12 @@ static inline u32 irgb_value(Gte* gte) {
 // Writes the top of the color FIFO from MAC1..MAC3 and shifts the older
 // entries down. MAC values are already shifted by sf.
 static void gte_write_color_fifo(Gte* gte) {
-    gte->rgb[0] = gte->rgb[1];
-    gte->rgb[1] = gte->rgb[2];
-    gte->rgb[2].c[3] = gte->rgbc.c[3];
-    gte->rgb[2].c[0] = clamp_rgb(gte, 1, gte->mac[1] >> 4);
-    gte->rgb[2].c[1] = clamp_rgb(gte, 2, gte->mac[2] >> 4);
-    gte->rgb[2].c[2] = clamp_rgb(gte, 3, gte->mac[3] >> 4);
+    gte->rgb[0].value = gte->rgb[1].value;
+    gte->rgb[1].value = gte->rgb[2].value;
+    gte->rgb[2].code = (u32)gte->rgbc.code;
+    gte->rgb[2].r = clamp_rgb(gte, 1, gte->mac[1] >> 4);
+    gte->rgb[2].g = clamp_rgb(gte, 2, gte->mac[2] >> 4);
+    gte->rgb[2].b = clamp_rgb(gte, 3, gte->mac[3] >> 4);
 }
 
 // [MAC1,MAC2,MAC3] = (LLM * V) SAR (sf*12)
@@ -298,9 +299,9 @@ static GteVec3 gte_apply_color_matrix(Gte* gte) {
 // [MAC1,MAC2,MAC3] = [R*IR1,G*IR2,B*IR3] SHL 4
 static GteVec3 gte_apply_primary(Gte* gte) {
     GteVec3 mac;
-    mac.x = ((s64)gte->rgbc.c[0] * gte->ir[1]) << 4;
-    mac.y = ((s64)gte->rgbc.c[1] * gte->ir[2]) << 4;
-    mac.z = ((s64)gte->rgbc.c[2] * gte->ir[3]) << 4;
+    mac.x = ((s64)gte->rgbc.r * gte->ir[1]) << 4;
+    mac.y = ((s64)gte->rgbc.g * gte->ir[2]) << 4;
+    mac.z = ((s64)gte->rgbc.b * gte->ir[3]) << 4;
 
     gte->mac[1] = clamp_mac(gte, 1, mac.x);
     gte->mac[2] = clamp_mac(gte, 2, mac.y);
@@ -395,8 +396,8 @@ static void gte_mvmva(Gte* gte) {
     s16 mx[9];
     if (gte->mx == 3) {
         // Hardware quirk: the reserved matrix is built from RGBC/IR0/RT.
-        mx[0] = (s16) - ((s32)gte->rgbc.c[0] << 4);
-        mx[1] = (s16)((s32)gte->rgbc.c[0] << 4);
+        mx[0] = (s16) - ((s32)gte->rgbc.r << 4);
+        mx[1] = (s16)((s32)gte->rgbc.r << 4);
         mx[2] = gte->ir[0];
         mx[3] = matrix_element(gte->rt, 2);
         mx[4] = matrix_element(gte->rt, 2);
@@ -570,9 +571,9 @@ static void gte_dcpl(Gte* gte) {
 
 static void gte_dpcs(Gte* gte) {
     GteVec3 mac;
-    mac.x = (s64)gte->rgbc.c[0] << 16;
-    mac.y = (s64)gte->rgbc.c[1] << 16;
-    mac.z = (s64)gte->rgbc.c[2] << 16;
+    mac.x = (s64)gte->rgbc.r << 16;
+    mac.y = (s64)gte->rgbc.g << 16;
+    mac.z = (s64)gte->rgbc.b << 16;
     gte_apply_depth_cue(gte, mac);
     gte_write_color_fifo(gte);
 }
@@ -582,9 +583,9 @@ static void gte_dpct(Gte* gte) {
         // DPCT reads R,G,B from RGB0 (the bottom of the color FIFO) but CODE
         // from RGBC.
         GteVec3 mac;
-        mac.x = (s64)gte->rgb[0].c[0] << 16;
-        mac.y = (s64)gte->rgb[0].c[1] << 16;
-        mac.z = (s64)gte->rgb[0].c[2] << 16;
+        mac.x = (s64)gte->rgb[0].r << 16;
+        mac.y = (s64)gte->rgb[0].g << 16;
+        mac.z = (s64)gte->rgb[0].b << 16;
         gte_apply_depth_cue(gte, mac);
         gte_write_color_fifo(gte);
     }
@@ -941,15 +942,28 @@ void gte_write_control(Gte* gte, u32 reg, u32 value) {
     }
 }
 
+// COP2 command-word fields. ps1_docs/cpu/gte/geometrytransformationenginegte.md
+union GteCommandBits {
+    u32 value;
+    BitField<0, 6, u32> opcode;
+    BitField<10, 1, u32> lm;
+    BitField<13, 2, u32> cv;
+    BitField<15, 2, u32> v_sel;
+    BitField<17, 2, u32> mx;
+    BitField<19, 1, u32> sf;
+};
+
 void gte_execute(Gte* gte, u32 command) {
-    gte->lm = (command & (1u << 10)) != 0 ? 1 : 0;
-    gte->sf = (command & (1u << 19)) != 0 ? 12 : 0;
-    gte->mx = (s32)((command >> 17) & 3u);
-    gte->v_sel = (s32)((command >> 15) & 3u);
-    gte->cv = (s32)((command >> 13) & 3u);
+    GteCommandBits cmd;
+    cmd.value = command;
+    gte->lm = cmd.lm ? 1 : 0;
+    gte->sf = cmd.sf ? 12 : 0;
+    gte->mx = (s32)(u32)cmd.mx;
+    gte->v_sel = (s32)(u32)cmd.v_sel;
+    gte->cv = (s32)(u32)cmd.cv;
     gte->flag = 0;
 
-    switch (command & 0x3Fu) {
+    switch ((u32)cmd.opcode) {
     case 0x01:
         gte_rtp(gte, 0, true);
         break;
@@ -1026,7 +1040,9 @@ void gte_execute(Gte* gte, u32 command) {
 
 // ps1_docs/cpu/gte/geometrytransformationenginegte.md, command list.
 u32 gte_command_cycles(u32 command) {
-    switch (command & 0x3Fu) {
+    GteCommandBits cmd;
+    cmd.value = command;
+    switch ((u32)cmd.opcode) {
     case 0x01:
         return 15; // RTPS
     case 0x06:

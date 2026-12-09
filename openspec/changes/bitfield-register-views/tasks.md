@@ -19,8 +19,8 @@
 
 ## 5. GTE command, flag, and color
 
-- [ ] 5.1 Add the command-word view at GTE decode, named fields for individually-set flag bits (index-parameterized sets stay raw), and convert `GteColor` to named r/g/b/code views if the indexed-access audit supports it (otherwise record why it was dropped in the commit message); verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds, `./out/build/x64-windows/bin/psx_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt` passes, and `./out/build/x64-windows/bin/psx_test.exe` exits 0
-- [ ] 5.2 Bench spot-check the COP2 decode path before/after (`psx_bench --path all`, same scenario); verify no regression beyond run-to-run noise and record the numbers in the commit message
+- [x] 5.1 Add the command-word view at GTE decode, named fields for individually-set flag bits (index-parameterized sets stay raw), and convert `GteColor` to named r/g/b/code views if the indexed-access audit supports it (otherwise record why it was dropped in the commit message); verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds, `./out/build/x64-windows/bin/psx_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt` passes, and `./out/build/x64-windows/bin/psx_test.exe` exits 0
+- [x] 5.2 Bench spot-check the COP2 decode path before/after (`psx_bench --path all`, same scenario); verify no regression beyond run-to-run noise and record the numbers in the commit message
 
 ## 6. CD-ROM mode/status and sector headers
 

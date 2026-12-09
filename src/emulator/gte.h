@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base.h"
+#include "bit_field.h"
 
 // Geometry Transformation Engine (COP2). Register layout and command
 // semantics: ps1_docs/cpu/gte/geometrytransformationenginegte.md.
@@ -10,24 +11,22 @@ struct GteVertex {
     s16 z;
 };
 
-struct GteColor {
-    alignas(u32) u8 c[4]; // R, G, B, CD
+// RGBC color register: red, green, blue, and code bytes.
+// ps1_docs/cpu/gte/geometrytransformationenginegte.md
+union GteColor {
+    alignas(u32) u32 value;
+    BitField<0, 8, u32> r;
+    BitField<8, 8, u32> g;
+    BitField<16, 8, u32> b;
+    BitField<24, 8, u32> code;
 };
 
 static_assert(sizeof(GteColor) == 4 && alignof(GteColor) == 4,
               "GteColor must keep the u32 register layout");
 
-constexpr u32 gte_color_word(GteColor color) {
-    return (u32)color.c[0] | ((u32)color.c[1] << 8) | ((u32)color.c[2] << 16) |
-           ((u32)color.c[3] << 24);
-}
+constexpr u32 gte_color_word(GteColor const& color) { return color.value; }
 
-inline void gte_color_set_word(GteColor* color, u32 word) {
-    color->c[0] = (u8)word;
-    color->c[1] = (u8)(word >> 8);
-    color->c[2] = (u8)(word >> 16);
-    color->c[3] = (u8)(word >> 24);
-}
+inline void gte_color_set_word(GteColor* color, u32 word) { color->value = word; }
 
 struct Gte {
     // Data registers.
@@ -61,7 +60,19 @@ struct Gte {
     s32 dqb;
     s16 zsf3;
     s16 zsf4;
-    u32 flag;
+    // FLAG error bits. Index-parameterized saturation sets in gte.cpp still
+    // compute their bit on the raw word; these name the fixed bits.
+    // ps1_docs/cpu/gte/geometrytransformationenginegte.md, GTE Saturation.
+    union {
+        u32 flag;
+        BitField<12, 1, u32> flag_ir0_overflow;
+        BitField<15, 1, u32> flag_mac0_underflow;
+        BitField<16, 1, u32> flag_mac0_overflow;
+        BitField<17, 1, u32> flag_divide_overflow;
+        BitField<18, 1, u32> flag_sz3_overflow;
+        BitField<22, 1, u32> flag_ir3_overflow;
+        BitField<31, 1, u32> flag_error;
+    };
 
     // Command fields latched from the COP2 command word.
     s32 lm;
