@@ -124,6 +124,18 @@ struct TextBuffer {
 
 static void debug_trace_callback(void* ctx, char const* region, u32 offset, bool write, u32 value);
 
+// Installs the machine trace callback for JSON mode once a client attaches.
+// Until then the machine pays nothing per I/O access, which is what the
+// idle-listener requirement in platform/debug-server asks for; RSP mode
+// never reads the trace ring and never installs it. Cleared by destroy.
+static void debug_trace_install(DebugServer* server) {
+    if (!server->json) {
+        return;
+    }
+    server->machine->debug_trace = debug_trace_callback;
+    server->machine->debug_trace_ctx = server;
+}
+
 static void text_append(TextBuffer* text, Str value) {
     if (text->len + value.len >= text->cap) {
         text->truncated = true;
@@ -1160,8 +1172,6 @@ DebugServer* debug_server_create(Arena* arena, Machine* machine, DebugServerConf
     server->arena = arena;
     server->machine = machine;
     server->state = debug_state_create(arena, machine);
-    machine->debug_trace = debug_trace_callback;
-    machine->debug_trace_ctx = server;
     parse_address(config.address, server->host, (iz)sizeof(server->host), &server->port);
     server->listener = OS_SOCKET_INVALID;
     server->client = OS_SOCKET_INVALID;
@@ -1248,6 +1258,7 @@ void debug_server_poll_idle(DebugServer* server) {
         server->client = client;
         server->had_client = true;
         server->halted = true;
+        debug_trace_install(server);
         return;
     }
     if (server->halted && server->had_client) {
@@ -2441,6 +2452,7 @@ static bool agent_should_step(DebugServer* server) {
             server->client = client;
             server->had_client = true;
             server->halted = true;
+            debug_trace_install(server);
         } else if (server->halted) {
             return false;
         }
@@ -2581,6 +2593,7 @@ bool debug_server_should_step(DebugServer* server) {
             server->client = client;
             server->had_client = true;
             server->halted = true;
+            debug_trace_install(server);
         } else if (server->halted) {
             return false;
         }

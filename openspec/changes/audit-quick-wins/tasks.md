@@ -34,8 +34,8 @@ manifest-gated suites may skip — see AGENTS.md "Build and test").
 
 ## 5. Trace gating and sampling
 
-- [ ] 5.1 Install `machine->debug_trace` only for an attached JSON client with trace requested (never in RSP mode, cleared on detach/destroy); verify with `psx_dbg` per `docs/agent-debugging.md` that a trace request still captures accesses and an idle listener run matches a plain run's field rate
-- [ ] 5.2 Sample pad input only at SIO0 phase 0 in `sio0_exchange`; verify `ctest -R psx` green including SPU/SIO ROM suites where registered
+- [x] 5.1 Install `machine->debug_trace` only for an attached JSON client with trace requested (never in RSP mode, cleared on detach/destroy); verify with `psx_dbg` per `docs/agent-debugging.md` that a trace request still captures accesses and an idle listener run matches a plain run's field rate
+- [x] 5.2 Sample pad input only at SIO0 phase 0 in `sio0_exchange`; verify `ctest -R psx` green including SPU/SIO ROM suites where registered
 
 ## 6. Hygiene
 
