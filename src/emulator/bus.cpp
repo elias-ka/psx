@@ -211,11 +211,22 @@ void bus_set_ram_mirror_size(Bus* bus, u32 size) {
     } else if (size > BUS_RAM_MIRROR_MAX) {
         size = BUS_RAM_MIRROR_MAX;
     }
+    // The LUT rebuilds at 64 KiB page granularity while window protections
+    // toggle in 1 MiB chunks; the DRAM_CTRL field only selects multiples of
+    // BUS_RAM_MIRROR_MIN, and both sides must agree on the extent.
+    // ps1_docs/system/memorycontrol.md
+    CHECK(size % BUS_RAM_MIRROR_MIN == 0);
+    if (size == bus->ram_mirror_size) {
+        return;
+    }
     bus->ram_mirror_size = size;
     bus_rebuild_pages(bus);
 }
 
 void bus_set_bios_mirror(Bus* bus, bool enabled) {
+    if (enabled == bus->bios_mirror_enabled) {
+        return;
+    }
     bus->bios_mirror_enabled = enabled;
     bus_rebuild_pages(bus);
 }
@@ -243,7 +254,9 @@ void bus_set_bios_cycles(Bus* bus, u8 cycles) {
         return;
     }
     bus->bios_cycles = cycles;
-    bus->map_generation++;
+    // Cycle costs are re-read at runtime by direct BIOS accesses, and the
+    // code-generation word revalidation restamps fetch costs; the mapping
+    // itself does not change, so compiled code and patches survive.
     bus->code_generation++;
     bus_rebuild_costs(bus);
 }

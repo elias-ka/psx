@@ -670,8 +670,22 @@ static void test_bus_generation() {
     check(bus_read32(bus, 0x1F800000) == 0x12345678, "scratchpad write");
 
     generation = bus->code_generation;
-    bus_set_ram_mirror(bus, true);
+    bus_set_ram_mirror_size(bus, BUS_RAM_SIZE);
     check(bus->code_generation == generation + 1, "mapping change bumps code generation");
+
+    bus_set_ram_mirror_size(bus, BUS_RAM_MIRROR_SIZE);
+    generation = bus->code_generation;
+    u32 map_generation = bus->map_generation;
+    bus_set_ram_mirror_size(bus, BUS_RAM_MIRROR_SIZE);
+    check(bus->code_generation == generation && bus->map_generation == map_generation,
+          "same-value mirror write keeps generations");
+    bus_set_bios_mirror(bus, false);
+    check(bus->code_generation == generation && bus->map_generation == map_generation,
+          "same-value BIOS mirror write keeps generations");
+
+    bus_set_bios_cycles(bus, 33);
+    check(bus->code_generation == generation + 1 && bus->map_generation == map_generation,
+          "BIOS cycle change bumps code generation only");
 
     arena_destroy(arena);
 }

@@ -18,9 +18,9 @@
 
 ## 4. Mirror-write pinning and dedup (D6)
 
-- [ ] 4.1 In `bus_set_ram_mirror_size`, `CHECK` the clamped size is a multiple of `BUS_RAM_MIRROR_MIN` (`ps1_docs/system/memorycontrol.md` DRAM_CTRL granularity); make `bus_set_ram_mirror_size` and `bus_set_bios_mirror` return early on unchanged values; verify the `x64-windows-rel` build succeeds.
-- [ ] 4.2 Remove the `map_generation` bump from `bus_set_bios_cycles` (keep `code_generation`) in `src/emulator/bus.cpp`; verify with `ctest -R psx` that CPU/GPU/SPU suites pass with no cycle-count drift.
-- [ ] 4.3 Add a test asserting `map_generation` and `code_generation` are unchanged after same-value mirror writes and after a BIOS-cycle change; verify with `ctest -R psx_base`.
+- [x] 4.1 In `bus_set_ram_mirror_size`, `CHECK` the clamped size is a multiple of `BUS_RAM_MIRROR_MIN` (`ps1_docs/system/memorycontrol.md` DRAM_CTRL granularity); make `bus_set_ram_mirror_size` and `bus_set_bios_mirror` return early on unchanged values; verify the `x64-windows-rel` build succeeds.
+- [x] 4.2 Remove the `map_generation` bump from `bus_set_bios_cycles` (keep `code_generation`) in `src/emulator/bus.cpp`; verify with `ctest -R psx` that CPU/GPU/SPU suites pass with no cycle-count drift.
+- [x] 4.3 Add a test asserting `map_generation` and `code_generation` are unchanged after same-value mirror writes and after a BIOS-cycle change; verify with `ctest -R psx_base`.
 
 ## 5. Enforce mapping generations at JIT chain boundaries (D5)
 
