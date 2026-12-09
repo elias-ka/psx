@@ -82,6 +82,11 @@ machine creation and destruction.
 - **WHEN** the window cannot be created
 - **THEN** the machine still runs with the checked bus path and no window
 
+#### Scenario: Reservation fully released on Windows
+
+- **WHEN** a machine with a window is destroyed on Windows
+- **THEN** no part of its address reservation remains reserved after destruction, including placeholder fragments left between mapped views
+
 ### Requirement: Window follows mirror configuration
 
 The window SHALL rebuild its RAM and BIOS views when `DRAM_CTRL` or the DEV2

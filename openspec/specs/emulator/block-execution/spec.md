@@ -85,11 +85,12 @@ actually used; BIOS blocks SHALL be invalidated by a mapping change or reset.
 ### Requirement: Cache invalidation follows the guest flush contract
 
 A write to the cache-control register at `FFFE0130h`, a bus mapping change, a
-machine reset, or a host-side program load SHALL invalidate cached blocks,
-except that a cache-control flush MAY revalidate a block in place when its
-instruction words and bus mapping are unchanged. Writes to RAM alone SHALL NOT
-invalidate, matching the hardware contract that software flushes after modifying
-code. ps1_docs/kernelbios/file-execute-and-flush-cache.md
+machine reset, a host-side program load, or a debugger write to RAM SHALL
+invalidate cached blocks, except that a cache-control flush MAY revalidate a
+block in place when its instruction words and bus mapping are unchanged.
+Writes to RAM alone SHALL NOT invalidate, matching the hardware contract that
+software flushes after modifying code.
+ps1_docs/kernelbios/file-execute-and-flush-cache.md
 
 #### Scenario: Flush after writing code
 
@@ -105,6 +106,11 @@ code. ps1_docs/kernelbios/file-execute-and-flush-cache.md
 
 - **WHEN** the machine is reset or the host copies a PS-EXE into RAM
 - **THEN** no previously cached block is reused for the changed memory
+
+#### Scenario: Debugger write invalidates the cache
+
+- **WHEN** the debugger writes new instructions to RAM while attached
+- **THEN** no cached block built from the pre-write words is reused when scheduled execution resumes
 
 #### Scenario: Flush inside a block
 
