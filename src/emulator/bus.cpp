@@ -115,6 +115,11 @@ static void bus_sync_window(Bus* bus) {
     bus->window_bios_span = bios_span;
 }
 
+// Invariant: mapping changes reach here only between guest execution
+// (init/reset/registration) or from a device store, which ends the current
+// block via bus->immediate before any successor block can be entered.
+// Generated chain code revalidates map_generation at block boundaries as a
+// backstop, so compiled code built under an older mapping is never entered.
 static void bus_rebuild_pages(Bus* bus) {
     bus->map_generation++;
     bus->code_generation++;

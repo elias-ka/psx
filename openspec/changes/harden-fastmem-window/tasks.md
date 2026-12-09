@@ -24,8 +24,8 @@
 
 ## 5. Enforce mapping generations at JIT chain boundaries (D5)
 
-- [ ] 5.1 In the generated chain fast path in `src/emulator/jit_x64.cpp`, compare `bus->map_generation` against the compile-time value and bail to the runner on mismatch; add the invariant comment at `bus_rebuild_pages` in `src/emulator/bus.cpp` (mapping changes only via block-ending device stores or between runs); verify the `x64-windows-rel` build of `psx_test_peterlemon` succeeds.
-- [ ] 5.2 Verify no behavior drift: `ctest -R psx` passes (JIT differential, PeterLemon, JaCzekanski, GPU, SPU suites) and a `psx_bench --path jit` spot run completes at the pre-change rate within noise.
+- [x] 5.1 In the generated chain fast path in `src/emulator/jit_x64.cpp`, compare `bus->map_generation` against the compile-time value and bail to the runner on mismatch; add the invariant comment at `bus_rebuild_pages` in `src/emulator/bus.cpp` (mapping changes only via block-ending device stores or between runs); verify the `x64-windows-rel` build of `psx_test_peterlemon` succeeds.
+- [x] 5.2 Verify no behavior drift: `ctest -R psx` passes (JIT differential, PeterLemon, JaCzekanski, GPU, SPU suites) and a `psx_bench --path jit` spot run completes at the pre-change rate within noise.
 
 ## 6. Reclaim JIT spans on eviction and teardown (D4)
 

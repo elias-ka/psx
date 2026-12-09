@@ -1432,6 +1432,11 @@ void emit_block(x86::Assembler& a, Bus const* bus, CachedBlock const* block, Jit
     a.jz(slow_chain);
     a.cmp(x86::dword_ptr(x86::rcx, offsetof(CachedBlock, pc)), x86::eax);
     a.jne(slow_chain);
+    // The successor must have been built under the current mapping; its
+    // direct accesses bake mirror/BIOS immediates from compile time.
+    a.mov(x86::eax, x86::dword_ptr(x86::rbp, offsetof(Bus, map_generation)));
+    a.cmp(x86::dword_ptr(x86::rcx, offsetof(CachedBlock, map_generation)), x86::eax);
+    a.jne(slow_chain);
     a.mov(x86::rax, x86::qword_ptr(x86::rcx, offsetof(CachedBlock, jit_chain_entry)));
     a.test(x86::rax, x86::rax);
     a.jz(slow_chain);
