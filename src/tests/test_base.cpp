@@ -1,5 +1,6 @@
 #include "agent_protocol.h"
 #include "base.h"
+#include "bit_field.h"
 #include "debug_server.h"
 #include "debug_state.h"
 #include "disc.h"
@@ -91,6 +92,91 @@ static void test_str() {
     check(str_trim(empty).len == 0, "trim empty");
     check(str_find(empty, "x") == -1, "find in empty");
     check(str_compare(empty, "a") < 0, "empty orders first");
+}
+
+enum class BitFieldTestOp : u8 { Nop, Add, Swc3 };
+
+struct BitFieldTestWord {
+    union {
+        u32 packed;
+        BitField<0, 8, u32> low;
+        BitField<7, 5, u32> mid;
+        BitField<0, 4, u32> nibble;
+        BitField<0, 5, s32> small_signed;
+        BitField<4, 5, s32> shifted_signed;
+        BitField<16, 11, s32> vertex_y;
+        BitField<0, 7, BitFieldTestOp, u32> op;
+        BitField<0, 32, u32> whole;
+    };
+};
+
+struct BitFieldTestWide {
+    union {
+        u64 packed;
+        BitField<40, 9, u64> high;
+    };
+};
+
+static void test_bit_field() {
+    static_assert(sizeof(BitFieldTestWord) == 4, "view word keeps storage size");
+    static_assert(std::is_trivially_copyable_v<BitFieldTestWord>, "packed word stays trivially copyable");
+    static_assert(std::is_standard_layout_v<BitFieldTestWord>, "packed word stays standard-layout");
+    static_assert(!std::is_copy_assignable_v<BitField<7, 5, u32>>, "field copy assignment is deleted");
+    static_assert(std::is_copy_constructible_v<BitField<7, 5, u32>>, "field copy construction reads a snapshot");
+
+    BitFieldTestWord w{};
+    w.packed = 0x3C0;
+    check((u32)w.mid == 7, "extract middle field");
+
+    w.packed = 0;
+    w.mid = 7;
+    check(w.packed == 0x380, "insert middle field");
+
+    w.packed = 0xFF;
+    w.mid = 0;
+    check(w.packed == 0x7F, "assignment preserves bits below the field");
+    w.packed = 0xAB00;
+    w.low = 0xCD;
+    check(w.packed == 0xABCD, "insert preserves neighbouring field");
+
+    w.packed = 0;
+    w.nibble = 255;
+    check((u32)w.nibble == 15, "overwide assignment truncates");
+    check(w.packed == 0xF, "truncated bits only");
+
+    w.packed = 0;
+    w.mid = 5;
+    w.mid |= 2;
+    check((u32)w.mid == 7, "compound or assignment");
+    w.mid &= 3;
+    check((u32)w.mid == 3, "compound and assignment");
+    check(w.packed == (3u << 7), "compound assignments stay in field");
+
+    w.packed = 0b11101;
+    check((s32)w.small_signed == -3, "signed field sign-extends");
+    w.packed = 0;
+    w.shifted_signed = -1;
+    check(w.packed == 0x1F0, "negative assignment masks into field");
+    check((s32)w.shifted_signed == -1, "negative value reads back");
+    w.packed = 0;
+    w.vertex_y = -1024;
+    check(w.packed == 0x04000000, "11-bit signed field placement");
+    check((s32)w.vertex_y == -1024, "11-bit signed field value");
+
+    w.packed = 0;
+    w.op = BitFieldTestOp::Swc3;
+    check(w.op == BitFieldTestOp::Swc3, "enum field round-trip");
+    check(w.op.value() == BitFieldTestOp::Swc3, "explicit value() accessor");
+
+    w.packed = 0;
+    w.whole = 0xDEADBEEFu;
+    check(w.packed == 0xDEADBEEFu, "full-width field assignment");
+    check((u32)w.whole == 0xDEADBEEFu, "full-width field read");
+
+    BitFieldTestWide wide{};
+    wide.high = 0x1FF;
+    check(wide.packed == ((u64)0x1FF << 40), "64-bit storage placement");
+    check((u64)wide.high == 0x1FF, "64-bit storage read");
 }
 
 static void test_arena() {
@@ -6085,6 +6171,7 @@ static void test_log() {
 
 int main() {
     test_str();
+    test_bit_field();
     test_arena();
     test_defer();
     test_path_stem();
