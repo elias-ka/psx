@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base.h"
+#include "bit_field.h"
 #include "disc.h"
 
 // CD-ROM decoder host interface. The CPU only reaches the decoder's four
@@ -126,10 +127,32 @@ struct Cdrom {
 
     u8 hintmsk;
     u8 hchpctl;
-    u8 mode;
+    // SetMode parameter byte. ps1_docs/cdr/cdromdrive.md, Setmode command.
+    union {
+        u8 mode;
+        BitField<0, 1, u8> mode_cdda;
+        BitField<1, 1, u8> mode_autopause;
+        BitField<2, 1, u8> mode_report;
+        BitField<3, 1, u8> mode_xa_filter;
+        BitField<4, 1, u8> mode_ignore;
+        BitField<5, 1, u8> mode_sector_size;
+        BitField<6, 1, u8> mode_xa_adpcm;
+        BitField<7, 1, u8> mode_double_speed;
+    };
     u8 filter_file;
     u8 filter_channel;
-    u8 stat;
+    // Status byte mirrored to the host. ps1_docs/cdr/cdromdrive.md.
+    union {
+        u8 stat;
+        BitField<0, 1, u8> stat_error;
+        BitField<1, 1, u8> stat_motor;
+        BitField<2, 1, u8> stat_seek_error;
+        BitField<3, 1, u8> stat_id_error;
+        BitField<4, 1, u8> stat_shell_open;
+        BitField<5, 1, u8> stat_reading;
+        BitField<6, 1, u8> stat_seeking;
+        BitField<7, 1, u8> stat_playing;
+    };
     u8 atv[4]; // CD-DA mix matrix, 80h = unity
     bool cdda_muted;
 

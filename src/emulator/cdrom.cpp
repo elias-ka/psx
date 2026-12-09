@@ -473,7 +473,8 @@ static void cdrom_error(Cdrom* cdrom, u8 status, u8 error) {
 
 static void cdrom_seek_complete(Cdrom* cdrom) {
     cdrom->seeking = false;
-    cdrom->stat = (u8)((cdrom->stat & ~CDROM_STAT_SEEKING) | CDROM_STAT_MOTOR);
+    cdrom->stat_seeking = 0;
+    cdrom->stat_motor = 1;
     cdrom->position_lba = cdrom->target_lba;
     cdrom->position_valid = true;
 
@@ -489,8 +490,10 @@ static void cdrom_seek_complete(Cdrom* cdrom) {
         cdrom->cdda_frame = 0;
         cdrom->sector_timer = 0;
         cdrom->xa_active = false;
-        cdrom->stat = (u8)((cdrom->stat & ~(CDROM_STAT_SEEKING | CDROM_STAT_READING)) |
-                           CDROM_STAT_PLAYING | CDROM_STAT_MOTOR);
+        cdrom->stat_seeking = 0;
+        cdrom->stat_reading = 0;
+        cdrom->stat_playing = 1;
+        cdrom->stat_motor = 1;
         return;
     }
 
@@ -500,9 +503,9 @@ static void cdrom_seek_complete(Cdrom* cdrom) {
         cdrom->read_after_seek = false;
         cdrom->reading = true;
         cdrom->sector_timer =
-            (cdrom->mode & 0x80u) != 0 ? CDROM_SECTOR_CYCLES / 2 : CDROM_SECTOR_CYCLES;
+            cdrom->mode_double_speed ? CDROM_SECTOR_CYCLES / 2 : CDROM_SECTOR_CYCLES;
         cdrom->xa_active = false;
-        cdrom->stat |= CDROM_STAT_READING;
+        cdrom->stat_reading = 1;
         return;
     }
 
@@ -597,9 +600,10 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->target_lba = start_lba;
         cdrom->seek_timer = CDROM_SEEK_CYCLES;
         cdrom->sector_timer = 0;
-        cdrom->stat =
-            (u8)((cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
-                 CDROM_STAT_SEEKING | CDROM_STAT_MOTOR);
+        cdrom->stat_reading = 0;
+        cdrom->stat_playing = 0;
+        cdrom->stat_seeking = 1;
+        cdrom->stat_motor = 1;
         u8 stat = cdrom->stat;
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
         break;
@@ -619,8 +623,10 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->motor_on = true;
         cdrom->seek_timer = CDROM_SEEK_CYCLES;
         cdrom->position_lba = cdrom->target_lba;
-        cdrom->stat = (u8)((cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_PLAYING)) |
-                           CDROM_STAT_SEEKING | CDROM_STAT_MOTOR);
+        cdrom->stat_reading = 0;
+        cdrom->stat_playing = 0;
+        cdrom->stat_seeking = 1;
+        cdrom->stat_motor = 1;
         u8 stat = cdrom->stat;
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
         break;
@@ -709,7 +715,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
     case CDROM_CMD_READS: {
         // Audio sectors need CDDA enabled in Setmode bit 0.
         // ps1_docs/cdr/cdromdrive.md, Read Commands.
-        if ((cdrom->mode & 0x01u) == 0) {
+        if (cdrom->mode_cdda == 0) {
             u32 check_lba = cdrom->setloc_pending ? cdrom->target_lba : cdrom->position_lba;
             iz track = disc_track_at(&cdrom->disc, check_lba);
             if (track >= 0 && cdrom->disc.tracks[track].mode == DiscTrackMode::Audio) {
@@ -737,9 +743,10 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->play_after_seek = false;
         cdrom->motor_on = true;
         cdrom->seek_timer = CDROM_SEEK_CYCLES;
-        cdrom->stat =
-            (u8)((cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
-                 CDROM_STAT_SEEKING | CDROM_STAT_MOTOR);
+        cdrom->stat_reading = 0;
+        cdrom->stat_playing = 0;
+        cdrom->stat_seeking = 1;
+        cdrom->stat_motor = 1;
         u8 stat = cdrom->stat;
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
         break;
@@ -756,7 +763,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
             break;
         }
         cdrom->motor_on = true;
-        cdrom->stat |= CDROM_STAT_MOTOR;
+        cdrom->stat_motor = 1;
         u8 ack_stat = cdrom->stat;
         u8 complete_stat = cdrom->stat;
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &ack_stat, 1);
@@ -777,9 +784,10 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->read_after_seek = false;
         cdrom->xa_active = false;
         cdrom->sector_timer = 0;
-        cdrom->stat =
-            (u8)((cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
-                 CDROM_STAT_MOTOR);
+        cdrom->stat_reading = 0;
+        cdrom->stat_playing = 0;
+        cdrom->stat_seeking = 0;
+        cdrom->stat_motor = 1;
         u8 complete_stat = cdrom->stat;
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &ack_stat, 1);
         cdrom_push_response(cdrom, CDROM_CAUSE_COMPLETE, &complete_stat, 1);
@@ -797,8 +805,10 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->position_valid = false;
         cdrom->motor_on = false;
         cdrom->sector_timer = 0;
-        cdrom->stat = (u8)(cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_PLAYING |
-                                           CDROM_STAT_SEEKING | CDROM_STAT_MOTOR));
+        cdrom->stat_reading = 0;
+        cdrom->stat_playing = 0;
+        cdrom->stat_seeking = 0;
+        cdrom->stat_motor = 0;
         cdrom->position_lba = 0;
         u8 complete_stat = cdrom->stat;
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &ack_stat, 1);
@@ -839,9 +849,10 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->play_after_seek = false;
         cdrom->setloc_pending = false;
         cdrom->sector_timer = 0;
-        cdrom->stat =
-            (u8)((cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
-                 CDROM_STAT_MOTOR);
+        cdrom->stat_reading = 0;
+        cdrom->stat_playing = 0;
+        cdrom->stat_seeking = 0;
+        cdrom->stat_motor = 1;
         u8 stat = cdrom->stat;
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &stat, 1);
         cdrom_push_response(cdrom, CDROM_CAUSE_COMPLETE, &stat, 1);
@@ -864,7 +875,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         if (cdrom->disc.present) {
             // GetID spins the drive up before it reports.
             cdrom->motor_on = true;
-            cdrom->stat |= CDROM_STAT_MOTOR;
+            cdrom->stat_motor = 1;
         }
         u8 ack_stat = cdrom->stat;
         u8 response[8] = {cdrom->stat, 0x00, 0x20, 0x00, 'S', 'C', 'E', 'A'};
@@ -919,9 +930,10 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->motor_on = true;
         cdrom->mode = 0x20;
         cdrom->xa_active = false;
-        cdrom->stat =
-            (u8)((cdrom->stat & ~(CDROM_STAT_READING | CDROM_STAT_PLAYING | CDROM_STAT_SEEKING)) |
-                 CDROM_STAT_MOTOR);
+        cdrom->stat_reading = 0;
+        cdrom->stat_playing = 0;
+        cdrom->stat_seeking = 0;
+        cdrom->stat_motor = 1;
         cdrom->init_pending = true;
         u8 complete_stat = cdrom->stat;
         cdrom_push_response(cdrom, CDROM_CAUSE_ACK, &ack_stat, 1);
@@ -1045,14 +1057,23 @@ static void xa_decode_block(Cdrom* cdrom, u8 const* portion, u32 block, u32 nibb
     cdrom->xa_older[state] = older;
 }
 
+// XA coding-info byte. ps1_docs/cdr/cdromformat.md, Codinginfo (CI).
+union XaCodingBits {
+    u8 value;
+    BitField<0, 1, u8> stereo;
+    BitField<2, 1, u8> half_rate;
+    BitField<4, 1, u8> eight_bit;
+};
+
 static void cdrom_xa_decode(Cdrom* cdrom, DiscSector const* sector) {
     cdrom->xa_active = false;
     cdrom->xa_phase = 0;
 
-    u8 const ci = sector->raw[19];
-    bool const stereo = (ci & 0x01u) != 0;
-    bool const half_rate = (ci & 0x04u) != 0;
-    bool const eight_bit = (ci & 0x10u) != 0;
+    XaCodingBits coding;
+    coding.value = sector->raw[19];
+    bool const stereo = coding.stereo != 0;
+    bool const half_rate = coding.half_rate != 0;
+    bool const eight_bit = coding.eight_bit != 0;
     if (eight_bit) {
         return;
     }
@@ -1115,7 +1136,7 @@ static void cdrom_xa_frame(Cdrom* cdrom, s16* left, s16* right) {
 static void cdrom_deliver_sector(Cdrom* cdrom) {
     if (cdrom->position_lba >= cdrom->disc.lead_out_lba) {
         cdrom->reading = false;
-        cdrom->stat &= (u8)~CDROM_STAT_READING;
+        cdrom->stat_reading = 0;
         u8 stat = cdrom->stat;
         cdrom_push_drive_cause(cdrom, CDROM_CAUSE_END, &stat, 1);
         return;
@@ -1124,18 +1145,25 @@ static void cdrom_deliver_sector(Cdrom* cdrom) {
     DiscSector sector{};
     if (!disc_read_sector(&cdrom->disc, cdrom->position_lba, &sector)) {
         cdrom->reading = false;
-        cdrom->stat &= (u8)~CDROM_STAT_READING;
+        cdrom->stat_reading = 0;
         u8 stat = cdrom->stat;
         cdrom_push_drive_cause(cdrom, CDROM_CAUSE_END, &stat, 1);
         return;
     }
 
+    // Submode byte. ps1_docs/cdr/cdromformat.md, Submode (SM).
+    union {
+        u8 value;
+        BitField<2, 1, u8> audio;
+        BitField<6, 1, u8> realtime;
+    } submode_bits;
+    submode_bits.value = sector.submode;
     bool realtime_audio =
-        sector.mode == 2 && (sector.submode & 0x04u) != 0 && (sector.submode & 0x40u) != 0;
+        sector.mode == 2 && submode_bits.audio != 0 && submode_bits.realtime != 0;
     bool const filter_match =
-        (cdrom->mode & 0x08u) == 0 ||
+        cdrom->mode_xa_filter == 0 ||
         (sector.raw[16] == cdrom->filter_file && sector.raw[17] == cdrom->filter_channel);
-    bool const xa_enabled = (cdrom->mode & 0x40u) != 0;
+    bool const xa_enabled = cdrom->mode_xa_adpcm != 0;
     bool drop = false;
 
     if (realtime_audio && xa_enabled) {
@@ -1164,7 +1192,7 @@ static void cdrom_deliver_sector(Cdrom* cdrom) {
         return;
     }
 
-    if ((cdrom->mode & 0x20u) != 0) {
+    if (cdrom->mode_sector_size) {
         mem_copy(cdrom->data, sector.raw + 12, DISC_DATA_WINDOW_SIZE);
         cdrom->data_len = DISC_DATA_WINDOW_SIZE;
     } else {
@@ -1191,8 +1219,8 @@ static s16 cdda_clamp(s32 value) {
 static void cdrom_end_playback(Cdrom* cdrom) {
     cdrom->playing = false;
     cdrom->cdda_frame = 0;
-    cdrom->stat &= (u8)~CDROM_STAT_PLAYING;
-    if ((cdrom->mode & 0x02u) != 0) {
+    cdrom->stat_playing = 0;
+    if (cdrom->mode_autopause) {
         u8 stat = cdrom->stat;
         cdrom_push_drive_cause(cdrom, CDROM_CAUSE_END, &stat, 1);
     }
@@ -1202,7 +1230,7 @@ static void cdrom_end_playback(Cdrom* cdrom) {
 // status, track, index, absolute MSF and the peak level. The hardware forwards
 // SUBQ roughly every ten frames. ps1_docs/cdr/cdromdrive.md, "Report".
 static void cdrom_push_play_report(Cdrom* cdrom) {
-    if ((cdrom->mode & 0x04u) == 0) {
+    if (cdrom->mode_report == 0) {
         return;
     }
     DiscPosition position{};
@@ -1370,7 +1398,7 @@ void cdrom_step(Cdrom* cdrom, u32 cycles) {
             cdrom->sector_timer -= cycles;
         } else {
             cdrom->sector_timer =
-                (cdrom->mode & 0x80u) != 0 ? CDROM_SECTOR_CYCLES / 2 : CDROM_SECTOR_CYCLES;
+                cdrom->mode_double_speed ? CDROM_SECTOR_CYCLES / 2 : CDROM_SECTOR_CYCLES;
             cdrom_deliver_sector(cdrom);
         }
     }

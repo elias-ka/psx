@@ -24,7 +24,7 @@
 
 ## 6. CD-ROM mode/status and sector headers
 
-- [ ] 6.1 Add mode-byte and status-byte views replacing mask composition on the stored bytes, and temporary views for XA header and subheader fields at their decode sites; transcribe mode-byte bit meanings from `ps1_docs/cdr/cdromdrive.md`; verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds and `./out/build/x64-windows/bin/psx_test.exe` (CD-ROM cases) exits 0
+- [x] 6.1 Add mode-byte and status-byte views replacing mask composition on the stored bytes, and temporary views for XA header and subheader fields at their decode sites; transcribe mode-byte bit meanings from `ps1_docs/cdr/cdromdrive.md`; verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds and `./out/build/x64-windows/bin/psx_test.exe` (CD-ROM cases) exits 0
 
 ## 7. MDEC control and command
 
