@@ -35,10 +35,10 @@ u32 mdec_status(Mdec const* mdec) {
     if (mdec->busy && (mdec->input_words >= MDEC_INPUT_FIFO_WORDS || mdec->remaining == 0)) {
         status |= 1u << 30;
     }
-    if ((mdec->control & (1u << 30)) != 0 && mdec->busy) {
+    if (mdec->control_data_in_enable != 0 && mdec->busy) {
         status |= 1u << 28;
     }
-    if ((mdec->control & (1u << 29)) != 0 && mdec->output_read < mdec->output_bytes) {
+    if (mdec->control_data_out_enable != 0 && mdec->output_read < mdec->output_bytes) {
         status |= 1u << 27;
     }
     status |= (u32)(mdec->depth & 3u) << 25;
@@ -289,6 +289,16 @@ u32 mdec_read(Mdec* mdec, u32 offset) {
     return value;
 }
 
+// MDEC0 command word. ps1_docs/cpu/mdec/macroblockdecodermdec.md, MDEC0.
+union MdecCommandBits {
+    u32 value;
+    BitField<0, 16, u32> word_count;
+    BitField<25, 1, u32> bit15;
+    BitField<26, 1, u32> signed_output;
+    BitField<27, 2, u32> depth;
+    BitField<29, 3, u32> command;
+};
+
 void mdec_write(Mdec* mdec, u32 offset, u32 value) {
     DCHECK(mdec);
     if ((offset & 4u) != 0) {
@@ -317,15 +327,17 @@ void mdec_write(Mdec* mdec, u32 offset, u32 value) {
 
     mdec->reset_state = false;
     mdec->command = value;
-    mdec->depth = (u8)((value >> 27) & 3u);
-    mdec->signed_output = (value & (1u << 26)) != 0;
-    mdec->bit15 = (value & (1u << 25)) != 0;
+    MdecCommandBits cmd;
+    cmd.value = value;
+    mdec->depth = (u8)cmd.depth;
+    mdec->signed_output = cmd.signed_output != 0;
+    mdec->bit15 = cmd.bit15 != 0;
     mdec->output_bytes = 0;
     mdec->output_read = 0;
 
-    u32 command = value >> 29;
+    u32 command = (u32)cmd.command;
     if (command == 1) {
-        mdec->remaining = value & 0xFFFFu;
+        mdec->remaining = cmd.word_count;
         mdec->input_capacity = (iz)mdec->remaining;
         mdec->input_words = 0;
         mdec->busy = mdec->remaining > 0;
@@ -333,7 +345,7 @@ void mdec_write(Mdec* mdec, u32 offset, u32 value) {
             finish_command(mdec);
         }
     } else if (command == 2) {
-        mdec->remaining = (value & 1u) != 0 ? 32u : 16u;
+        mdec->remaining = (cmd.word_count & 1u) != 0 ? 32u : 16u;
         mdec->input_capacity = (iz)mdec->remaining;
         mdec->input_words = 0;
         mdec->busy = true;
@@ -347,6 +359,6 @@ void mdec_write(Mdec* mdec, u32 offset, u32 value) {
         mdec->input_capacity = 0;
         mdec->input_words = 0;
         mdec->busy = false;
-        mdec->status_low = value & 0xFFFFu;
+        mdec->status_low = cmd.word_count;
     }
 }

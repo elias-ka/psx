@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base.h"
+#include "bit_field.h"
 
 // Macroblock decoder. ps1_docs/cpu/mdec/macroblockdecodermdec.md
 enum : u32 {
@@ -20,7 +21,13 @@ struct Mdec {
     u32* input;
     u8* output;
 
-    u32 control;
+    // MDEC1 control enables (stored bits 29-30 only).
+    // ps1_docs/cpu/mdec/macroblockdecodermdec.md, MDEC1 Control/Reset.
+    union {
+        u32 control;
+        BitField<29, 1, u32> control_data_out_enable;
+        BitField<30, 1, u32> control_data_in_enable;
+    };
     u32 command;
     u32 remaining;
     u32 status_low;

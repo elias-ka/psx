@@ -28,7 +28,7 @@
 
 ## 7. MDEC control and command
 
-- [ ] 7.1 Add control-bit views and a temporary command-word view at decode, verified against `ps1_docs/cpu/mdec/macroblockdecodermdec.md`; verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds and `./out/build/x64-windows/bin/psx_test.exe` (MDEC cases) exits 0
+- [x] 7.1 Add control-bit views and a temporary command-word view at decode, verified against `ps1_docs/cpu/mdec/macroblockdecodermdec.md`; verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds and `./out/build/x64-windows/bin/psx_test.exe` (MDEC cases) exits 0
 
 ## 8. Timer mode
 
