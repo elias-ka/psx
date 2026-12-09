@@ -180,6 +180,8 @@ SCALAR_TYPES = {
     # Union view types over one storage word; the mirror exposes the raw word.
     "TpageBits": "U32",
     "TexWindowBits": "U32",
+    "Sio0ControlBits": "U16",
+    "Sio1ControlBits": "U16",
 }
 
 ENUM_TYPES = {

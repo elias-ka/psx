@@ -19,7 +19,7 @@ static u16 status_value(Sio1 const* sio1) {
 void sio1_reset(Sio1* sio1) {
     DCHECK(sio1);
     sio1->mode = 0;
-    sio1->control = 0;
+    sio1->control.value = 0;
     sio1->baud = 0;
     sio1->internal = 0;
     sio1->irq = false;
@@ -29,7 +29,7 @@ void sio1_reset(Sio1* sio1) {
 // flag clears, but the internal register at 1F80105Ch keeps its value.
 static void sio1_port_reset(Sio1* sio1) {
     sio1->mode = 0;
-    sio1->control = 0;
+    sio1->control.value = 0;
     sio1->baud = 0;
     sio1->irq = false;
 }
@@ -54,7 +54,7 @@ u32 sio1_read(Sio1* sio1, u32 offset, u32 width) {
         break;
     case SIO1_OFFSET_MR:
         // MR at 58h and CR at 5Ah, in one bus word.
-        value = (u32)sio1->mode | ((u32)sio1->control << 16);
+        value = (u32)sio1->mode | ((u32)sio1->control.value << 16);
         break;
     case SIO1_OFFSET_INTERNAL:
         // The internal register at 5Ch and BR at 5Eh.
@@ -82,7 +82,7 @@ void sio1_write(Sio1* sio1, u32 offset, u32 value, u32 width) {
         // A byte written with TXEN set is sent immediately. Nothing consumes
         // it, so the transmitter is ready again in the same pass; TXIEN then
         // raises the documented ready request.
-        if ((sio1->control & SIO1_CR_TXEN) != 0 && (sio1->control & SIO1_CR_TXIEN) != 0) {
+        if (sio1->control.tx_enable != 0 && sio1->control.tx_irq_enable != 0) {
             sio1->irq = true;
         }
         break;
@@ -90,15 +90,19 @@ void sio1_write(Sio1* sio1, u32 offset, u32 value, u32 width) {
         sio1->mode = (u16)data;
         break;
     case SIO1_OFFSET_CR: {
-        bool tx_enabled = (sio1->control & SIO1_CR_TXIEN) != 0;
-        u16 next = (u16)(data & ~(SIO1_CR_ERRRST | SIO1_CR_INTRST));
-        sio1->control = next;
-        if ((data & (SIO1_CR_ERRRST | SIO1_CR_INTRST)) != 0) {
+        bool tx_enabled = sio1->control.tx_irq_enable != 0;
+        Sio1ControlBits data_bits;
+        data_bits.value = (u16)data;
+        Sio1ControlBits next_bits = data_bits;
+        next_bits.error_reset = 0;
+        next_bits.intr_reset = 0;
+        sio1->control.value = next_bits.value;
+        if (data_bits.error_reset != 0 || data_bits.intr_reset != 0) {
             sio1->irq = false;
         }
-        if ((data & SIO1_CR_INTRST) != 0) {
+        if (data_bits.intr_reset != 0) {
             sio1_port_reset(sio1);
-        } else if ((next & SIO1_CR_TXIEN) != 0 && !tx_enabled) {
+        } else if (sio1->control.tx_irq_enable != 0 && !tx_enabled) {
             // Enabling TXIEN while the transmitter is ready is the documented
             // ready condition.
             sio1->irq = true;

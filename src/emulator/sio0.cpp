@@ -66,7 +66,7 @@ static void sio0_begin_packet(Sio0* sio0) {
 void sio0_reset(Sio0* sio0) {
     DCHECK(sio0);
     sio0->mode = 0;
-    sio0->control = 0;
+    sio0->control.value = 0;
     sio0->baud = 0;
     sio0->irq = false;
     sio0->ack = false;
@@ -117,7 +117,7 @@ u32 sio0_read(Sio0* sio0, u32 offset, u32 width) {
         break;
     case SIO0_OFFSET_MODE:
         // MODE at 48h, CTRL at 4Ah, in one bus word.
-        value = (u32)sio0->mode | ((u32)sio0->control << 16);
+        value = (u32)sio0->mode | ((u32)sio0->control.value << 16);
         break;
     case 0xC:
         // BAUD at 4Eh occupies the high half of the 4Ch bus word.
@@ -141,7 +141,7 @@ u32 sio0_read(Sio0* sio0, u32 offset, u32 width) {
 // The byte exchange happens in the same service pass: the reply is the
 // device's pending byte, and the device advances to its next state.
 static void sio0_exchange(Sio0* sio0, u8 byte) {
-    u32 port_index = (sio0->control & SIO0_CTRL_PORT) ? 1 : 0;
+    u32 port_index = sio0->control.port_select ? 1 : 0;
     Sio0Port* port = &sio0->port[port_index];
 
     sio0->rx_pending = true;
@@ -198,22 +198,26 @@ static void sio0_exchange(Sio0* sio0, u8 byte) {
 }
 
 static void sio0_write_ctrl(Sio0* sio0, u16 value) {
-    if ((value & SIO0_CTRL_RESET) != 0) {
+    Sio0ControlBits bits;
+    bits.value = value;
+    if (bits.reset) {
         sio0_reset(sio0);
         return;
     }
 
-    u16 next = (u16)(value & ~(SIO0_CTRL_ACK | SIO0_CTRL_RESET));
-    sio0->control = next;
+    bool acknowledge = bits.ack != 0;
+    bits.ack = 0;
+    bits.reset = 0;
+    sio0->control.value = bits.value;
 
     // CTRL.4 acknowledges the sticky SIO0 request; I_STAT is acknowledged
     // separately by the interrupt controller.
-    if ((value & SIO0_CTRL_ACK) != 0) {
+    if (acknowledge) {
         sio0->irq = false;
     }
 
     // Releasing /CS ends the packet and resets the addressed devices.
-    if ((next & SIO0_CTRL_CS) == 0) {
+    if (sio0->control.chip_select == 0) {
         sio0_begin_packet(sio0);
     }
 }
@@ -230,7 +234,7 @@ void sio0_write(Sio0* sio0, u32 offset, u32 value, u32 width) {
     switch (offset) {
     case SIO0_OFFSET_DR:
         // A transfer starts only when TXEN is set (and the port is selected).
-        if ((sio0->control & SIO0_CTRL_TXEN) != 0) {
+        if (sio0->control.tx_enable != 0) {
             sio0_exchange(sio0, (u8)data);
         }
         break;

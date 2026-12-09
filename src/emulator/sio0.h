@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base.h"
+#include "bit_field.h"
 #include "memory_card.h"
 #include "pad.h"
 
@@ -25,16 +26,18 @@ enum : u32 {
     SIO0_STAT_IRQ = 1u << 9,
 };
 
-enum : u32 {
-    SIO0_CTRL_TXEN = 1u << 0,
-    SIO0_CTRL_CS = 1u << 1,
-    SIO0_CTRL_RXEN = 1u << 2,
-    SIO0_CTRL_ACK = 1u << 4,
-    SIO0_CTRL_RESET = 1u << 6,
-    SIO0_CTRL_TXINTEN = 1u << 10,
-    SIO0_CTRL_RXINTEN = 1u << 11,
-    SIO0_CTRL_ACKINTEN = 1u << 12,
-    SIO0_CTRL_PORT = 1u << 13,
+// SIO0 control register (CTRL). ps1_docs/sio/serialinterfacessio.md
+union Sio0ControlBits {
+    u16 value;
+    BitField<0, 1, u16> tx_enable;
+    BitField<1, 1, u16> chip_select;
+    BitField<2, 1, u16> rx_enable;
+    BitField<4, 1, u16> ack;
+    BitField<6, 1, u16> reset;
+    BitField<10, 1, u16> tx_irq_enable;
+    BitField<11, 1, u16> rx_irq_enable;
+    BitField<12, 1, u16> ack_irq_enable;
+    BitField<13, 1, u16> port_select;
 };
 
 // The address byte selects the device; the reply is exchanged in the same
@@ -63,7 +66,7 @@ enum class Sio0Device : u8 {
 
 struct Sio0 {
     u16 mode;
-    u16 control;
+    Sio0ControlBits control;
     u16 baud;
 
     bool irq;        // STAT.9, stays requested until CTRL.4

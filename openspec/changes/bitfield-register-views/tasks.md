@@ -36,7 +36,7 @@
 
 ## 9. SIO0/SIO1 control
 
-- [ ] 9.1 Add control-register views for SIO0 and SIO1 from the existing `SIO*_CTRL/CR_*` constants, verified against `ps1_docs/sio/serialinterfacessio.md`; status composition from state booleans is unchanged; verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds and `./out/build/x64-windows/bin/psx_test.exe` (SIO cases) exits 0
+- [x] 9.1 Add control-register views for SIO0 and SIO1 from the existing `SIO*_CTRL/CR_*` constants, verified against `ps1_docs/sio/serialinterfacessio.md`; status composition from state booleans is unchanged; verify `cmake --build --preset x64-windows-rel --target psx_cli psx` succeeds and `./out/build/x64-windows/bin/psx_test.exe` (SIO cases) exits 0
 
 ## 10. Integration verification
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base.h"
+#include "bit_field.h"
 
 // SIO1 serial port. ps1_docs/sio/serialinterfacessio.md, ps1_docs/system/iomap.md
 //
@@ -27,17 +28,19 @@ enum : u32 {
     SIO1_SR_IRQ = 1u << 9,
 };
 
-enum : u32 {
-    SIO1_CR_TXEN = 1u << 0,
-    SIO1_CR_RXEN = 1u << 2,
-    SIO1_CR_ERRRST = 1u << 4,
-    SIO1_CR_INTRST = 1u << 6,
-    SIO1_CR_TXIEN = 1u << 10,
+// SIO1 control register (CR). ps1_docs/sio/serialinterfacessio.md
+union Sio1ControlBits {
+    u16 value;
+    BitField<0, 1, u16> tx_enable;
+    BitField<2, 1, u16> rx_enable;
+    BitField<4, 1, u16> error_reset;
+    BitField<6, 1, u16> intr_reset;
+    BitField<10, 1, u16> tx_irq_enable;
 };
 
 struct Sio1 {
     u16 mode;
-    u16 control;
+    Sio1ControlBits control;
     u16 baud;
     u16 internal;
 
