@@ -3,6 +3,7 @@
 #include "base.h"
 #include "bit_field.h"
 #include "disc.h"
+#include "ring_buffer.h"
 
 // CD-ROM decoder host interface. The CPU only reaches the decoder's four
 // banked registers; commands, responses, and sector delivery are modeled
@@ -19,6 +20,9 @@ enum : u32 {
     // 18 portions x 4 blocks x 2 nibbles x 28 samples is the mono maximum;
     // the stereo buffer is half that.
     CDROM_XA_FRAME_CAPACITY = 4032,
+    // Raw XA sectors waiting to decode. Delivery queues them so consumption
+    // pacing (host-clock bursts) cannot overwrite the sector being played.
+    CDROM_XA_QUEUE_SECTORS = 4,
     CDROM_SECTOR_CYCLES = 451584, // 33.8688 MHz / 75 sectors per second
     CDROM_SEEK_CYCLES = 30000,
     CDROM_PROMOTE_CYCLES = 2000,
@@ -194,6 +198,10 @@ struct Cdrom {
     u32 xa_phase;
     u32 xa_step;
     bool xa_active;
+    // Raw XA sectors waiting to decode, oldest first. Queued at delivery and
+    // decoded on consumption so burst pacing cannot lose or repeat audio at
+    // sector boundaries.
+    RingBuffer<DiscSector, CDROM_XA_QUEUE_SECTORS> xa_queue;
 };
 
 void cdrom_init(Cdrom* cdrom, Disc const* disc, ConsoleRegion region);

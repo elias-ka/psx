@@ -261,6 +261,21 @@ static void cdrom_deliver_response(Cdrom* cdrom) {
     }
 }
 
+// XA sectors are queued raw at delivery and decoded on consumption, so the
+// pacing of SPU frame generation (guest-cycle or host-clock bursts) cannot
+// overwrite the sector being played. ps1_docs/cdr/cdromformat.md, interleave.
+static void cdrom_xa_clear(Cdrom* cdrom) {
+    ring_clear(&cdrom->xa_queue);
+    cdrom->xa_frames = 0;
+    cdrom->xa_phase = 0;
+    cdrom->xa_active = false;
+}
+
+static void cdrom_xa_enqueue(Cdrom* cdrom, DiscSector const* sector) {
+    ring_push_drop_oldest(&cdrom->xa_queue, sector);
+    cdrom->xa_active = true;
+}
+
 static void cdrom_reset_decoder(Cdrom* cdrom) {
     // CHPRST resets the decoder chip only: the HC05, the spinning motor, the
     // head position, and the active read/play phase all survive. Only the
@@ -275,7 +290,7 @@ static void cdrom_reset_decoder(Cdrom* cdrom) {
     cdrom->atv[2] = 0x80;
     cdrom->atv[3] = 0;
     cdrom->cdda_muted = false;
-    cdrom->xa_active = false;
+    cdrom_xa_clear(cdrom);
     cdrom->data_len = 0;
     cdrom->data_pos = 0;
     cdrom->data_pending = false;
@@ -489,7 +504,7 @@ static void cdrom_seek_complete(Cdrom* cdrom) {
         cdrom->playing = true;
         cdrom->cdda_frame = 0;
         cdrom->sector_timer = 0;
-        cdrom->xa_active = false;
+        cdrom_xa_clear(cdrom);
         cdrom->stat_seeking = 0;
         cdrom->stat_reading = 0;
         cdrom->stat_playing = 1;
@@ -504,11 +519,12 @@ static void cdrom_seek_complete(Cdrom* cdrom) {
         cdrom->reading = true;
         cdrom->sector_timer =
             cdrom->mode_double_speed ? CDROM_SECTOR_CYCLES / 2 : CDROM_SECTOR_CYCLES;
-        cdrom->xa_active = false;
+        cdrom_xa_clear(cdrom);
         cdrom->stat_reading = 1;
         return;
     }
 
+    cdrom_xa_clear(cdrom);
     u8 stat = cdrom->stat;
     cdrom_push_response(cdrom, CDROM_CAUSE_COMPLETE, &stat, 1);
 }
@@ -782,7 +798,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->reading = false;
         cdrom->playing = false;
         cdrom->read_after_seek = false;
-        cdrom->xa_active = false;
+        cdrom_xa_clear(cdrom);
         cdrom->sector_timer = 0;
         cdrom->stat_reading = 0;
         cdrom->stat_playing = 0;
@@ -801,7 +817,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->read_after_seek = false;
         cdrom->play_after_seek = false;
         cdrom->setloc_pending = false;
-        cdrom->xa_active = false;
+        cdrom_xa_clear(cdrom);
         cdrom->position_valid = false;
         cdrom->motor_on = false;
         cdrom->sector_timer = 0;
@@ -830,7 +846,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->play_after_seek = false;
         cdrom->setloc_pending = false;
         cdrom->position_valid = false;
-        cdrom->xa_active = false;
+        cdrom_xa_clear(cdrom);
         cdrom->sector_timer = 0;
         cdrom->stat = 0;
         cdrom->position_lba = 0;
@@ -848,6 +864,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->read_after_seek = false;
         cdrom->play_after_seek = false;
         cdrom->setloc_pending = false;
+        cdrom_xa_clear(cdrom);
         cdrom->sector_timer = 0;
         cdrom->stat_reading = 0;
         cdrom->stat_playing = 0;
@@ -929,7 +946,7 @@ static void cdrom_execute(Cdrom* cdrom, u8 command, u8 const* params, u8 count) 
         cdrom->position_valid = false;
         cdrom->motor_on = true;
         cdrom->mode = 0x20;
-        cdrom->xa_active = false;
+        cdrom_xa_clear(cdrom);
         cdrom->stat_reading = 0;
         cdrom->stat_playing = 0;
         cdrom->stat_seeking = 0;
@@ -1066,7 +1083,7 @@ union XaCodingBits {
 };
 
 static void cdrom_xa_decode(Cdrom* cdrom, DiscSector const* sector) {
-    cdrom->xa_active = false;
+    cdrom->xa_frames = 0;
     cdrom->xa_phase = 0;
 
     XaCodingBits coding;
@@ -1101,13 +1118,27 @@ static void cdrom_xa_decode(Cdrom* cdrom, DiscSector const* sector) {
     if (count == 0 || count > CDROM_XA_FRAME_CAPACITY) {
         return;
     }
+    // Advance input samples per 44.1 kHz output frame: 37800/18900 Hz input
+    // resampled to 44100 Hz. Rounded so a sector ends exactly on its frame
+    // count (2016 samples -> 2352 frames) instead of drifting one frame long.
+    // ps1_docs/cdr/cdromformat.md, Codinginfo.
     u32 const rate = half_rate ? 18900u : 37800u;
-    cdrom->xa_step = (u32)(((u64)44100u << 16) / rate);
+    cdrom->xa_step = (u32)((((u64)rate << 16) + 44100u / 2u) / 44100u);
     cdrom->xa_frames = count;
     cdrom->xa_active = true;
 }
 
 static void cdrom_xa_frame(Cdrom* cdrom, s16* left, s16* right) {
+    // Decode the next queued sector only once the current one is exhausted,
+    // looping past sectors that decode to no frames (e.g. 8-bit XA).
+    while ((cdrom->xa_phase >> 16) >= cdrom->xa_frames) {
+        DiscSector const* queued = ring_pop_oldest(&cdrom->xa_queue);
+        if (queued == nullptr) {
+            break;
+        }
+        cdrom_xa_decode(cdrom, queued);
+    }
+
     u32 const index = cdrom->xa_phase >> 16;
     if (index >= cdrom->xa_frames) {
         cdrom->xa_active = false;
@@ -1128,7 +1159,7 @@ static void cdrom_xa_frame(Cdrom* cdrom, s16* left, s16* right) {
         *right = cdda_clamp(out_r >> 7);
     }
     cdrom->xa_phase += cdrom->xa_step;
-    if ((cdrom->xa_phase >> 16) >= cdrom->xa_frames) {
+    if ((cdrom->xa_phase >> 16) >= cdrom->xa_frames && ring_empty(&cdrom->xa_queue)) {
         cdrom->xa_active = false;
     }
 }
@@ -1168,9 +1199,11 @@ static void cdrom_deliver_sector(Cdrom* cdrom) {
 
     if (realtime_audio && xa_enabled) {
         if (filter_match) {
-            // Real-time XA is decoded into the CD audio path and produces no
-            // data-ready cause. ps1_docs/cdr/cdromdrive.md
-            cdrom_xa_decode(cdrom, &sector);
+            // Real-time XA is queued for the CD audio path and produces no
+            // data-ready cause; it decodes on consumption so burst-paced
+            // frame generation cannot lose the tail of the playing sector.
+            // ps1_docs/cdr/cdromdrive.md
+            cdrom_xa_enqueue(cdrom, &sector);
             cdrom->last_data_lba = cdrom->position_lba;
             cdrom->position_lba++;
             if (cdrom->trace) {

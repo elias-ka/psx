@@ -4583,6 +4583,198 @@ static void test_cdrom_xa_decode() {
     arena_destroy(arena);
 }
 
+// Builds a machine reading a disc of stereo 37.8 kHz XA sectors (filter 0,
+// header shift/filter 0) whose every data nibble is `nibbles[i]`, so sector i
+// decodes to the constant sample nibbles[i] << 12. XA mode is on and a ReadN
+// is running from LBA 0; sectors arrive one per CDROM_SECTOR_CYCLES step.
+static Machine* xa_queue_machine(Arena* arena, u8 const* nibbles, u32 sector_count) {
+    u8* data = push_array(arena, u8, (iz)sector_count * DISC_SECTOR_SIZE);
+    mem_zero(data, (iz)sector_count * DISC_SECTOR_SIZE);
+    for (u32 s = 0; s < sector_count; s++) {
+        u8* raw = data + (iz)s * DISC_SECTOR_SIZE;
+        raw[12] = 0;
+        raw[13] = 2;
+        raw[14] = (u8)s; // BCD frame, sectors stay below 10 here
+        raw[15] = 2;
+        raw[16] = 1;
+        raw[17] = 1;
+        raw[18] = 0x64; // audio + real-time + form 2
+        raw[19] = 0x01; // stereo, 37.8 kHz, 4-bit
+        raw[20] = raw[16];
+        raw[21] = raw[17];
+        raw[22] = raw[18];
+        raw[23] = raw[19];
+        u8 const nibble = (u8)(nibbles[s] | (nibbles[s] << 4));
+        for (u32 portion = 0; portion < 18; portion++) {
+            u8* p = raw + 24 + (iz)portion * 128;
+            for (u32 i = 16; i < 128; i++) {
+                p[i] = nibble;
+            }
+        }
+    }
+
+    Disc* disc = push_struct(arena, Disc);
+    disc->present = true;
+    disc->file_count = 1;
+    disc->files[0].map.data = data;
+    disc->files[0].map.size = (iz)sector_count * DISC_SECTOR_SIZE;
+    disc->files[0].sector_size = DISC_SECTOR_SIZE;
+    disc->track_count = 1;
+    disc->tracks[0].number = 1;
+    disc->tracks[0].mode = DiscTrackMode::Mode2;
+    disc->tracks[0].end_lba = sector_count;
+    disc->lead_out_lba = sector_count;
+
+    MachineConfig config{
+        .disc = disc,
+    };
+    Machine* machine = machine_create(arena, config);
+
+    cdrom_send_param(machine, 0x40); // XA-ADPCM on
+    cdrom_send_command(machine, CDROM_CMD_SETMODE);
+    machine_step(machine);
+    cdrom_clear_cause(machine);
+    machine_step(machine);
+
+    cdrom_send_setloc(machine, 0x00, 0x02, 0x00);
+    cdrom_promote(machine);
+    cdrom_clear_cause(machine);
+    cdrom_send_command(machine, CDROM_CMD_READN);
+    machine_step(machine);
+    cdrom_clear_cause(machine);
+    cdrom_step(&machine->cdrom, CDROM_SEEK_CYCLES);
+    return machine;
+}
+
+static s16 xa_consume_frame(Machine* machine) {
+    s16 left = 0;
+    s16 right = 0;
+    cdrom_cdda_frame(&machine->cdrom, &left, &right);
+    check(left == right, "xa frame channels match");
+    return left;
+}
+
+// A full-rate stereo XA sector (2016 samples at 37.8 kHz) resamples to
+// exactly 2352 output frames at 44.1 kHz.
+static u32 const XA_TEST_SECTOR_FRAMES = 2352;
+
+static void test_cdrom_xa_burst_consumption() {
+    u8 const nibbles[4] = {1, 2, 3, 4};
+
+    // Burst: both sectors delivered before any frame is consumed.
+    Arena* arena = arena_create(64 << 20);
+    Machine* burst = xa_queue_machine(arena, nibbles, 4);
+    cdrom_step(&burst->cdrom, CDROM_SECTOR_CYCLES);
+    cdrom_step(&burst->cdrom, CDROM_SECTOR_CYCLES);
+    check(burst->cdrom.xa_queue.count == 2, "two xa sectors queued before consumption");
+
+    u32 mismatches = 0;
+    s16 boundary = 0;
+    for (u32 i = 0; i < 2 * XA_TEST_SECTOR_FRAMES; i++) {
+        s16 frame = xa_consume_frame(burst);
+        if (i == XA_TEST_SECTOR_FRAMES) {
+            boundary = frame;
+        }
+        s16 expected = (s16)((i < XA_TEST_SECTOR_FRAMES ? nibbles[0] : nibbles[1]) << 12);
+        if (frame != expected) {
+            mismatches++;
+        }
+    }
+    check(mismatches == 0, "burst frames are sector 1 then sector 2 with no gap or skip");
+    check(boundary == (s16)(nibbles[1] << 12), "sector boundary lands at frame 2352");
+    arena_destroy(arena);
+
+    // Interleaved: the same sectors consumed at delivery pace agree.
+    Arena* arena2 = arena_create(64 << 20);
+    Machine* paced = xa_queue_machine(arena2, nibbles, 4);
+    mismatches = 0;
+    for (u32 s = 0; s < 2; s++) {
+        cdrom_step(&paced->cdrom, CDROM_SECTOR_CYCLES);
+        for (u32 i = 0; i < XA_TEST_SECTOR_FRAMES; i++) {
+            if (xa_consume_frame(paced) != (s16)(nibbles[s] << 12)) {
+                mismatches++;
+            }
+        }
+    }
+    check(mismatches == 0, "paced consumption matches burst consumption");
+    arena_destroy(arena2);
+}
+
+static void test_cdrom_xa_queue_overflow() {
+    u8 const nibbles[8] = {1, 2, 3, 4, 5, 6, 7, 1};
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = xa_queue_machine(arena, nibbles, 8);
+
+    // Start sector 1 playing, then deliver five more sectors: the queue
+    // (depth 4) drops the oldest queued sector (nibble 2) to fit nibble 6.
+    cdrom_step(&machine->cdrom, CDROM_SECTOR_CYCLES);
+    check(xa_consume_frame(machine) == (s16)(nibbles[0] << 12), "first sector starts playing");
+    for (u32 i = 0; i < 5; i++) {
+        cdrom_step(&machine->cdrom, CDROM_SECTOR_CYCLES);
+    }
+    check(machine->cdrom.xa_queue.count == CDROM_XA_QUEUE_SECTORS, "queue stays at capacity");
+
+    u32 mismatches = 0;
+    u32 consumed = 1; // the frame consumed above to start sector 1
+    while (consumed < XA_TEST_SECTOR_FRAMES) {
+        if (xa_consume_frame(machine) != (s16)(nibbles[0] << 12)) {
+            mismatches++;
+        }
+        consumed++;
+    }
+    check(mismatches == 0, "playing sector is not overwritten when the queue overflows");
+    check(xa_consume_frame(machine) == (s16)(nibbles[2] << 12),
+          "oldest queued sector was dropped, next surviving sector plays");
+
+    arena_destroy(arena);
+}
+
+static void test_cdrom_xa_queue_clear() {
+    u8 const nibbles[4] = {1, 2, 3, 4};
+
+    // Pause discards the queued sector.
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = xa_queue_machine(arena, nibbles, 4);
+    cdrom_step(&machine->cdrom, CDROM_SECTOR_CYCLES);
+    check(machine->cdrom.xa_queue.count == 1, "xa sector queued before pause");
+    cdrom_send_command(machine, CDROM_CMD_PAUSE);
+    cdrom_step(&machine->cdrom, 0);
+    check(!machine->cdrom.xa_active && machine->cdrom.xa_queue.count == 0,
+          "pause clears queued xa audio");
+    bool silent = true;
+    for (u32 i = 0; i < 4; i++) {
+        silent = silent && xa_consume_frame(machine) == 0;
+    }
+    check(silent, "no pre-pause xa frames are supplied after pause");
+    arena_destroy(arena);
+
+    // A plain seek discards queued audio; the next read plays the new sector.
+    Arena* arena2 = arena_create(64 << 20);
+    Machine* seeker = xa_queue_machine(arena2, nibbles, 4);
+    cdrom_step(&seeker->cdrom, CDROM_SECTOR_CYCLES);
+
+    cdrom_send_setloc(seeker, 0x00, 0x02, 0x02);
+    cdrom_promote(seeker);
+    cdrom_clear_cause(seeker);
+    cdrom_send_command(seeker, CDROM_CMD_SEEKL);
+    machine_step(seeker);
+    cdrom_clear_cause(seeker);
+    cdrom_step(&seeker->cdrom, CDROM_SEEK_CYCLES);
+    cdrom_promote(seeker);
+    cdrom_clear_cause(seeker);
+    check(seeker->cdrom.xa_queue.count == 0, "seek completion clears queued xa audio");
+
+    cdrom_send_command(seeker, CDROM_CMD_READN);
+    machine_step(seeker);
+    cdrom_clear_cause(seeker);
+    cdrom_step(&seeker->cdrom, CDROM_SEEK_CYCLES);
+    cdrom_step(&seeker->cdrom, CDROM_SECTOR_CYCLES);
+    check(xa_consume_frame(seeker) == (s16)(nibbles[2] << 12),
+          "post-seek read plays the sector at the seek target");
+
+    arena_destroy(arena2);
+}
+
 static void test_cdda_playback() {
     Arena* arena = arena_create(64 << 20);
     u8 sectors[12 * DISC_SECTOR_SIZE];
@@ -6263,6 +6455,9 @@ int main() {
     test_cdrom_data_window();
     test_cdrom_xa_filter();
     test_cdrom_xa_decode();
+    test_cdrom_xa_burst_consumption();
+    test_cdrom_xa_queue_overflow();
+    test_cdrom_xa_queue_clear();
     test_cdrom_dma();
     test_cdda_playback();
     test_cdrom_play_report();

@@ -2,7 +2,7 @@
 // Regenerate with: python tools/gen_debug_state.py
 
 static constexpr u32 DEBUG_STATE_SCHEMA_VERSION = 1;
-static constexpr u32 DEBUG_STATE_BUILD_TAG = 0xD563C14A;
+static constexpr u32 DEBUG_STATE_BUILD_TAG = 0x76F8A7CE;
 
 
 static DebugFieldDesc const debug_fields_Machine[] = {
@@ -490,6 +490,7 @@ static DebugFieldDesc const debug_fields_Cdrom[] = {
     {"xa_phase", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cdrom, xa_phase), sizeof(((Cdrom *)0)->xa_phase), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"xa_step", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cdrom, xa_step), sizeof(((Cdrom *)0)->xa_step), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"xa_active", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cdrom, xa_active), sizeof(((Cdrom *)0)->xa_active), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"xa_queue", DebugValueType::Enum, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Cdrom, xa_queue), sizeof(((Cdrom *)0)->xa_queue), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
 };
 static DebugStructDesc const debug_struct_Cdrom = {"Cdrom", DebugSubsystem::Cdrom, debug_fields_Cdrom, (u32)countof(debug_fields_Cdrom), sizeof(Cdrom)};
 
