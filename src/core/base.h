@@ -49,9 +49,11 @@ using uz = std::size_t;    // unsigned size
 // These are intentionally simpler than Google's: no streaming and no
 // message expressions. Failure prints file, line, and condition, then aborts.
 
-[[noreturn]] void check_fail(char const* file, int line, char const* expression);
+[[noreturn]] void check_fail(char const* file, int line,
+                             char const* expression);
 
-#define CHECK(condition) ((condition) ? (void)0 : check_fail(__FILE__, __LINE__, #condition))
+#define CHECK(condition)                                                       \
+  ((condition) ? (void)0 : check_fail(__FILE__, __LINE__, #condition))
 
 #if defined(NDEBUG)
 #define DCHECK(condition) ((void)0)
@@ -64,24 +66,24 @@ using uz = std::size_t;    // unsigned size
 // Memory helpers
 
 inline void mem_copy(void* dst, void const* src, iz len) {
-    DCHECK(len >= 0);
-    if (len) {
-        std::memcpy(dst, src, (uz)len);
-    }
+  DCHECK(len >= 0);
+  if (len) {
+    std::memcpy(dst, src, (uz)len);
+  }
 }
 
 inline void mem_move(void* dst, void const* src, iz len) {
-    DCHECK(len >= 0);
-    if (len) {
-        std::memmove(dst, src, (uz)len);
-    }
+  DCHECK(len >= 0);
+  if (len) {
+    std::memmove(dst, src, (uz)len);
+  }
 }
 
 inline void mem_set(void* dst, u8 value, iz len) {
-    DCHECK(len >= 0);
-    if (len) {
-        std::memset(dst, value, (uz)len);
-    }
+  DCHECK(len >= 0);
+  if (len) {
+    std::memset(dst, value, (uz)len);
+  }
 }
 
 inline void mem_zero(void* dst, iz len) { mem_set(dst, 0, len); }
@@ -89,36 +91,36 @@ inline void mem_zero(void* dst, iz len) { mem_set(dst, 0, len); }
 constexpr bool is_pow2(uz x) { return x != 0 && (x & (x - 1)) == 0; }
 
 constexpr iz align_up(iz value, iz align) {
-    DCHECK(value >= 0);
-    DCHECK(align > 0 && is_pow2((uz)align));
-    return (iz)(((uz)value + (uz)align - 1) & ~((uz)align - 1));
+  DCHECK(value >= 0);
+  DCHECK(align > 0 && is_pow2((uz)align));
+  return (iz)(((uz)value + (uz)align - 1) & ~((uz)align - 1));
 }
 
 constexpr iz align_down(iz value, iz align) {
-    DCHECK(value >= 0);
-    DCHECK(align > 0 && is_pow2((uz)align));
-    return (iz)((uz)value & ~((uz)align - 1));
+  DCHECK(value >= 0);
+  DCHECK(align > 0 && is_pow2((uz)align));
+  return (iz)((uz)value & ~((uz)align - 1));
 }
 
 // Round up to any positive alignment, not just powers of two.
 constexpr iz align_up_to(iz value, iz align) {
-    DCHECK(value >= 0);
-    DCHECK(align > 0);
-    iz remainder = value % align;
-    return remainder ? value + (align - remainder) : value;
+  DCHECK(value >= 0);
+  DCHECK(align > 0);
+  iz remainder = value % align;
+  return remainder ? value + (align - remainder) : value;
 }
 
 // Byte-lane mask for a little-endian register access of `width` bytes.
 constexpr u32 width_mask(u32 width) {
-    DCHECK(width == 1 || width == 2 || width == 4);
-    switch (width) {
-    case 1:
-        return 0xFFu;
-    case 2:
-        return 0xFFFFu;
-    default:
-        return 0xFFFFFFFFu;
-    }
+  DCHECK(width == 1 || width == 2 || width == 4);
+  switch (width) {
+  case 1:
+    return 0xFFu;
+  case 2:
+    return 0xFFFFu;
+  default:
+    return 0xFFFFFFFFu;
+  }
 }
 
 // OS layer. Implemented once per platform in win32_base.cpp or
@@ -168,21 +170,21 @@ inline constexpr iz ARENA_DEFAULT_COMMIT = 64 << 10;
 using ArenaCleanupFn = void (*)(void* ctx);
 
 struct ArenaCleanup {
-    ArenaCleanupFn fn;
-    void* ctx;
-    ArenaCleanup* next;
+  ArenaCleanupFn fn;
+  void* ctx;
+  ArenaCleanup* next;
 };
 
 struct Arena {
-    void* map;              // reservation base, for release
-    uz map_cap;             // full reservation size
-    u8* base;               // first allocatable byte (map + ARENA_HEADER_OFFSET)
-    u8* beg;                // next allocation
-    u8* end;                // end of committed space
-    iz cap;                 // reserved payload bytes
-    iz committed;           // committed payload bytes
-    iz grain;               // commit granularity
-    ArenaCleanup* cleanups; // run in reverse registration order by arena_destroy
+  void* map;              // reservation base, for release
+  uz map_cap;             // full reservation size
+  u8* base;               // first allocatable byte (map + ARENA_HEADER_OFFSET)
+  u8* beg;                // next allocation
+  u8* end;                // end of committed space
+  iz cap;                 // reserved payload bytes
+  iz committed;           // committed payload bytes
+  iz grain;               // commit granularity
+  ArenaCleanup* cleanups; // run in reverse registration order by arena_destroy
 };
 
 static_assert(sizeof(Arena) <= (uz)ARENA_HEADER_OFFSET,
@@ -212,43 +214,45 @@ void arena_clear(Arena* a);
 // 117982), so the Linux build falls back to the pre-C++23 idiom below.
 namespace arena_detail {
 
-#if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
+#if defined(__cpp_lib_start_lifetime_as) &&                                    \
+    __cpp_lib_start_lifetime_as >= 202207L
 template <class T>
 inline T* start_array(void* p, iz n) {
-    if (n <= 0) {
-        return (T*)p;
-    }
-    return std::start_lifetime_as_array<T>((T*)p, (uz)n);
+  if (n <= 0) {
+    return (T*)p;
+  }
+  return std::start_lifetime_as_array<T>((T*)p, (uz)n);
 }
 
 template <class T>
 inline T* start_object(void* p) {
-    return std::start_lifetime_as<T>((T*)p);
+  return std::start_lifetime_as<T>((T*)p);
 }
 #else
 // The arenas only hold implicit-lifetime types, and the returned address is
 // unchanged, so this is the pre-P2590 spelling of the same operation.
 template <class T>
 inline T* start_array(void* p, iz) {
-    return (T*)p;
+  return (T*)p;
 }
 
 template <class T>
 inline T* start_object(void* p) {
-    return (T*)p;
+  return (T*)p;
 }
 #endif
 
 } // namespace arena_detail
 
-#define push_array(a, T, n)                                                                        \
-    (::arena_detail::start_array<T>(arena_push_zero((a), (iz)sizeof(T) * (iz)(n), (iz)alignof(T)), \
-                                    (iz)(n)))
-#define push_array_no_zero(a, T, n)                                                                \
-    (::arena_detail::start_array<T>(arena_push((a), (iz)sizeof(T) * (iz)(n), (iz)alignof(T)),      \
-                                    (iz)(n)))
-#define push_struct(a, T)                                                                          \
-    (::arena_detail::start_object<T>(arena_push_zero((a), (iz)sizeof(T), (iz)alignof(T))))
+#define push_array(a, T, n)                                                    \
+  (::arena_detail::start_array<T>(                                             \
+      arena_push_zero((a), (iz)sizeof(T) * (iz)(n), (iz)alignof(T)), (iz)(n)))
+#define push_array_no_zero(a, T, n)                                            \
+  (::arena_detail::start_array<T>(                                             \
+      arena_push((a), (iz)sizeof(T) * (iz)(n), (iz)alignof(T)), (iz)(n)))
+#define push_struct(a, T)                                                      \
+  (::arena_detail::start_object<T>(                                            \
+      arena_push_zero((a), (iz)sizeof(T), (iz)alignof(T))))
 #define push_bytes(a, n) ((u8*)arena_push((a), (iz)(n), 1))
 
 #define countof(a) (iz)(sizeof(a) / sizeof(*(a)))
@@ -256,27 +260,29 @@ inline T* start_object(void* p) {
 // Scratch scopes
 
 struct Scratch {
-    Arena* arena;
-    iz pos;
+  Arena* arena;
+  iz pos;
 };
 
 static inline Scratch scratch_begin(Arena* a) { return {a, arena_pos(a)}; }
 
-static inline void scratch_end(Scratch scratch) { arena_pop_to(scratch.arena, scratch.pos); }
+static inline void scratch_end(Scratch scratch) {
+  arena_pop_to(scratch.arena, scratch.pos);
+}
 
 // RAII wrapper for temporary allocations. Non-copyable and non-movable so
 // it cannot escape the scope it was created in. Guards must unwind LIFO and
 // must not outlive their arena.
 struct ScratchGuard {
-    Scratch scratch;
+  Scratch scratch;
 
-    explicit ScratchGuard(Arena* a) : scratch{scratch_begin(a)} {}
-    ~ScratchGuard() { scratch_end(scratch); }
+  explicit ScratchGuard(Arena* a) : scratch{scratch_begin(a)} {}
+  ~ScratchGuard() { scratch_end(scratch); }
 
-    ScratchGuard(ScratchGuard const&) = delete;
-    ScratchGuard& operator=(ScratchGuard const&) = delete;
-    ScratchGuard(ScratchGuard&&) = delete;
-    ScratchGuard& operator=(ScratchGuard&&) = delete;
+  ScratchGuard(ScratchGuard const&) = delete;
+  ScratchGuard& operator=(ScratchGuard const&) = delete;
+  ScratchGuard(ScratchGuard&&) = delete;
+  ScratchGuard& operator=(ScratchGuard&&) = delete;
 };
 
 // Scope-exit cleanup for non-arena resources (files, OS handles, SDL objects).
@@ -289,14 +295,14 @@ namespace defer_detail {
 
 template <class F>
 struct ScopedDefer {
-    explicit ScopedDefer(F callable) : fn{callable} {}
-    ScopedDefer(ScopedDefer const&) = delete;
-    ScopedDefer& operator=(ScopedDefer const&) = delete;
-    ScopedDefer(ScopedDefer&&) = delete;
-    ScopedDefer& operator=(ScopedDefer&&) = delete;
-    ~ScopedDefer() { fn(); }
+  explicit ScopedDefer(F callable) : fn{callable} {}
+  ScopedDefer(ScopedDefer const&) = delete;
+  ScopedDefer& operator=(ScopedDefer const&) = delete;
+  ScopedDefer(ScopedDefer&&) = delete;
+  ScopedDefer& operator=(ScopedDefer&&) = delete;
+  ~ScopedDefer() { fn(); }
 
-    F fn;
+  F fn;
 };
 
 } // namespace defer_detail
@@ -304,10 +310,11 @@ struct ScopedDefer {
 #define PSX_DEFER_CAT_(a, b) a##b
 #define PSX_DEFER_CAT(a, b) PSX_DEFER_CAT_(a, b)
 
-#define DEFER(...)                                                                                 \
-    [[maybe_unused]] const auto PSX_DEFER_CAT(defer_, __LINE__) = ::defer_detail::ScopedDefer {    \
-        [&]() __VA_ARGS__                                                                          \
-    }
+#define DEFER(...)                                                             \
+  [[maybe_unused]] const auto PSX_DEFER_CAT(defer_, __LINE__) =                \
+      ::defer_detail::ScopedDefer {                                            \
+    [&]() __VA_ARGS__                                                          \
+  }
 
 // Strings
 //
@@ -315,57 +322,60 @@ struct ScopedDefer {
 // Use str_clone/str_concat when the bytes need to live in an arena.
 
 struct Str {
-    char const* data = nullptr;
-    iz len = 0;
+  char const* data = nullptr;
+  iz len = 0;
 
-    constexpr Str() = default;
-    constexpr Str(char const* data, iz len) : data{data}, len{len} {}
+  constexpr Str() = default;
+  constexpr Str(char const* data, iz len) : data{data}, len{len} {}
 
-    template <iz N>
-    constexpr Str(char const (&s)[N]) : data{s}, len{N - 1} {}
+  template <iz N>
+  constexpr Str(char const (&s)[N]) : data{s}, len{N - 1} {}
 
-    constexpr char operator[](iz i) const {
-        DCHECK(i >= 0 && i < len);
-        return data[i];
-    }
+  constexpr char operator[](iz i) const {
+    DCHECK(i >= 0 && i < len);
+    return data[i];
+  }
 
-    bool operator==(Str s) const {
-        return len == s.len && (len == 0 || std::memcmp(data, s.data, (uz)len) == 0);
-    }
+  bool operator==(Str s) const {
+    return len == s.len &&
+           (len == 0 || std::memcmp(data, s.data, (uz)len) == 0);
+  }
 
-    bool operator!=(Str s) const { return !(*this == s); }
+  bool operator!=(Str s) const { return !(*this == s); }
 
-    constexpr std::string_view view() const { return {data ? data : "", (uz)len}; }
+  constexpr std::string_view view() const {
+    return {data ? data : "", (uz)len};
+  }
 
-    operator std::string_view() const { return view(); }
+  operator std::string_view() const { return view(); }
 };
 
 struct Cut {
-    Str head;
-    Str tail;
-    bool ok;
+  Str head;
+  Str tail;
+  bool ok;
 };
 
 inline Str str_from_cstr(char const* s) {
-    if (!s) {
-        return {};
-    }
-    return {s, (iz)std::strlen(s)};
+  if (!s) {
+    return {};
+  }
+  return {s, (iz)std::strlen(s)};
 }
 
 constexpr Str str_take_head(Str s, iz n) {
-    DCHECK(n >= 0 && n <= s.len);
-    s.len = n;
-    return s;
+  DCHECK(n >= 0 && n <= s.len);
+  s.len = n;
+  return s;
 }
 
 constexpr Str str_cut_head(Str s, iz n) {
-    DCHECK(n >= 0 && n <= s.len);
-    if (n) {
-        s.data += n;
-        s.len -= n;
-    }
-    return s;
+  DCHECK(n >= 0 && n <= s.len);
+  if (n) {
+    s.data += n;
+    s.len -= n;
+  }
+  return s;
 }
 
 constexpr Str str_take_tail(Str s, iz n) { return str_cut_head(s, s.len - n); }
@@ -375,148 +385,150 @@ constexpr Str str_cut_tail(Str s, iz n) { return str_take_head(s, s.len - n); }
 constexpr bool str_is_empty(Str s) { return s.len == 0; }
 
 inline s32 str_compare(Str a, Str b) {
-    iz len = a.len < b.len ? a.len : b.len;
-    if (len) {
-        int result = std::memcmp(a.data, b.data, (uz)len);
-        if (result) {
-            return (s32)result;
-        }
+  iz len = a.len < b.len ? a.len : b.len;
+  if (len) {
+    int result = std::memcmp(a.data, b.data, (uz)len);
+    if (result) {
+      return (s32)result;
     }
-    return a.len < b.len ? -1 : a.len > b.len;
+  }
+  return a.len < b.len ? -1 : a.len > b.len;
 }
 
 constexpr bool str_equal_fold(Str a, Str b) {
-    if (a.len != b.len) {
-        return false;
+  if (a.len != b.len) {
+    return false;
+  }
+  for (iz i = 0; i < a.len; i++) {
+    u8 ca = (u8)a[i];
+    u8 cb = (u8)b[i];
+    if (ca >= 'A' && ca <= 'Z') {
+      ca = (u8)(ca + 32);
     }
-    for (iz i = 0; i < a.len; i++) {
-        u8 ca = (u8)a[i];
-        u8 cb = (u8)b[i];
-        if (ca >= 'A' && ca <= 'Z') {
-            ca = (u8)(ca + 32);
-        }
-        if (cb >= 'A' && cb <= 'Z') {
-            cb = (u8)(cb + 32);
-        }
-        if (ca != cb) {
-            return false;
-        }
+    if (cb >= 'A' && cb <= 'Z') {
+      cb = (u8)(cb + 32);
     }
-    return true;
+    if (ca != cb) {
+      return false;
+    }
+  }
+  return true;
 }
 
 inline bool str_starts_with(Str s, Str prefix) {
-    return s.len >= prefix.len && str_take_head(s, prefix.len) == prefix;
+  return s.len >= prefix.len && str_take_head(s, prefix.len) == prefix;
 }
 
 inline bool str_ends_with(Str s, Str suffix) {
-    return s.len >= suffix.len && str_take_tail(s, suffix.len) == suffix;
+  return s.len >= suffix.len && str_take_tail(s, suffix.len) == suffix;
 }
 
 inline iz str_find(Str s, Str needle) {
-    if (!needle.len) {
-        return 0;
-    }
-    if (needle.len > s.len) {
-        return -1;
-    }
-    iz last = s.len - needle.len;
-    for (iz i = 0; i <= last; i++) {
-        if (s.data[i] == needle.data[0] && !std::memcmp(s.data + i, needle.data, (uz)needle.len)) {
-            return i;
-        }
-    }
+  if (!needle.len) {
+    return 0;
+  }
+  if (needle.len > s.len) {
     return -1;
+  }
+  iz last = s.len - needle.len;
+  for (iz i = 0; i <= last; i++) {
+    if (s.data[i] == needle.data[0] &&
+        !std::memcmp(s.data + i, needle.data, (uz)needle.len)) {
+      return i;
+    }
+  }
+  return -1;
 }
 
 inline bool str_contains(Str s, Str needle) { return str_find(s, needle) >= 0; }
 
 constexpr Cut str_cut(Str s, u8 c) {
-    iz i = 0;
-    for (; i < s.len && (u8)s[i] != c; i++) {
-    }
-    Cut r = {};
-    r.ok = i < s.len;
-    r.head = str_take_head(s, i);
-    r.tail = str_cut_head(s, i + (r.ok ? 1 : 0));
-    return r;
+  iz i = 0;
+  for (; i < s.len && (u8)s[i] != c; i++) {
+  }
+  Cut r = {};
+  r.ok = i < s.len;
+  r.head = str_take_head(s, i);
+  r.tail = str_cut_head(s, i + (r.ok ? 1 : 0));
+  return r;
 }
 
 constexpr bool str_is_space(u8 c) {
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' ||
+         c == '\v';
 }
 
 constexpr Str str_trim_left(Str s) {
-    for (; s.len && str_is_space((u8)s.data[0]); s.data++, s.len--) {
-    }
-    return s;
+  for (; s.len && str_is_space((u8)s.data[0]); s.data++, s.len--) {
+  }
+  return s;
 }
 
 constexpr Str str_trim_right(Str s) {
-    for (; s.len && str_is_space((u8)s.data[s.len - 1]); s.len--) {
-    }
-    return s;
+  for (; s.len && str_is_space((u8)s.data[s.len - 1]); s.len--) {
+  }
+  return s;
 }
 
 constexpr Str str_trim(Str s) { return str_trim_left(str_trim_right(s)); }
 
 inline Str str_clone(Arena* a, Str s) {
-    if (!s.len) {
-        return {};
-    }
-    char* data = (char*)push_bytes(a, s.len);
-    mem_copy(data, s.data, s.len);
-    return {data, s.len};
+  if (!s.len) {
+    return {};
+  }
+  char* data = (char*)push_bytes(a, s.len);
+  mem_copy(data, s.data, s.len);
+  return {data, s.len};
 }
 
 inline Str str_concat(Arena* a, Str head, Str tail) {
-    iz len = head.len + tail.len;
-    if (!len) {
-        return {};
-    }
-    char* data = (char*)push_bytes(a, len);
-    mem_copy(data, head.data, head.len);
-    mem_copy(data + head.len, tail.data, tail.len);
-    return {data, len};
+  iz len = head.len + tail.len;
+  if (!len) {
+    return {};
+  }
+  char* data = (char*)push_bytes(a, len);
+  mem_copy(data, head.data, head.len);
+  mem_copy(data + head.len, tail.data, tail.len);
+  return {data, len};
 }
 
 inline Str str_join(Arena* a, Str dir, Str name) {
-    if (!name.len) {
-        return dir;
-    }
-    if (!dir.len || dir == ".") {
-        return name;
-    }
-    Str with_slash = str_concat(a, dir, "/");
-    return str_concat(a, with_slash, name);
+  if (!name.len) {
+    return dir;
+  }
+  if (!dir.len || dir == ".") {
+    return name;
+  }
+  Str with_slash = str_concat(a, dir, "/");
+  return str_concat(a, with_slash, name);
 }
 
 // File stem: the last path component without its final extension.
 constexpr Str path_stem(Str path) {
-    if (path.len <= 0) {
-        return {};
+  if (path.len <= 0) {
+    return {};
+  }
+  iz start = 0;
+  for (iz i = 0; i < path.len; i++) {
+    if (path.data[i] == '/' || path.data[i] == '\\') {
+      start = i + 1;
     }
-    iz start = 0;
-    for (iz i = 0; i < path.len; i++) {
-        if (path.data[i] == '/' || path.data[i] == '\\') {
-            start = i + 1;
-        }
+  }
+  Str name = str_cut_head(path, start);
+  iz dot = -1;
+  for (iz i = 0; i < name.len; i++) {
+    if (name.data[i] == '.') {
+      dot = i;
     }
-    Str name = str_cut_head(path, start);
-    iz dot = -1;
-    for (iz i = 0; i < name.len; i++) {
-        if (name.data[i] == '.') {
-            dot = i;
-        }
-    }
-    return dot >= 0 ? str_take_head(name, dot) : name;
+  }
+  return dot >= 0 ? str_take_head(name, dot) : name;
 }
 
 inline char* str_to_cstr(Arena* a, Str s) {
-    char* cstr = (char*)arena_push(a, s.len + 1, 1);
-    mem_copy(cstr, s.data, s.len);
-    cstr[s.len] = 0;
-    return cstr;
+  char* cstr = (char*)arena_push(a, s.len + 1, 1);
+  mem_copy(cstr, s.data, s.len);
+  cstr[s.len] = 0;
+  return cstr;
 }
 
 // File helpers. Cold paths: they allocate from the provided arena and use
@@ -540,10 +552,10 @@ inline char* str_to_cstr(Arena* a, Str s) {
 // Read-only file mapping for large media such as disc images. The mapping is
 // not arena memory and must be released with file_unmap.
 struct FileMap {
-    void* mapping = nullptr;
-    void* file = nullptr;
-    u8 const* data = nullptr;
-    uz size = 0;
+  void* mapping = nullptr;
+  void* file = nullptr;
+  u8 const* data = nullptr;
+  uz size = 0;
 };
 
 [[nodiscard]] bool file_map(Str path, FileMap* out);

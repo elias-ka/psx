@@ -15,34 +15,34 @@ inline constexpr iz HARNESS_MANIFEST_ENTRIES = 64;
 inline constexpr Str HARNESS_DEFAULT_MARKER = "Done.";
 
 struct TestEntry {
-    Str name;
-    Str exe_path;
-    Str log_path;
-    Str completion_marker;
+  Str name;
+  Str exe_path;
+  Str log_path;
+  Str completion_marker;
 };
 
 struct TestManifest {
-    TestEntry entries[HARNESS_MANIFEST_ENTRIES];
-    iz count;
+  TestEntry entries[HARNESS_MANIFEST_ENTRIES];
+  iz count;
 };
 
 struct TestResult {
-    bool passed;
-    bool load_error;
-    bool boot_error;
-    bool timeout;
-    bool output_mismatch;
+  bool passed;
+  bool load_error;
+  bool boot_error;
+  bool timeout;
+  bool output_mismatch;
 };
 
 struct TestHarness {
-    Arena* arena;
-    Machine* machine;
-    Tty tty{};
-    u32 cycle_budget;
+  Arena* arena;
+  Machine* machine;
+  Tty tty{};
+  u32 cycle_budget;
 
-    // Completion scan position, advanced by tty_contains_from so polling does
-    // not rescan captured output.
-    iz completion_cursor{};
+  // Completion scan position, advanced by tty_contains_from so polling does
+  // not rescan captured output.
+  iz completion_cursor{};
 };
 
 [[nodiscard]] bool manifest_load(TestManifest* manifest, Str manifest_data);
@@ -52,4 +52,5 @@ Str path_dir(Str path);
 
 bool harness_boot_bios(TestHarness* harness);
 bool harness_check_output(Tty* tty, Str expected, Str* mismatch);
-[[nodiscard]] TestResult harness_run_test(TestHarness* harness, TestEntry const* entry);
+[[nodiscard]] TestResult harness_run_test(TestHarness* harness,
+                                          TestEntry const* entry);

@@ -6,24 +6,25 @@
 // ps1_docs/sio/controllersandmemorycards/memory-card-data-format.md
 inline constexpr u32 MEMORY_CARD_SECTOR_SIZE = 0x80;
 inline constexpr u32 MEMORY_CARD_SECTORS = 0x400;
-inline constexpr u32 MEMORY_CARD_SIZE = MEMORY_CARD_SECTOR_SIZE * MEMORY_CARD_SECTORS;
+inline constexpr u32 MEMORY_CARD_SIZE =
+    MEMORY_CARD_SECTOR_SIZE * MEMORY_CARD_SECTORS;
 
 // Address byte for a memory card on a controller port.
 // ps1_docs/sio/controllersandmemorycards/controller-and-memory-card-overview.md
 inline constexpr u8 MEMORY_CARD_ADDRESS = 0x81;
 
 struct MemoryCard {
-    u8* data;   // MEMORY_CARD_SIZE bytes owned by the machine's arena
-    u8 flag;    // directory state reported by every command
-    u8 command; // 'R', 'W', or 'S'
-    u8 phase;
-    u16 address; // sector number
-    u16 index;   // byte within the sector or ID reply index
-    u8 checksum;
-    u8 end; // write result byte: 47h, 4Eh, or FFh
-    u8 buffer[MEMORY_CARD_SECTOR_SIZE];
-    u8 tx;    // byte driven during the next transfer
-    bool ack; // device requests another byte after the current one
+  u8* data;   // MEMORY_CARD_SIZE bytes owned by the machine's arena
+  u8 flag;    // directory state reported by every command
+  u8 command; // 'R', 'W', or 'S'
+  u8 phase;
+  u16 address; // sector number
+  u16 index;   // byte within the sector or ID reply index
+  u8 checksum;
+  u8 end; // write result byte: 47h, 4Eh, or FFh
+  u8 buffer[MEMORY_CARD_SECTOR_SIZE];
+  u8 tx;    // byte driven during the next transfer
+  bool ack; // device requests another byte after the current one
 };
 
 // Writes the canonical empty-card directory: header, 15 free frames,

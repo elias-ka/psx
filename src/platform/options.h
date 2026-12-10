@@ -8,52 +8,57 @@
 // Parsed command-line options shared by the headless CLI and the windowed
 // application. Callers choose which frontend's option set is accepted.
 struct Options {
-    Str bios;
-    Str exe;
-    Str cd;
-    Str card0;
-    Str card1;
-    ConsoleRegion region = ConsoleRegion::America;
-    bool region_set = false;
-    u32 scale = 2; // 2 = base image x2; 0 = largest whole multiple that fits the desktop
-    bool scale_set = false; // --scale was given: sizes this run's window, overriding saved geometry
-    // Saved windowed geometry from psx.ini. Only meaningful when window_geometry_set.
-    s32 window_x = 0;
-    s32 window_y = 0;
-    u32 window_width = 0;
-    u32 window_height = 0;
-    bool window_geometry_set = false;
-    bool no_audio = false;
-    bool audio_stats = false;
-    // Window-title frame readout: fields/s, per-frame time, audio cushion.
-    bool stats = false;
-    bool precise = false;
-    bool no_cache = false;
-    bool paranoid = false;
-    JitMode jit = JitMode::Auto;
-    FastmemMode fastmem = FastmemMode::Auto;
-    // Window presentation choices that live only in the application.
-    bool fullscreen = false;
-    bool vsync = true; // present waits for the display refresh (disable for lowest latency)
-    u32 volume = 100; // percent
-    bool trace_cd = false;
-    Str trace_gpu;
-    Str trace_dev;
-    Str tag_dump;
-    u32 trace_field = 0;
-    Str debug_server;
-    bool debug_json = false;
-    bool debug_wait = false;
-    bool break_at_entry = false;
+  Str bios;
+  Str exe;
+  Str cd;
+  Str card0;
+  Str card1;
+  ConsoleRegion region = ConsoleRegion::America;
+  bool region_set = false;
+  u32 scale =
+      2; // 2 = base image x2; 0 = largest whole multiple that fits the desktop
+  bool scale_set = false; // --scale was given: sizes this run's window,
+                          // overriding saved geometry
+  // Saved windowed geometry from psx.ini. Only meaningful when
+  // window_geometry_set.
+  s32 window_x = 0;
+  s32 window_y = 0;
+  u32 window_width = 0;
+  u32 window_height = 0;
+  bool window_geometry_set = false;
+  bool no_audio = false;
+  bool audio_stats = false;
+  // Window-title frame readout: fields/s, per-frame time, audio cushion.
+  bool stats = false;
+  bool precise = false;
+  bool no_cache = false;
+  bool paranoid = false;
+  JitMode jit = JitMode::Auto;
+  FastmemMode fastmem = FastmemMode::Auto;
+  // Window presentation choices that live only in the application.
+  bool fullscreen = false;
+  bool vsync = true; // present waits for the display refresh (disable for
+                     // lowest latency)
+  u32 volume = 100;  // percent
+  bool trace_cd = false;
+  Str trace_gpu;
+  Str trace_dev;
+  Str tag_dump;
+  u32 trace_field = 0;
+  Str debug_server;
+  bool debug_json = false;
+  bool debug_wait = false;
+  bool break_at_entry = false;
 };
 
 enum class FrontendKind {
-    Cli,
-    App,
+  Cli,
+  App,
 };
 
 // Returns 1 when help was printed, -1 on error, and 0 to continue.
-int options_parse(int argc, char** argv, FrontendKind frontend, Options* options);
+int options_parse(int argc, char** argv, FrontendKind frontend,
+                  Options* options);
 
 // True when the command line asks for the version. Frontends check this before
 // reading the settings file so `--version` has no side effects.

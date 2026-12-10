@@ -7,13 +7,14 @@ struct DebugState;
 struct DebugServer;
 
 struct DebugServerConfig {
-    Str address; // "[host:]port", empty means 127.0.0.1:1234
-    bool wait = false;
-    bool break_at_entry = false;
-    bool json = false;
+  Str address; // "[host:]port", empty means 127.0.0.1:1234
+  bool wait = false;
+  bool break_at_entry = false;
+  bool json = false;
 };
 
-DebugServer* debug_server_create(Arena* arena, Machine* machine, DebugServerConfig const& config);
+DebugServer* debug_server_create(Arena* arena, Machine* machine,
+                                 DebugServerConfig const& config);
 bool debug_server_start(DebugServer* server);
 void debug_server_destroy(DebugServer* server);
 
@@ -35,7 +36,8 @@ void debug_server_poll_idle(DebugServer* server);
 
 // The same guest write path RSP memory writes use, exposed for tests that
 // verify host-side writes invalidate cached code.
-bool debug_server_write_memory(DebugServer* server, u32 address, u32 len, u8 const* data);
+bool debug_server_write_memory(DebugServer* server, u32 address, u32 len,
+                               u8 const* data);
 
 // Stable register-table accessors used by the RSP target description and by
 // tests that keep the XML and g-packet layouts in sync.

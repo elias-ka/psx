@@ -5,32 +5,32 @@
 #include "gte.h"
 
 enum : u32 {
-    CPU_RESET_PC = 0xBFC00000,
-    CPU_EXCEPTION_VECTOR = 0x80000080,
+  CPU_RESET_PC = 0xBFC00000,
+  CPU_EXCEPTION_VECTOR = 0x80000080,
 };
 
 enum : u32 {
-    EXC_INT = 0,
-    EXC_MOD = 1,
-    EXC_TLBL = 2,
-    EXC_TLBS = 3,
-    EXC_ADEL = 4,
-    EXC_ADES = 5,
-    EXC_IBE = 6,
-    EXC_DBE = 7,
-    EXC_SYS = 8,
-    EXC_BP = 9,
-    EXC_RI = 10,
-    EXC_CPU = 11,
-    EXC_OVF = 12,
+  EXC_INT = 0,
+  EXC_MOD = 1,
+  EXC_TLBL = 2,
+  EXC_TLBS = 3,
+  EXC_ADEL = 4,
+  EXC_ADES = 5,
+  EXC_IBE = 6,
+  EXC_DBE = 7,
+  EXC_SYS = 8,
+  EXC_BP = 9,
+  EXC_RI = 10,
+  EXC_CPU = 11,
+  EXC_OVF = 12,
 };
 
 enum : u32 {
-    COP0_BADVADDR = 8,
-    COP0_SR = 12,
-    COP0_CAUSE = 13,
-    COP0_EPC = 14,
-    COP0_PRID = 15,
+  COP0_BADVADDR = 8,
+  COP0_SR = 12,
+  COP0_CAUSE = 13,
+  COP0_EPC = 14,
+  COP0_PRID = 15,
 };
 
 // Documented processor revision for the PS1 CPU core.
@@ -38,90 +38,91 @@ enum : u32 {
 inline constexpr u32 CPU_PRID_VALUE = 0x00000002;
 
 enum : u32 {
-    SR_IEC = 0x00000001,
-    SR_ISC = 0x00010000,
-    SR_CU0 = 0x10000000,
-    SR_CU1 = 0x20000000,
-    SR_CU2 = 0x40000000,
-    SR_CU3 = 0x80000000,
-    CAUSE_BD = 0x80000000,
-    CAUSE_BT = 0x40000000,
-    CAUSE_IP0 = 0x00000100,
-    CAUSE_IP1 = 0x00000200,
-    CAUSE_IP2 = 0x00000400,
+  SR_IEC = 0x00000001,
+  SR_ISC = 0x00010000,
+  SR_CU0 = 0x10000000,
+  SR_CU1 = 0x20000000,
+  SR_CU2 = 0x40000000,
+  SR_CU3 = 0x80000000,
+  CAUSE_BD = 0x80000000,
+  CAUSE_BT = 0x40000000,
+  CAUSE_IP0 = 0x00000100,
+  CAUSE_IP1 = 0x00000200,
+  CAUSE_IP2 = 0x00000400,
 };
 
 // Decoded operand fields. Shared by the single-step path and the block builder
 // so both decode the instruction word the same way.
 struct InstFields {
-    u32 rs;
-    u32 rt;
-    u32 rd;
-    u32 sa;
-    u32 imm;    // raw 16-bit immediate
-    u32 target; // raw 26-bit jump target
-    u32 funct;  // low 6 bits: SPECIAL function or COP0 function
+  u32 rs;
+  u32 rt;
+  u32 rd;
+  u32 sa;
+  u32 imm;    // raw 16-bit immediate
+  u32 target; // raw 26-bit jump target
+  u32 funct;  // low 6 bits: SPECIAL function or COP0 function
 };
 
 static inline InstFields decode_fields(u32 inst) {
-    return {
-        (inst >> 21) & 31u, (inst >> 16) & 31u, (inst >> 11) & 31u, (inst >> 6) & 31u,
-        inst & 0xFFFFu,     inst & 0x03FFFFFFu, inst & 0x3Fu,
-    };
+  return {
+      (inst >> 21) & 31u, (inst >> 16) & 31u, (inst >> 11) & 31u,
+      (inst >> 6) & 31u,  inst & 0xFFFFu,     inst & 0x03FFFFFFu,
+      inst & 0x3Fu,
+  };
 }
 
 static inline u32 imm_se(InstFields f) { return (u32)(s32)(s16)f.imm; }
 
 struct PendingLoad {
-    u32 reg;
-    u32 value;
-    bool valid;
+  u32 reg;
+  u32 value;
+  bool valid;
 };
 
 struct Cpu {
-    u32 gpr[32];
-    // r16-r31 are writable garbage registers; keeping all 32 in bounds stops
-    // mtc0 from writing into the GTE. ps1_docs/cpu/cpuspecifications.md
-    u32 cop0[32];
-    Gte gte;
+  u32 gpr[32];
+  // r16-r31 are writable garbage registers; keeping all 32 in bounds stops
+  // mtc0 from writing into the GTE. ps1_docs/cpu/cpuspecifications.md
+  u32 cop0[32];
+  Gte gte;
 
-    u32 hi;
-    u32 lo;
-    u32 pc;
-    u32 next_pc;
-    u32 current_pc;
-    u32 cycles;
-    u64 cycles_total;
-    u64 muldiv_ready;
+  u32 hi;
+  u32 lo;
+  u32 pc;
+  u32 next_pc;
+  u32 current_pc;
+  u32 cycles;
+  u64 cycles_total;
+  u64 muldiv_ready;
 
-    // Registers written by the instruction being executed. A pending load to a
-    // written register is discarded instead of committed at end of step.
-    u32 written_mask;
+  // Registers written by the instruction being executed. A pending load to a
+  // written register is discarded instead of committed at end of step.
+  u32 written_mask;
 
-    bool in_delay_slot;
-    bool delay_next;
-    bool exception_taken;
-    // Whether the branch whose delay slot is executing was taken, for
-    // CAUSE.BT when an exception lands in that slot.
-    bool branch_taken;
-    // Isolated-mode i-cache storage. Only the locations that COP0 SR.IsC
-    // accesses can reach are modeled; refill and line-valid timing are not.
-    // ps1_docs/system/memorycontrol.md ("FFFE0130h - BCC").
-    u32 icache_code[1024];
-    u32 icache_tag[256];
-    PendingLoad pending_load;
-    PendingLoad previous_load;
+  bool in_delay_slot;
+  bool delay_next;
+  bool exception_taken;
+  // Whether the branch whose delay slot is executing was taken, for
+  // CAUSE.BT when an exception lands in that slot.
+  bool branch_taken;
+  // Isolated-mode i-cache storage. Only the locations that COP0 SR.IsC
+  // accesses can reach are modeled; refill and line-valid timing are not.
+  // ps1_docs/system/memorycontrol.md ("FFFE0130h - BCC").
+  u32 icache_code[1024];
+  u32 icache_tag[256];
+  PendingLoad pending_load;
+  PendingLoad previous_load;
 };
 
 void cpu_reset(Cpu* cpu);
 u32 cpu_step(Cpu* cpu, Bus* bus);
 
 struct CpuWatch {
-    u32 const* pc;
-    iz count;
-    // Set by the caller after it has observed the current watch PC. The next
-    // run then executes that instruction instead of returning again.
-    bool* ack;
+  u32 const* pc;
+  iz count;
+  // Set by the caller after it has observed the current watch PC. The next
+  // run then executes that instruction instead of returning again.
+  bool* ack;
 };
 
 struct CodeCache;
@@ -129,14 +130,15 @@ struct CachedBlock;
 struct CachedOp;
 
 enum class CpuRunStop : u8 {
-    Budget,
-    WatchPc,
-    Immediate,
+  Budget,
+  WatchPc,
+  Immediate,
 };
 
 // Runs the CPU until `deadline` (an absolute `cycles_total` value), returning
 // early before an observation PC or after a device-register store.
-CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline, CpuWatch watch);
+CpuRunStop cpu_run_until(Cpu* cpu, Bus* bus, CodeCache* cache, u64 deadline,
+                         CpuWatch watch);
 
 // Executes one pre-decoded block and reports its consumed cycles. Exposed for
 // the differential test; the scheduled path calls it internally.

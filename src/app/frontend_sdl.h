@@ -12,11 +12,11 @@ struct Gpu;
 // A saved windowed placement, in SDL window coordinates. `has_geometry` is
 // false when no placement was saved; x/y are only meaningful with it.
 struct FrontendWindowPlacement {
-    bool has_geometry = false;
-    s32 x = 0;
-    s32 y = 0;
-    u32 width = 0;
-    u32 height = 0;
+  bool has_geometry = false;
+  s32 x = 0;
+  s32 y = 0;
+  u32 width = 0;
+  u32 height = 0;
 };
 
 // Creates the window and streaming texture. Prints the SDL error and returns
@@ -30,7 +30,8 @@ struct FrontendWindowPlacement {
 // audio destination once the window exists. Everything the frontend owns is
 // allocated from `arena`, which must outlive the frontend value.
 Frontend* frontend_create(Arena* arena, u32 scale, bool scale_requested,
-                          FrontendWindowPlacement const* saved, Str title, SpuAudioSink* sink);
+                          FrontendWindowPlacement const* saved, Str title,
+                          SpuAudioSink* sink);
 
 // Copies the last windowed placement (fullscreen, minimized, and maximized
 // sizes never replace it) into `out`.
@@ -120,19 +121,22 @@ void frontend_set_volume(Frontend* frontend, u32 volume);
 // separated extension list without dots or wildcards, for example
 // "cue;iso;bin", or "*" for every file.
 struct FrontendFileFilter {
-    char const* name;
-    char const* pattern;
+  char const* name;
+  char const* pattern;
 };
 
 // Shows the host's open-file dialog. `on_file` runs on the main thread with an
 // absolute path when the user confirms, and with an empty path on cancel or
 // failure.
-void frontend_open_file_dialog(Frontend* frontend, FrontendFileFilter const* filters,
-                               u32 filter_count, void (*on_file)(void*, Str path), void* ctx);
+void frontend_open_file_dialog(Frontend* frontend,
+                               FrontendFileFilter const* filters,
+                               u32 filter_count,
+                               void (*on_file)(void*, Str path), void* ctx);
 
 // Registers a handler for files dropped on the window. `on_drop` runs on the
 // main thread with the dropped path.
-void frontend_set_drop_handler(Frontend* frontend, void (*on_drop)(void*, Str path), void* ctx);
+void frontend_set_drop_handler(Frontend* frontend,
+                               void (*on_drop)(void*, Str path), void* ctx);
 
 // Sleeps until the given host deadline. Returns immediately when the deadline
 // has already passed, so a slow presentation does not accumulate sleep debt.

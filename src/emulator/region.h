@@ -8,9 +8,9 @@
 // ps1_docs/cdr/cdromfileformats/executables.md
 // ps1_docs/cdr/cdromdrive.md (SCEA/SCEE/SCEI)
 enum class ConsoleRegion : u8 {
-    America,
-    Europe,
-    Japan,
+  America,
+  Europe,
+  Japan,
 };
 
 // Resolves a console region from the PS-X EXE header marker at offset 0x4C.

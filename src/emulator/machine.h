@@ -35,48 +35,48 @@ inline constexpr u32 MACHINE_DEVICE_BATCH_CYCLES = 768;
 // sites are matched by physical offset in the poller, so both the KSEG0 and
 // KSEG1 aliases are listed.
 enum : u32 {
-    MACHINE_WATCH_COUNT = 16,
-    MACHINE_SIDELOAD_HOOK = 0x80030000,
+  MACHINE_WATCH_COUNT = 16,
+  MACHINE_SIDELOAD_HOOK = 0x80030000,
 };
 
 struct MachineConfig {
-    u8 const* bios = nullptr;
-    iz bios_len = 0;
-    PadInputFn pad_input = nullptr;
-    void* pad_input_ctx = nullptr;
-    Disc const* disc = nullptr;
-    ConsoleRegion region = ConsoleRegion::America;
-    SpuAudioSink* audio_sink = nullptr;
-    bool trace_cd = false;
-    // Each SIO0 port is populated independently. The defaults keep the existing
-    // single-player machine: port 0 has a pad and a card, port 1 is empty.
-    bool pad_present[2] = {true, false};
-    bool card_present[2] = {true, false};
-    // Optional 128 KiB memory-card images, loaded at creation and written back
-    // by machine_save_cards.
-    Str card_path[2] = {};
-    // When the host can provide an exact 4 KiB guest window, RAM, BIOS, and
-    // scratch use its shared views; otherwise they fall back to the arena.
-    bool fastmem = true;
+  u8 const* bios = nullptr;
+  iz bios_len = 0;
+  PadInputFn pad_input = nullptr;
+  void* pad_input_ctx = nullptr;
+  Disc const* disc = nullptr;
+  ConsoleRegion region = ConsoleRegion::America;
+  SpuAudioSink* audio_sink = nullptr;
+  bool trace_cd = false;
+  // Each SIO0 port is populated independently. The defaults keep the existing
+  // single-player machine: port 0 has a pad and a card, port 1 is empty.
+  bool pad_present[2] = {true, false};
+  bool card_present[2] = {true, false};
+  // Optional 128 KiB memory-card images, loaded at creation and written back
+  // by machine_save_cards.
+  Str card_path[2] = {};
+  // When the host can provide an exact 4 KiB guest window, RAM, BIOS, and
+  // scratch use its shared views; otherwise they fall back to the arena.
+  bool fastmem = true;
 };
 
 // Optional wall-time counters for `psx_bench --profile`. Null on every normal
 // run, so the hot path pays only a pointer test per category.
 struct MachineProfile {
-    u64 cpu_ns;
-    u64 gpu_ns;
-    u64 timer_ns;
-    u64 dma_ns;
-    u64 spu_ns;
-    u64 device_ns;
-    u64 slow_timer_ns;
-    u64 slow_sio_ns;
-    u64 slow_cd_ns;
-    u64 sync_gpu_ns;
-    u64 sync_cd_ns;
-    u64 sync_spu_ns;
-    u64 sync_irq_ns;
-    u64 services;
+  u64 cpu_ns;
+  u64 gpu_ns;
+  u64 timer_ns;
+  u64 dma_ns;
+  u64 spu_ns;
+  u64 device_ns;
+  u64 slow_timer_ns;
+  u64 slow_sio_ns;
+  u64 slow_cd_ns;
+  u64 sync_gpu_ns;
+  u64 sync_cd_ns;
+  u64 sync_spu_ns;
+  u64 sync_irq_ns;
+  u64 services;
 };
 
 u64 machine_profile_now_ns();
@@ -90,49 +90,50 @@ u64 machine_profile_tsc_hz();
 // default for headless runs and tests. `Host` produces frames only when the
 // frontend requests them, so audio follows the device instead of the field.
 enum class SpuClock : u8 {
-    Cycle = 0,
-    Host,
+  Cycle = 0,
+  Host,
 };
 
 struct Machine {
-    Arena* persistent;
-    // Which console the machine presents to software. Configuration, not device
-    // state, so machine_reset leaves it alone.
-    ConsoleRegion region;
-    Str card_path[2];
-    Bus bus;
-    Cpu cpu;
-    CodeCache cache;
-    Gpu gpu;
-    Cdrom cdrom;
-    Interrupts interrupts;
-    Dma dma;
-    Timers timers;
-    Sio0 sio0;
-    Sio1 sio1;
-    Spu spu;
-    Mdec mdec;
-    SpuClock spu_clock;
-    u32 timer_irq_levels;
-    u32 device_cycles;       // cycles the devices have not consumed yet
-    u32 device_hblank_ticks; // hblank events owed to the batched devices
-    u32 device_vblank_ticks; // vblank events owed to the batched devices
-    MachineProfile* profile;
-    TraceDev* trace_dev; // null unless `--trace-dev` is active
-    void (*debug_trace)(void* ctx, char const* region, u32 offset, bool write, u32 value);
-    void* debug_trace_ctx;
-    u32 watch_pc[MACHINE_WATCH_COUNT];
-    iz watch_count;
-    u64 gpu_last_cycle;
-    u64 slow_last_cycle;
-    u64 dma_last_cycle;
-    u64 spu_last_cycle;
-    u64 mdec_last_cycle;
-    u32 hblank_cursor;
-    u32 vblank_cursor;
-    bool scheduler_started;
-    bool watch_ack;
-    u8 io_regs[0x1000];
+  Arena* persistent;
+  // Which console the machine presents to software. Configuration, not device
+  // state, so machine_reset leaves it alone.
+  ConsoleRegion region;
+  Str card_path[2];
+  Bus bus;
+  Cpu cpu;
+  CodeCache cache;
+  Gpu gpu;
+  Cdrom cdrom;
+  Interrupts interrupts;
+  Dma dma;
+  Timers timers;
+  Sio0 sio0;
+  Sio1 sio1;
+  Spu spu;
+  Mdec mdec;
+  SpuClock spu_clock;
+  u32 timer_irq_levels;
+  u32 device_cycles;       // cycles the devices have not consumed yet
+  u32 device_hblank_ticks; // hblank events owed to the batched devices
+  u32 device_vblank_ticks; // vblank events owed to the batched devices
+  MachineProfile* profile;
+  TraceDev* trace_dev; // null unless `--trace-dev` is active
+  void (*debug_trace)(void* ctx, char const* region, u32 offset, bool write,
+                      u32 value);
+  void* debug_trace_ctx;
+  u32 watch_pc[MACHINE_WATCH_COUNT];
+  iz watch_count;
+  u64 gpu_last_cycle;
+  u64 slow_last_cycle;
+  u64 dma_last_cycle;
+  u64 spu_last_cycle;
+  u64 mdec_last_cycle;
+  u32 hblank_cursor;
+  u32 vblank_cursor;
+  bool scheduler_started;
+  bool watch_ack;
+  u8 io_regs[0x1000];
 };
 
 Machine* machine_create(Arena* persistent, MachineConfig const& config);

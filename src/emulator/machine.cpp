@@ -10,21 +10,21 @@
 
 // DRAM controller. ps1_docs/system/memorycontrol.md: bits 8 and 9 are the high
 // bit of each /RAS bank size, bit 10 enables the second bank, and bit 11 is the
-// low bit common to both. The BIOS resets to 00000B88h, which describes an 8 MiB
-// bank and leaves the 2 MiB of physical RAM mirrored through 8 MiB.
+// low bit common to both. The BIOS resets to 00000B88h, which describes an 8
+// MiB bank and leaves the 2 MiB of physical RAM mirrored through 8 MiB.
 enum : u32 {
-    MACHINE_DRAM_CTRL_OFFSET = 0x60,
-    MACHINE_DRAM_CTRL_RESET = 0x00000B88,
+  MACHINE_DRAM_CTRL_OFFSET = 0x60,
+  MACHINE_DRAM_CTRL_RESET = 0x00000B88,
 
-    MACHINE_DEV2_DELAY_OFFSET = 0x10,
+  MACHINE_DEV2_DELAY_OFFSET = 0x10,
 };
 
 // Boot values for the memory-control block. ps1_docs/system/memorycontrol.md,
 // ps1_docs/system/iomap.md. The BIOS writes these itself; seeding them makes a
 // reset or a sideloaded PS-EXE see the same register state as a booted console.
 struct MachineIoSeed {
-    u16 offset;
-    u32 value;
+  u16 offset;
+  u32 value;
 };
 
 static MachineIoSeed const MACHINE_IO_SEEDS[] = {
@@ -44,8 +44,8 @@ static MachineIoSeed const MACHINE_IO_SEEDS[] = {
 // gaps generates an exception. 1F8010F8h..FFh stays ignored rather than faulted
 // because iomap.md lists it as unknown.
 struct MachineIoLockedRange {
-    u16 start;
-    u16 end;
+  u16 start;
+  u16 end;
 };
 
 static MachineIoLockedRange const MACHINE_IO_LOCKED[] = {
@@ -54,264 +54,271 @@ static MachineIoLockedRange const MACHINE_IO_LOCKED[] = {
 };
 
 static bool machine_io_locked(u32 offset) {
-    for (iz i = 0; i < countof(MACHINE_IO_LOCKED); i++) {
-        if (offset >= MACHINE_IO_LOCKED[i].start && offset < MACHINE_IO_LOCKED[i].end) {
-            return true;
-        }
+  for (iz i = 0; i < countof(MACHINE_IO_LOCKED); i++) {
+    if (offset >= MACHINE_IO_LOCKED[i].start &&
+        offset < MACHINE_IO_LOCKED[i].end) {
+      return true;
     }
-    return false;
+  }
+  return false;
 }
 
 static u32 machine_io_word(Machine const* machine, u32 offset) {
-    u8 const* bytes = &machine->io_regs[offset];
-    return (u32)bytes[0] | ((u32)bytes[1] << 8) | ((u32)bytes[2] << 16) | ((u32)bytes[3] << 24);
+  u8 const* bytes = &machine->io_regs[offset];
+  return (u32)bytes[0] | ((u32)bytes[1] << 8) | ((u32)bytes[2] << 16) |
+         ((u32)bytes[3] << 24);
 }
 
 static void machine_apply_dram_ctrl(Machine* machine) {
-    u32 value = machine_io_word(machine, MACHINE_DRAM_CTRL_OFFSET);
-    u32 bank_step0 = (((value >> 9) & 1u) << 1) | ((value >> 11) & 1u);
-    u32 bank_step1 = (((value >> 8) & 1u) << 1) | ((value >> 11) & 1u);
-    u32 window = BUS_RAM_MIRROR_MIN << bank_step0;
-    if ((value & (1u << 10)) != 0) {
-        window += BUS_RAM_MIRROR_MIN << bank_step1;
-    }
-    bus_set_ram_mirror_size(&machine->bus, window);
+  u32 value = machine_io_word(machine, MACHINE_DRAM_CTRL_OFFSET);
+  u32 bank_step0 = (((value >> 9) & 1u) << 1) | ((value >> 11) & 1u);
+  u32 bank_step1 = (((value >> 8) & 1u) << 1) | ((value >> 11) & 1u);
+  u32 window = BUS_RAM_MIRROR_MIN << bank_step0;
+  if ((value & (1u << 10)) != 0) {
+    window += BUS_RAM_MIRROR_MIN << bank_step1;
+  }
+  bus_set_ram_mirror_size(&machine->bus, window);
 }
 
 // DEV2's size field selects the BIOS window. ps1_docs/system/memorymap.md: the
 // 512 KiB image is mirrored through the last 4 MiB when the window is large
 // enough; the default value describes the 512 KiB region only.
 static void machine_apply_dev2_window(Machine* machine) {
-    u32 value = machine_io_word(machine, MACHINE_DEV2_DELAY_OFFSET);
-    u32 address_bits = (value >> 16) & 0x1Fu;
-    bus_set_bios_mirror(&machine->bus, address_bits >= 22);
+  u32 value = machine_io_word(machine, MACHINE_DEV2_DELAY_OFFSET);
+  u32 address_bits = (value >> 16) & 0x1Fu;
+  bus_set_bios_mirror(&machine->bus, address_bits >= 22);
 }
 
 // Device accesses are cold enough that the trace pointer test can sit in front
 // of every read and write. `trace_dev` is null on normal runs. The executing
 // address is `current_pc`; `cpu.pc` already points at the next fetch.
-static void machine_trace_access(Machine* machine, char const* region, u32 offset, bool write,
-                                 u32 value) {
-    if (machine->debug_trace) {
-        machine->debug_trace(machine->debug_trace_ctx, region, offset, write, value);
-    }
-    TraceDev* trace = machine->trace_dev;
-    if (!trace) {
-        return;
-    }
-    trace_dev_access(trace, machine->gpu.field_index, machine->cpu.cycles_total,
-                     machine->cpu.current_pc, region, offset, write, value);
+static void machine_trace_access(Machine* machine, char const* region,
+                                 u32 offset, bool write, u32 value) {
+  if (machine->debug_trace) {
+    machine->debug_trace(machine->debug_trace_ctx, region, offset, write,
+                         value);
+  }
+  TraceDev* trace = machine->trace_dev;
+  if (!trace) {
+    return;
+  }
+  trace_dev_access(trace, machine->gpu.field_index, machine->cpu.cycles_total,
+                   machine->cpu.current_pc, region, offset, write, value);
 }
 
 static void machine_seed_io_regs(Machine* machine) {
-    for (iz i = 0; i < countof(MACHINE_IO_SEEDS); i++) {
-        u32 offset = MACHINE_IO_SEEDS[i].offset;
-        u32 value = MACHINE_IO_SEEDS[i].value;
-        for (u32 byte = 0; byte < 4; byte++) {
-            machine->io_regs[offset + byte] = (u8)(value >> (byte * 8));
-        }
+  for (iz i = 0; i < countof(MACHINE_IO_SEEDS); i++) {
+    u32 offset = MACHINE_IO_SEEDS[i].offset;
+    u32 value = MACHINE_IO_SEEDS[i].value;
+    for (u32 byte = 0; byte < 4; byte++) {
+      machine->io_regs[offset + byte] = (u8)(value >> (byte * 8));
     }
-    machine_apply_dram_ctrl(machine);
-    machine_apply_dev2_window(machine);
+  }
+  machine_apply_dram_ctrl(machine);
+  machine_apply_dev2_window(machine);
 }
 
 static u32 machine_io_read(void* ctx, u32 offset, u32 width) {
-    Machine* machine = (Machine*)ctx;
-    u32 p = offset & 0xFFFu;
-    if (p >= CDROM_IO_OFFSET && p < CDROM_IO_OFFSET + CDROM_SIZE) {
-        u32 value = 0;
-        if (machine->cdrom.disc.present) {
-            value = cdrom_read(&machine->cdrom, p - CDROM_IO_OFFSET, width);
-        }
-        machine_trace_access(machine, "cd", p - CDROM_IO_OFFSET, false, value);
-        return value;
-    }
-    if (p >= SIO0_IO_OFFSET && p < SIO0_IO_OFFSET + SIO0_SIZE) {
-        u32 value = sio0_read(&machine->sio0, p - SIO0_IO_OFFSET, width);
-        machine_trace_access(machine, "sio", p - SIO0_IO_OFFSET, false, value);
-        return value;
-    }
-    if (p >= SIO1_IO_OFFSET && p < SIO1_IO_OFFSET + SIO1_SIZE) {
-        u32 value = sio1_read(&machine->sio1, p - SIO1_IO_OFFSET, width);
-        machine_trace_access(machine, "sio1", p - SIO1_IO_OFFSET, false, value);
-        return value;
-    }
-    if (p >= 0x100 && p < 0x100 + TIMERS_SIZE) {
-        u32 value = timers_read(&machine->timers, p - 0x100, width);
-        machine_trace_access(machine, "timer", p - 0x100, false, value);
-        return value;
-    }
-    if (machine_io_locked(p)) {
-        // ps1_docs/system/unpredictablethings.md: the gaps inside the I/O block
-        // raise an exception instead of responding.
-        machine->bus.fault = true;
-        return 0;
-    }
-
+  Machine* machine = (Machine*)ctx;
+  u32 p = offset & 0xFFFu;
+  if (p >= CDROM_IO_OFFSET && p < CDROM_IO_OFFSET + CDROM_SIZE) {
     u32 value = 0;
-    for (u32 i = 0; i < width && p + i < (u32)sizeof(machine->io_regs); i++) {
-        u8 byte = machine->io_regs[p + i];
-        // Delay/Size bit 30 always reads zero. ps1_docs/system/memorycontrol.md
-        if (p + i >= 0x08 && p + i < 0x20 && ((p + i) & 3u) == 3u) {
-            byte &= 0xBFu;
-        }
-        value |= (u32)byte << (i * 8);
+    if (machine->cdrom.disc.present) {
+      value = cdrom_read(&machine->cdrom, p - CDROM_IO_OFFSET, width);
     }
-    machine_trace_access(machine, "io", p, false, value);
+    machine_trace_access(machine, "cd", p - CDROM_IO_OFFSET, false, value);
     return value;
+  }
+  if (p >= SIO0_IO_OFFSET && p < SIO0_IO_OFFSET + SIO0_SIZE) {
+    u32 value = sio0_read(&machine->sio0, p - SIO0_IO_OFFSET, width);
+    machine_trace_access(machine, "sio", p - SIO0_IO_OFFSET, false, value);
+    return value;
+  }
+  if (p >= SIO1_IO_OFFSET && p < SIO1_IO_OFFSET + SIO1_SIZE) {
+    u32 value = sio1_read(&machine->sio1, p - SIO1_IO_OFFSET, width);
+    machine_trace_access(machine, "sio1", p - SIO1_IO_OFFSET, false, value);
+    return value;
+  }
+  if (p >= 0x100 && p < 0x100 + TIMERS_SIZE) {
+    u32 value = timers_read(&machine->timers, p - 0x100, width);
+    machine_trace_access(machine, "timer", p - 0x100, false, value);
+    return value;
+  }
+  if (machine_io_locked(p)) {
+    // ps1_docs/system/unpredictablethings.md: the gaps inside the I/O block
+    // raise an exception instead of responding.
+    machine->bus.fault = true;
+    return 0;
+  }
+
+  u32 value = 0;
+  for (u32 i = 0; i < width && p + i < (u32)sizeof(machine->io_regs); i++) {
+    u8 byte = machine->io_regs[p + i];
+    // Delay/Size bit 30 always reads zero. ps1_docs/system/memorycontrol.md
+    if (p + i >= 0x08 && p + i < 0x20 && ((p + i) & 3u) == 3u) {
+      byte &= 0xBFu;
+    }
+    value |= (u32)byte << (i * 8);
+  }
+  machine_trace_access(machine, "io", p, false, value);
+  return value;
 }
 
 static void machine_io_write(void* ctx, u32 offset, u32 value, u32 width) {
-    Machine* machine = (Machine*)ctx;
-    u32 p = offset & 0xFFFu;
-    if (p >= CDROM_IO_OFFSET && p < CDROM_IO_OFFSET + CDROM_SIZE) {
-        machine_trace_access(machine, "cd", p - CDROM_IO_OFFSET, true, value);
-        if (machine->cdrom.disc.present) {
-            cdrom_write(&machine->cdrom, p - CDROM_IO_OFFSET, value, width);
-        }
-        return;
+  Machine* machine = (Machine*)ctx;
+  u32 p = offset & 0xFFFu;
+  if (p >= CDROM_IO_OFFSET && p < CDROM_IO_OFFSET + CDROM_SIZE) {
+    machine_trace_access(machine, "cd", p - CDROM_IO_OFFSET, true, value);
+    if (machine->cdrom.disc.present) {
+      cdrom_write(&machine->cdrom, p - CDROM_IO_OFFSET, value, width);
     }
-    if (p >= SIO0_IO_OFFSET && p < SIO0_IO_OFFSET + SIO0_SIZE) {
-        machine_trace_access(machine, "sio", p - SIO0_IO_OFFSET, true, value);
-        sio0_write(&machine->sio0, p - SIO0_IO_OFFSET, value, width);
-        return;
-    }
-    if (p >= SIO1_IO_OFFSET && p < SIO1_IO_OFFSET + SIO1_SIZE) {
-        machine_trace_access(machine, "sio1", p - SIO1_IO_OFFSET, true, value);
-        sio1_write(&machine->sio1, p - SIO1_IO_OFFSET, value, width);
-        return;
-    }
-    if (p >= 0x100 && p < 0x100 + TIMERS_SIZE) {
-        machine_trace_access(machine, "timer", p - 0x100, true, value);
-        timers_write(&machine->timers, p - 0x100, value, width);
-        return;
-    }
-    // COM_DELAY selects the slower BIOS ROM access timing once the CD-ROM
-    // code programs it. ps1_docs/cpu/cpuspecifications.md
-    if ((p & ~3u) == 0x20) {
-        bus_set_bios_cycles(&machine->bus, (value >> 16) == 0 ? 33 : 27);
-    }
-    if (machine_io_locked(p)) {
-        machine->bus.fault = true;
-        return;
-    }
-    // On-die registers latch the full bus word at the addressed word, with the
-    // source shifted into the addressed byte lane. ps1_docs/system/partialwordwrites.md
-    u32 base = p & ~3u;
-    for (u32 i = 0; i < 4 && base + i < (u32)sizeof(machine->io_regs); i++) {
-        machine->io_regs[base + i] = (u8)(value >> (i * 8));
-    }
-    machine_trace_access(machine, "io", p, true, value);
-    if (base == MACHINE_DRAM_CTRL_OFFSET) {
-        machine_apply_dram_ctrl(machine);
-    }
-    if (base == MACHINE_DEV2_DELAY_OFFSET) {
-        machine_apply_dev2_window(machine);
-    }
+    return;
+  }
+  if (p >= SIO0_IO_OFFSET && p < SIO0_IO_OFFSET + SIO0_SIZE) {
+    machine_trace_access(machine, "sio", p - SIO0_IO_OFFSET, true, value);
+    sio0_write(&machine->sio0, p - SIO0_IO_OFFSET, value, width);
+    return;
+  }
+  if (p >= SIO1_IO_OFFSET && p < SIO1_IO_OFFSET + SIO1_SIZE) {
+    machine_trace_access(machine, "sio1", p - SIO1_IO_OFFSET, true, value);
+    sio1_write(&machine->sio1, p - SIO1_IO_OFFSET, value, width);
+    return;
+  }
+  if (p >= 0x100 && p < 0x100 + TIMERS_SIZE) {
+    machine_trace_access(machine, "timer", p - 0x100, true, value);
+    timers_write(&machine->timers, p - 0x100, value, width);
+    return;
+  }
+  // COM_DELAY selects the slower BIOS ROM access timing once the CD-ROM
+  // code programs it. ps1_docs/cpu/cpuspecifications.md
+  if ((p & ~3u) == 0x20) {
+    bus_set_bios_cycles(&machine->bus, (value >> 16) == 0 ? 33 : 27);
+  }
+  if (machine_io_locked(p)) {
+    machine->bus.fault = true;
+    return;
+  }
+  // On-die registers latch the full bus word at the addressed word, with the
+  // source shifted into the addressed byte lane.
+  // ps1_docs/system/partialwordwrites.md
+  u32 base = p & ~3u;
+  for (u32 i = 0; i < 4 && base + i < (u32)sizeof(machine->io_regs); i++) {
+    machine->io_regs[base + i] = (u8)(value >> (i * 8));
+  }
+  machine_trace_access(machine, "io", p, true, value);
+  if (base == MACHINE_DRAM_CTRL_OFFSET) {
+    machine_apply_dram_ctrl(machine);
+  }
+  if (base == MACHINE_DEV2_DELAY_OFFSET) {
+    machine_apply_dev2_window(machine);
+  }
 }
 
 // Undriven expansion bus: every byte lane reads one. A 32-bit access therefore
 // returns FFFFFFFFh, not 000000FFh. ps1_docs/pio/expansionportpio.md
 static u32 machine_dummy_read(void*, u32, u32 width) {
-    if (width >= 4) {
-        return 0xFFFFFFFFu;
-    }
-    return width == 2 ? 0xFFFFu : 0xFFu;
+  if (width >= 4) {
+    return 0xFFFFFFFFu;
+  }
+  return width == 2 ? 0xFFFFu : 0xFFu;
 }
 
 static void machine_dummy_write(void*, u32, u32, u32) {}
 
 static u32 machine_gpu_read(void* ctx, u32 offset, u32 width) {
-    Machine* machine = (Machine*)ctx;
-    u32 value = gpu_read(&machine->gpu, offset, width);
-    machine_trace_access(machine, "gpu", offset, false, value);
-    return value;
+  Machine* machine = (Machine*)ctx;
+  u32 value = gpu_read(&machine->gpu, offset, width);
+  machine_trace_access(machine, "gpu", offset, false, value);
+  return value;
 }
 
 static void machine_gpu_write(void* ctx, u32 offset, u32 value, u32 width) {
-    Machine* machine = (Machine*)ctx;
-    machine_trace_access(machine, "gpu", offset, true, value);
-    // On-die stores latch the full word: the source is already shifted into the
-    // addressed byte lane, so decode against the aligned GP0/GP1 register.
-    gpu_write(&machine->gpu, offset & ~3u, value, width);
+  Machine* machine = (Machine*)ctx;
+  machine_trace_access(machine, "gpu", offset, true, value);
+  // On-die stores latch the full word: the source is already shifted into the
+  // addressed byte lane, so decode against the aligned GP0/GP1 register.
+  gpu_write(&machine->gpu, offset & ~3u, value, width);
 }
 
 static u32 machine_interrupts_read(void* ctx, u32 offset, u32 width) {
-    Machine* machine = (Machine*)ctx;
-    u32 value = interrupts_read(&machine->interrupts, offset, width);
-    machine_trace_access(machine, "irq", offset, false, value);
-    return value;
+  Machine* machine = (Machine*)ctx;
+  u32 value = interrupts_read(&machine->interrupts, offset, width);
+  machine_trace_access(machine, "irq", offset, false, value);
+  return value;
 }
 
-static void machine_interrupts_write(void* ctx, u32 offset, u32 value, u32 width) {
-    Machine* machine = (Machine*)ctx;
-    machine_trace_access(machine, "irq", offset, true, value);
-    bool acknowledges_cdrom = offset == 0 && (value & (1u << INTERRUPTS_IRQ_CDROM)) == 0;
-    bool acknowledges_spu = offset == 0 && (value & (1u << INTERRUPTS_IRQ_SPU)) == 0;
-    interrupts_write(&machine->interrupts, offset, value, width);
+static void machine_interrupts_write(void* ctx, u32 offset, u32 value,
+                                     u32 width) {
+  Machine* machine = (Machine*)ctx;
+  machine_trace_access(machine, "irq", offset, true, value);
+  bool acknowledges_cdrom =
+      offset == 0 && (value & (1u << INTERRUPTS_IRQ_CDROM)) == 0;
+  bool acknowledges_spu =
+      offset == 0 && (value & (1u << INTERRUPTS_IRQ_SPU)) == 0;
+  interrupts_write(&machine->interrupts, offset, value, width);
 
-    // IRQ2 is a level from HINTSTS. The kernel acknowledges I_STAT before it
-    // clears the cause through HCLRCTL, so re-latch while the line is high.
-    if (acknowledges_cdrom && cdrom_irq_level(&machine->cdrom)) {
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CDROM);
-    }
-    // IRQ9 is a level from STATX bit 6 while ATTR bit 6 enables it.
-    if (acknowledges_spu && spu_irq_level(&machine->spu)) {
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_SPU);
-    }
+  // IRQ2 is a level from HINTSTS. The kernel acknowledges I_STAT before it
+  // clears the cause through HCLRCTL, so re-latch while the line is high.
+  if (acknowledges_cdrom && cdrom_irq_level(&machine->cdrom)) {
+    interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CDROM);
+  }
+  // IRQ9 is a level from STATX bit 6 while ATTR bit 6 enables it.
+  if (acknowledges_spu && spu_irq_level(&machine->spu)) {
+    interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_SPU);
+  }
 }
 
 static u32 machine_spu_read(void* ctx, u32 offset, u32 width) {
-    Machine* machine = (Machine*)ctx;
-    u32 value = spu_read(&machine->spu, offset, width);
-    machine_trace_access(machine, "spu", offset, false, value);
-    return value;
+  Machine* machine = (Machine*)ctx;
+  u32 value = spu_read(&machine->spu, offset, width);
+  machine_trace_access(machine, "spu", offset, false, value);
+  return value;
 }
 
 static void machine_spu_write(void* ctx, u32 offset, u32 value, u32 width) {
-    Machine* machine = (Machine*)ctx;
-    machine_trace_access(machine, "spu", offset, true, value);
-    spu_write(&machine->spu, offset, value, width);
+  Machine* machine = (Machine*)ctx;
+  machine_trace_access(machine, "spu", offset, true, value);
+  spu_write(&machine->spu, offset, value, width);
 }
 
 static void machine_cd_audio(void* ctx, s16* left, s16* right) {
-    cdrom_cdda_frame((Cdrom*)ctx, left, right);
+  cdrom_cdda_frame((Cdrom*)ctx, left, right);
 }
 
 static u32 machine_mdec_read(void* ctx, u32 offset, u32 width) {
-    Machine* machine = (Machine*)ctx;
-    u32 value = mdec_read(&machine->mdec, offset & ~3u);
-    u32 shift = (offset & 3u) * 8u;
-    u32 result = value;
-    if (width < 4) {
-        u32 mask = (1u << (width * 8u)) - 1u;
-        result = (value >> shift) & mask;
-    }
-    machine_trace_access(machine, "mdec", offset, false, result);
-    return result;
+  Machine* machine = (Machine*)ctx;
+  u32 value = mdec_read(&machine->mdec, offset & ~3u);
+  u32 shift = (offset & 3u) * 8u;
+  u32 result = value;
+  if (width < 4) {
+    u32 mask = (1u << (width * 8u)) - 1u;
+    result = (value >> shift) & mask;
+  }
+  machine_trace_access(machine, "mdec", offset, false, result);
+  return result;
 }
 
 static void machine_mdec_write(void* ctx, u32 offset, u32 value, u32 width) {
-    Machine* machine = (Machine*)ctx;
-    machine_trace_access(machine, "mdec", offset, true, value);
-    if (width == 4) {
-        mdec_write(&machine->mdec, offset, value);
-    }
+  Machine* machine = (Machine*)ctx;
+  machine_trace_access(machine, "mdec", offset, true, value);
+  if (width == 4) {
+    mdec_write(&machine->mdec, offset, value);
+  }
 }
 
 static u32 machine_dma_read(void* ctx, u32 offset, u32 width) {
-    Machine* machine = (Machine*)ctx;
-    u32 value = dma_read(&machine->dma, offset, width);
-    machine_trace_access(machine, "dma", offset, false, value);
-    return value;
+  Machine* machine = (Machine*)ctx;
+  u32 value = dma_read(&machine->dma, offset, width);
+  machine_trace_access(machine, "dma", offset, false, value);
+  return value;
 }
 
 static void machine_dma_write(void* ctx, u32 offset, u32 value, u32 width) {
-    Machine* machine = (Machine*)ctx;
-    machine_trace_access(machine, "dma", offset, true, value);
-    if (dma_write(&machine->dma, offset, value, width)) {
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_DMA);
-    }
+  Machine* machine = (Machine*)ctx;
+  machine_trace_access(machine, "dma", offset, true, value);
+  if (dma_write(&machine->dma, offset, value, width)) {
+    interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_DMA);
+  }
 }
 
 #if PSX_ENABLE_FASTMEM
@@ -322,7 +329,8 @@ constexpr iz GUEST_BACKING_SCRATCH = BUS_RAM_SIZE + BUS_BIOS_SIZE;
 // Windows placeholders split at the 64 KiB allocation granularity, so the
 // scratch view covers its whole 1F80h region and the unused pages are guards.
 constexpr iz GUEST_SCRATCH_VIEW_SIZE = 0x10000;
-constexpr iz GUEST_BACKING_SIZE = GUEST_BACKING_SCRATCH + GUEST_SCRATCH_VIEW_SIZE;
+constexpr iz GUEST_BACKING_SIZE =
+    GUEST_BACKING_SCRATCH + GUEST_SCRATCH_VIEW_SIZE;
 
 constexpr u32 GUEST_RAM_ALIASES[] = {0x00000000u, 0x80000000u, 0xA0000000u};
 constexpr u32 GUEST_BIOS_ALIASES[] = {BUS_BIOS_BASE, 0x9FC00000u, 0xBFC00000u};
@@ -332,40 +340,45 @@ constexpr u32 GUEST_BIOS_VIEW_SIZE = BUS_BIOS_SIZE;
 constexpr u32 GUEST_BIOS_MIRROR_SIZE = BUS_BIOS_MIRROR_END - BUS_BIOS_BASE;
 
 static bool machine_map_guest_window(GuestWindow* window) {
-    // Map the maximum mirror spans once. DRAM_CTRL and DEV2 changes only
-    // toggle protection in `bus_rebuild_pages`, so a stale alias faults rather
-    // than exposing bytes that are no longer mapped by the bus LUT.
-    for (u32 base : GUEST_RAM_ALIASES) {
-        for (u32 offset = 0; offset < BUS_RAM_MIRROR_MAX; offset += GUEST_RAM_VIEW_SIZE) {
-            if (!guest_window_map(window, offset & (BUS_RAM_SIZE - 1), base + offset,
-                                  GUEST_RAM_VIEW_SIZE, true)) {
-                return false;
-            }
-        }
+  // Map the maximum mirror spans once. DRAM_CTRL and DEV2 changes only
+  // toggle protection in `bus_rebuild_pages`, so a stale alias faults rather
+  // than exposing bytes that are no longer mapped by the bus LUT.
+  for (u32 base : GUEST_RAM_ALIASES) {
+    for (u32 offset = 0; offset < BUS_RAM_MIRROR_MAX;
+         offset += GUEST_RAM_VIEW_SIZE) {
+      if (!guest_window_map(window, offset & (BUS_RAM_SIZE - 1), base + offset,
+                            GUEST_RAM_VIEW_SIZE, true)) {
+        return false;
+      }
     }
-    for (u32 base : GUEST_BIOS_ALIASES) {
-        for (u32 offset = 0; offset < GUEST_BIOS_MIRROR_SIZE; offset += GUEST_BIOS_VIEW_SIZE) {
-            // Writable until machine_create copies the configured image in;
-            // bus_init then protects every BIOS view read-only.
-            if (!guest_window_map(window, GUEST_BACKING_BIOS, base + offset, GUEST_BIOS_VIEW_SIZE,
-                                  true)) {
-                return false;
-            }
-        }
+  }
+  for (u32 base : GUEST_BIOS_ALIASES) {
+    for (u32 offset = 0; offset < GUEST_BIOS_MIRROR_SIZE;
+         offset += GUEST_BIOS_VIEW_SIZE) {
+      // Writable until machine_create copies the configured image in;
+      // bus_init then protects every BIOS view read-only.
+      if (!guest_window_map(window, GUEST_BACKING_BIOS, base + offset,
+                            GUEST_BIOS_VIEW_SIZE, true)) {
+        return false;
+      }
     }
-    for (u32 base : GUEST_SCRATCH_ALIASES) {
-        if (!guest_window_map(window, GUEST_BACKING_SCRATCH, base, GUEST_SCRATCH_VIEW_SIZE, true)) {
-            return false;
-        }
-        // Only the first 1 KiB is scratchpad; the I/O page and the rest of the
-        // 1F80h region stay unchecked guards. ps1_docs/system/memorymap.md
-        if (!guest_window_protect(window, base + 0x1000, 0x1000, GuestWindowAccess::None) ||
-            !guest_window_protect(window, base + 0x2000, GUEST_SCRATCH_VIEW_SIZE - 0x2000,
-                                  GuestWindowAccess::None)) {
-            return false;
-        }
+  }
+  for (u32 base : GUEST_SCRATCH_ALIASES) {
+    if (!guest_window_map(window, GUEST_BACKING_SCRATCH, base,
+                          GUEST_SCRATCH_VIEW_SIZE, true)) {
+      return false;
     }
-    return true;
+    // Only the first 1 KiB is scratchpad; the I/O page and the rest of the
+    // 1F80h region stay unchecked guards. ps1_docs/system/memorymap.md
+    if (!guest_window_protect(window, base + 0x1000, 0x1000,
+                              GuestWindowAccess::None) ||
+        !guest_window_protect(window, base + 0x2000,
+                              GUEST_SCRATCH_VIEW_SIZE - 0x2000,
+                              GuestWindowAccess::None)) {
+      return false;
+    }
+  }
+  return true;
 }
 } // namespace
 #endif
@@ -373,269 +386,273 @@ static bool machine_map_guest_window(GuestWindow* window) {
 static void machine_destroy_cb(void* ctx) { machine_destroy((Machine*)ctx); }
 
 void machine_destroy(Machine* machine) {
-    if (!machine) {
-        return;
-    }
-    // The JIT registry lives in a process-wide allocator, not this arena;
-    // release its spans now so they do not accumulate across machines.
-    if (machine->cache.jit != nullptr && machine->cache.jit->flush != nullptr) {
-        machine->cache.jit->flush(machine->cache.jit->ctx);
-    }
-    if (machine->bus.window) {
-        guest_window_destroy(machine->bus.window);
-        machine->bus.window = nullptr;
-        machine->bus.fastmem_base = nullptr;
-    }
+  if (!machine) {
+    return;
+  }
+  // The JIT registry lives in a process-wide allocator, not this arena;
+  // release its spans now so they do not accumulate across machines.
+  if (machine->cache.jit != nullptr && machine->cache.jit->flush != nullptr) {
+    machine->cache.jit->flush(machine->cache.jit->ctx);
+  }
+  if (machine->bus.window) {
+    guest_window_destroy(machine->bus.window);
+    machine->bus.window = nullptr;
+    machine->bus.fastmem_base = nullptr;
+  }
 }
 
 Machine* machine_create(Arena* persistent, MachineConfig const& config) {
-    CHECK(persistent);
+  CHECK(persistent);
 
-    Machine* machine = push_struct(persistent, Machine);
-    machine->persistent = persistent;
-    machine->region = config.region;
+  Machine* machine = push_struct(persistent, Machine);
+  machine->persistent = persistent;
+  machine->region = config.region;
 
-    GuestWindow* window = nullptr;
+  GuestWindow* window = nullptr;
 #if PSX_ENABLE_FASTMEM
-    if (config.fastmem) {
-        window = guest_window_create(persistent, GUEST_WINDOW_RESERVE, GUEST_BACKING_SIZE);
-        if (window != nullptr && !machine_map_guest_window(window)) {
-            guest_window_destroy(window);
-            window = nullptr;
-        }
+  if (config.fastmem) {
+    window = guest_window_create(persistent, GUEST_WINDOW_RESERVE,
+                                 GUEST_BACKING_SIZE);
+    if (window != nullptr && !machine_map_guest_window(window)) {
+      guest_window_destroy(window);
+      window = nullptr;
     }
+  }
 #endif
 
-    u8* ram = nullptr;
-    u8* bios_ram = nullptr;
-    u8* scratch = nullptr;
-    if (window != nullptr) {
-        ram = window->base;
-        bios_ram = window->base + BUS_BIOS_BASE;
-        scratch = window->base + BUS_SCRATCH_BASE;
-    } else {
-        ram = push_array(persistent, u8, BUS_RAM_SIZE);
-        bios_ram = push_array(persistent, u8, BUS_BIOS_SIZE);
-        scratch = push_array(persistent, u8, BUS_SCRATCH_SIZE);
-    }
+  u8* ram = nullptr;
+  u8* bios_ram = nullptr;
+  u8* scratch = nullptr;
+  if (window != nullptr) {
+    ram = window->base;
+    bios_ram = window->base + BUS_BIOS_BASE;
+    scratch = window->base + BUS_SCRATCH_BASE;
+  } else {
+    ram = push_array(persistent, u8, BUS_RAM_SIZE);
+    bios_ram = push_array(persistent, u8, BUS_BIOS_SIZE);
+    scratch = push_array(persistent, u8, BUS_SCRATCH_SIZE);
+  }
 
-    u16* vram = push_array(persistent, u16, GPU_VRAM_PIXELS);
-    u8* card_data = push_array(persistent, u8, MEMORY_CARD_SIZE * 2);
-    u8* spu_ram = push_array(persistent, u8, SPU_RAM_SIZE);
-    u32* mdec_input = push_array(persistent, u32, MDEC_INPUT_WORDS);
-    u8* mdec_output = push_array(persistent, u8, MDEC_OUTPUT_BYTES);
+  u16* vram = push_array(persistent, u16, GPU_VRAM_PIXELS);
+  u8* card_data = push_array(persistent, u8, MEMORY_CARD_SIZE * 2);
+  u8* spu_ram = push_array(persistent, u8, SPU_RAM_SIZE);
+  u32* mdec_input = push_array(persistent, u32, MDEC_INPUT_WORDS);
+  u8* mdec_output = push_array(persistent, u8, MDEC_OUTPUT_BYTES);
 
-    if (config.bios && config.bios_len > 0) {
-        iz copy_len = config.bios_len < (iz)BUS_BIOS_SIZE ? config.bios_len : (iz)BUS_BIOS_SIZE;
-        mem_copy(bios_ram, config.bios, copy_len);
-    }
+  if (config.bios && config.bios_len > 0) {
+    iz copy_len = config.bios_len < (iz)BUS_BIOS_SIZE ? config.bios_len
+                                                      : (iz)BUS_BIOS_SIZE;
+    mem_copy(bios_ram, config.bios, copy_len);
+  }
 
-    bus_init(&machine->bus, persistent, ram, bios_ram, scratch, window);
-    code_cache_init(&machine->cache, persistent);
-    gpu_init(&machine->gpu, vram);
-    CHECK(bus_register(&machine->bus, 0x1F801810, 0x8, machine_gpu_read, machine_gpu_write, machine,
-                       RegionKind::OnDie));
-    CHECK(bus_register(&machine->bus, INTERRUPTS_BASE, INTERRUPTS_SIZE, machine_interrupts_read,
-                       machine_interrupts_write, machine, RegionKind::OnDie));
-    CHECK(bus_register(&machine->bus, DMA_BASE, DMA_SIZE, machine_dma_read, machine_dma_write,
-                       machine, RegionKind::OnDie));
-    // Registered before the shared 0x1F801000 block so its 16-bit bus rules win
-    // over that block's 32-bit lane dispatch. ps1_docs/spu/…
-    CHECK(bus_register(&machine->bus, SPU_BASE, SPU_SIZE, machine_spu_read, machine_spu_write,
-                       machine, RegionKind::Sbus16));
-    CHECK(bus_register(&machine->bus, MDEC_BASE, MDEC_SIZE, machine_mdec_read, machine_mdec_write,
-                       machine, RegionKind::OnDie));
-    CHECK(bus_register(&machine->bus, 0x1F801000, 0x1000, machine_io_read, machine_io_write,
-                       machine, RegionKind::OnDie));
-    CHECK(bus_register(&machine->bus, 0x1F802000, 0x2000, machine_dummy_read, machine_dummy_write,
-                       nullptr, RegionKind::OnDie));
-    CHECK(bus_register(&machine->bus, 0x1F000000, 0x800000, machine_dummy_read, machine_dummy_write,
-                       nullptr, RegionKind::OnDie));
-    CHECK(bus_register(&machine->bus, 0x1FA00000, 0x200000, machine_dummy_read, machine_dummy_write,
-                       nullptr, RegionKind::OnDie));
-    interrupts_reset(&machine->interrupts);
-    dma_reset(&machine->dma);
-    timers_reset(&machine->timers);
-    machine->timer_irq_levels = 0;
-    sio0_reset(&machine->sio0);
-    sio1_reset(&machine->sio1);
-    machine->sio0.pad_input = config.pad_input;
-    machine->sio0.pad_input_ctx = config.pad_input_ctx;
-    for (u32 i = 0; i < 2; i++) {
-        Sio0Port* port = &machine->sio0.port[i];
-        machine->card_path[i] = config.card_path[i];
-        port->pad.present = config.pad_present[i];
-        port->pad.buttons = PAD_BUTTONS_RELEASED;
-        if (config.card_present[i]) {
-            port->card.data = card_data + (iz)i * MEMORY_CARD_SIZE;
-            port->card.flag = 0x08;
-            bool loaded = false;
-            if (config.card_path[i].len > 0) {
-                iz mark = arena_pos(persistent);
-                Str contents{};
-                if (file_read(persistent, config.card_path[i], &contents) &&
-                    contents.len >= (iz)MEMORY_CARD_SIZE) {
-                    mem_copy(port->card.data, contents.data, MEMORY_CARD_SIZE);
-                    loaded = true;
-                }
-                arena_pop_to(persistent, mark);
-            }
-            if (!loaded) {
-                memory_card_format(port->card.data);
-            }
-        } else {
-            port->card.data = nullptr;
+  bus_init(&machine->bus, persistent, ram, bios_ram, scratch, window);
+  code_cache_init(&machine->cache, persistent);
+  gpu_init(&machine->gpu, vram);
+  CHECK(bus_register(&machine->bus, 0x1F801810, 0x8, machine_gpu_read,
+                     machine_gpu_write, machine, RegionKind::OnDie));
+  CHECK(bus_register(&machine->bus, INTERRUPTS_BASE, INTERRUPTS_SIZE,
+                     machine_interrupts_read, machine_interrupts_write, machine,
+                     RegionKind::OnDie));
+  CHECK(bus_register(&machine->bus, DMA_BASE, DMA_SIZE, machine_dma_read,
+                     machine_dma_write, machine, RegionKind::OnDie));
+  // Registered before the shared 0x1F801000 block so its 16-bit bus rules win
+  // over that block's 32-bit lane dispatch. ps1_docs/spu/…
+  CHECK(bus_register(&machine->bus, SPU_BASE, SPU_SIZE, machine_spu_read,
+                     machine_spu_write, machine, RegionKind::Sbus16));
+  CHECK(bus_register(&machine->bus, MDEC_BASE, MDEC_SIZE, machine_mdec_read,
+                     machine_mdec_write, machine, RegionKind::OnDie));
+  CHECK(bus_register(&machine->bus, 0x1F801000, 0x1000, machine_io_read,
+                     machine_io_write, machine, RegionKind::OnDie));
+  CHECK(bus_register(&machine->bus, 0x1F802000, 0x2000, machine_dummy_read,
+                     machine_dummy_write, nullptr, RegionKind::OnDie));
+  CHECK(bus_register(&machine->bus, 0x1F000000, 0x800000, machine_dummy_read,
+                     machine_dummy_write, nullptr, RegionKind::OnDie));
+  CHECK(bus_register(&machine->bus, 0x1FA00000, 0x200000, machine_dummy_read,
+                     machine_dummy_write, nullptr, RegionKind::OnDie));
+  interrupts_reset(&machine->interrupts);
+  dma_reset(&machine->dma);
+  timers_reset(&machine->timers);
+  machine->timer_irq_levels = 0;
+  sio0_reset(&machine->sio0);
+  sio1_reset(&machine->sio1);
+  machine->sio0.pad_input = config.pad_input;
+  machine->sio0.pad_input_ctx = config.pad_input_ctx;
+  for (u32 i = 0; i < 2; i++) {
+    Sio0Port* port = &machine->sio0.port[i];
+    machine->card_path[i] = config.card_path[i];
+    port->pad.present = config.pad_present[i];
+    port->pad.buttons = PAD_BUTTONS_RELEASED;
+    if (config.card_present[i]) {
+      port->card.data = card_data + (iz)i * MEMORY_CARD_SIZE;
+      port->card.flag = 0x08;
+      bool loaded = false;
+      if (config.card_path[i].len > 0) {
+        iz mark = arena_pos(persistent);
+        Str contents{};
+        if (file_read(persistent, config.card_path[i], &contents) &&
+            contents.len >= (iz)MEMORY_CARD_SIZE) {
+          mem_copy(port->card.data, contents.data, MEMORY_CARD_SIZE);
+          loaded = true;
         }
+        arena_pop_to(persistent, mark);
+      }
+      if (!loaded) {
+        memory_card_format(port->card.data);
+      }
+    } else {
+      port->card.data = nullptr;
     }
-    cdrom_init(&machine->cdrom, config.disc, config.region);
-    machine->cdrom.trace = config.trace_cd;
-    if (config.trace_cd) {
-        // The trace bool gates the call sites; this makes the log show them.
-        psx::log::set_level(psx::log::Channel::Cdrom, psx::log::Level::Debug);
-    }
-    spu_init(&machine->spu, spu_ram, config.audio_sink);
-    machine->spu.cd_source.frame = machine_cd_audio;
-    machine->spu.cd_source.ctx = &machine->cdrom;
-    machine->spu_clock = SpuClock::Cycle;
-    mdec_init(&machine->mdec, mdec_input, mdec_output);
-    machine_seed_io_regs(machine);
-    cpu_reset(&machine->cpu);
-    machine_add_watch_pc(machine, MACHINE_SIDELOAD_HOOK);
-    // The TTY poller matches physical offsets A0h/B0h, so every fetch alias of
-    // those offsets is observed, not just the KSEG1 BIOS address.
-    machine_add_watch_pc(machine, 0x000000A0u);
-    machine_add_watch_pc(machine, 0x800000A0u);
-    machine_add_watch_pc(machine, 0xA00000A0u);
-    machine_add_watch_pc(machine, 0xBFC000A0u);
-    machine_add_watch_pc(machine, 0x9FC000A0u);
-    machine_add_watch_pc(machine, 0x000000B0u);
-    machine_add_watch_pc(machine, 0x800000B0u);
-    machine_add_watch_pc(machine, 0xA00000B0u);
-    machine_add_watch_pc(machine, 0xBFC000B0u);
-    machine_add_watch_pc(machine, 0x9FC000B0u);
-    interrupts_update_cpu(&machine->interrupts, &machine->cpu);
-    arena_on_destroy(persistent, machine_destroy_cb, machine);
-    return machine;
+  }
+  cdrom_init(&machine->cdrom, config.disc, config.region);
+  machine->cdrom.trace = config.trace_cd;
+  if (config.trace_cd) {
+    // The trace bool gates the call sites; this makes the log show them.
+    psx::log::set_level(psx::log::Channel::Cdrom, psx::log::Level::Debug);
+  }
+  spu_init(&machine->spu, spu_ram, config.audio_sink);
+  machine->spu.cd_source.frame = machine_cd_audio;
+  machine->spu.cd_source.ctx = &machine->cdrom;
+  machine->spu_clock = SpuClock::Cycle;
+  mdec_init(&machine->mdec, mdec_input, mdec_output);
+  machine_seed_io_regs(machine);
+  cpu_reset(&machine->cpu);
+  machine_add_watch_pc(machine, MACHINE_SIDELOAD_HOOK);
+  // The TTY poller matches physical offsets A0h/B0h, so every fetch alias of
+  // those offsets is observed, not just the KSEG1 BIOS address.
+  machine_add_watch_pc(machine, 0x000000A0u);
+  machine_add_watch_pc(machine, 0x800000A0u);
+  machine_add_watch_pc(machine, 0xA00000A0u);
+  machine_add_watch_pc(machine, 0xBFC000A0u);
+  machine_add_watch_pc(machine, 0x9FC000A0u);
+  machine_add_watch_pc(machine, 0x000000B0u);
+  machine_add_watch_pc(machine, 0x800000B0u);
+  machine_add_watch_pc(machine, 0xA00000B0u);
+  machine_add_watch_pc(machine, 0xBFC000B0u);
+  machine_add_watch_pc(machine, 0x9FC000B0u);
+  interrupts_update_cpu(&machine->interrupts, &machine->cpu);
+  arena_on_destroy(persistent, machine_destroy_cb, machine);
+  return machine;
 }
 
 void machine_save_cards(Machine* machine) {
-    CHECK(machine);
-    for (u32 i = 0; i < 2; i++) {
-        Str path = machine->card_path[i];
-        u8* data = machine->sio0.port[i].card.data;
-        if (path.len <= 0 || !data) {
-            continue;
-        }
-        if (!file_write(path, data, MEMORY_CARD_SIZE)) {
-            LOG_ERROR(Card, "could not write memory card image: {}", path);
-        }
+  CHECK(machine);
+  for (u32 i = 0; i < 2; i++) {
+    Str path = machine->card_path[i];
+    u8* data = machine->sio0.port[i].card.data;
+    if (path.len <= 0 || !data) {
+      continue;
     }
+    if (!file_write(path, data, MEMORY_CARD_SIZE)) {
+      LOG_ERROR(Card, "could not write memory card image: {}", path);
+    }
+  }
 }
 
 bool machine_add_watch_pc(Machine* machine, u32 pc) {
-    CHECK(machine);
-    for (iz i = 0; i < machine->watch_count; i++) {
-        if (machine->watch_pc[i] == pc) {
-            return true;
-        }
+  CHECK(machine);
+  for (iz i = 0; i < machine->watch_count; i++) {
+    if (machine->watch_pc[i] == pc) {
+      return true;
     }
-    if (machine->watch_count >= (iz)countof(machine->watch_pc)) {
-        return false;
-    }
-    machine->watch_pc[machine->watch_count++] = pc;
-    return true;
+  }
+  if (machine->watch_count >= (iz)countof(machine->watch_pc)) {
+    return false;
+  }
+  machine->watch_pc[machine->watch_count++] = pc;
+  return true;
 }
 
 bool machine_watch_contains(Machine const* machine, u32 pc) {
-    CHECK(machine);
-    for (iz i = 0; i < machine->watch_count; i++) {
-        if (machine->watch_pc[i] == pc) {
-            return true;
-        }
+  CHECK(machine);
+  for (iz i = 0; i < machine->watch_count; i++) {
+    if (machine->watch_pc[i] == pc) {
+      return true;
     }
-    return false;
+  }
+  return false;
 }
 
 void machine_ack_watch(Machine* machine) {
-    CHECK(machine);
-    machine->watch_ack = true;
+  CHECK(machine);
+  machine->watch_ack = true;
 }
 
 void machine_reset(Machine* machine) {
-    CHECK(machine);
-    bus_reset(&machine->bus);
-    interrupts_reset(&machine->interrupts);
-    dma_reset(&machine->dma);
-    timers_reset(&machine->timers);
-    machine->timer_irq_levels = 0;
-    machine->device_cycles = 0;
-    machine->device_hblank_ticks = 0;
-    machine->device_vblank_ticks = 0;
-    sio0_reset(&machine->sio0);
-    sio1_reset(&machine->sio1);
-    cdrom_reset(&machine->cdrom);
-    cpu_reset(&machine->cpu);
-    gpu_reset(&machine->gpu);
-    spu_reset(&machine->spu);
-    mdec_reset(&machine->mdec);
-    machine->gpu_last_cycle = 0;
-    machine->slow_last_cycle = 0;
-    machine->dma_last_cycle = 0;
-    machine->spu_last_cycle = 0;
-    machine->mdec_last_cycle = 0;
-    machine->hblank_cursor = 0;
-    machine->vblank_cursor = 0;
-    machine->scheduler_started = false;
-    machine->watch_ack = false;
-    machine->bus.immediate = false;
-    mem_zero(machine->bus.ram, BUS_RAM_SIZE);
-    mem_zero(machine->bus.scratch, BUS_SCRATCH_SIZE);
-    mem_zero(machine->io_regs, (iz)sizeof(machine->io_regs));
-    machine_seed_io_regs(machine);
-    interrupts_update_cpu(&machine->interrupts, &machine->cpu);
+  CHECK(machine);
+  bus_reset(&machine->bus);
+  interrupts_reset(&machine->interrupts);
+  dma_reset(&machine->dma);
+  timers_reset(&machine->timers);
+  machine->timer_irq_levels = 0;
+  machine->device_cycles = 0;
+  machine->device_hblank_ticks = 0;
+  machine->device_vblank_ticks = 0;
+  sio0_reset(&machine->sio0);
+  sio1_reset(&machine->sio1);
+  cdrom_reset(&machine->cdrom);
+  cpu_reset(&machine->cpu);
+  gpu_reset(&machine->gpu);
+  spu_reset(&machine->spu);
+  mdec_reset(&machine->mdec);
+  machine->gpu_last_cycle = 0;
+  machine->slow_last_cycle = 0;
+  machine->dma_last_cycle = 0;
+  machine->spu_last_cycle = 0;
+  machine->mdec_last_cycle = 0;
+  machine->hblank_cursor = 0;
+  machine->vblank_cursor = 0;
+  machine->scheduler_started = false;
+  machine->watch_ack = false;
+  machine->bus.immediate = false;
+  mem_zero(machine->bus.ram, BUS_RAM_SIZE);
+  mem_zero(machine->bus.scratch, BUS_SCRATCH_SIZE);
+  mem_zero(machine->io_regs, (iz)sizeof(machine->io_regs));
+  machine_seed_io_regs(machine);
+  interrupts_update_cpu(&machine->interrupts, &machine->cpu);
 }
 
 void machine_set_spu_clock(Machine* machine, SpuClock clock) {
-    CHECK(machine);
-    machine->spu_clock = clock;
-    machine->spu.cycle_accum = 0;
-    machine->spu_last_cycle = machine->cpu.cycles_total;
+  CHECK(machine);
+  machine->spu_clock = clock;
+  machine->spu.cycle_accum = 0;
+  machine->spu_last_cycle = machine->cpu.cycles_total;
 }
 
 void machine_audio_sync(Machine* machine, u32 frames) {
-    CHECK(machine);
-    DCHECK(machine->spu_clock == SpuClock::Host);
-    spu_advance_frames(&machine->spu, frames);
+  CHECK(machine);
+  DCHECK(machine->spu_clock == SpuClock::Host);
+  spu_advance_frames(&machine->spu, frames);
 }
 
 // Timer sources are level lines; raise the CPU interrupt on a 0->1 transition.
-static void raise_timer_interrupts(Machine* machine, u32 cycles, u32 hblank_ticks,
-                                   u32 vblank_ticks) {
-    u32 timer_levels = timers_step(&machine->timers, cycles, hblank_ticks, vblank_ticks);
-    u32 timer_rising = timer_levels & ~machine->timer_irq_levels;
-    machine->timer_irq_levels = timer_levels;
+static void raise_timer_interrupts(Machine* machine, u32 cycles,
+                                   u32 hblank_ticks, u32 vblank_ticks) {
+  u32 timer_levels =
+      timers_step(&machine->timers, cycles, hblank_ticks, vblank_ticks);
+  u32 timer_rising = timer_levels & ~machine->timer_irq_levels;
+  machine->timer_irq_levels = timer_levels;
 
-    if (timer_rising & (1u << 0)) {
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_TIMER0);
-    }
-    if (timer_rising & (1u << 1)) {
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_TIMER1);
-    }
-    if (timer_rising & (1u << 2)) {
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_TIMER2);
-    }
+  if (timer_rising & (1u << 0)) {
+    interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_TIMER0);
+  }
+  if (timer_rising & (1u << 1)) {
+    interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_TIMER1);
+  }
+  if (timer_rising & (1u << 2)) {
+    interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_TIMER2);
+  }
 }
 
 // GP0(1Fh) is a latched request line: raise on assertion. I_STAT stays set
 // until software acknowledges it, even when the GPU flag is reset by GP1(02h).
 // ps1_docs/system/interrupts.md
 static void sync_gpu_irq(Machine* machine) {
-    if (machine->gpu.irq_request && !machine->gpu.irq_line) {
-        machine->gpu.irq_line = true;
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_GPU);
-    } else if (!machine->gpu.irq_request) {
-        machine->gpu.irq_line = false;
-    }
+  if (machine->gpu.irq_request && !machine->gpu.irq_line) {
+    machine->gpu.irq_line = true;
+    interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_GPU);
+  } else if (!machine->gpu.irq_request) {
+    machine->gpu.irq_line = false;
+  }
 }
 
 // CD-ROM interrupt source 2 is a level: (HINTSTS & HINTMSK) != 0. The I_STAT
@@ -643,29 +660,29 @@ static void sync_gpu_irq(Machine* machine) {
 // acknowledge re-latch below recovers from an acknowledge ordered before
 // HCLRCTL. ps1_docs/system/interrupts.md
 static void sync_cdrom_irq(Machine* machine) {
-    bool level = cdrom_irq_level(&machine->cdrom);
-    if (level && !machine->cdrom.irq_line) {
-        machine->cdrom.irq_line = true;
-        if (machine->cdrom.trace) {
-            LOG_DEBUG(Cdrom, "irq2 raise (hintsts {:02x} mask {:02x})", machine->cdrom.cause,
-                      machine->cdrom.hintmsk);
-        }
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CDROM);
-    } else if (!level) {
-        machine->cdrom.irq_line = false;
+  bool level = cdrom_irq_level(&machine->cdrom);
+  if (level && !machine->cdrom.irq_line) {
+    machine->cdrom.irq_line = true;
+    if (machine->cdrom.trace) {
+      LOG_DEBUG(Cdrom, "irq2 raise (hintsts {:02x} mask {:02x})",
+                machine->cdrom.cause, machine->cdrom.hintmsk);
     }
+    interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CDROM);
+  } else if (!level) {
+    machine->cdrom.irq_line = false;
+  }
 }
 
 // SPU interrupt source 9 is a level: STATX bit 6 latched while ATTR bit 6
 // enables it. ps1_docs/spu/soundprocessingunitspu.md, SPUSTAT.
 static void sync_spu_irq(Machine* machine) {
-    bool level = spu_irq_level(&machine->spu);
-    if (level && !machine->spu.irq_line) {
-        machine->spu.irq_line = true;
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_SPU);
-    } else if (!level) {
-        machine->spu.irq_line = false;
-    }
+  bool level = spu_irq_level(&machine->spu);
+  if (level && !machine->spu.irq_line) {
+    machine->spu.irq_line = true;
+    interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_SPU);
+  } else if (!level) {
+    machine->spu.irq_line = false;
+  }
 }
 
 #if defined(_MSC_VER)
@@ -680,152 +697,154 @@ static u64 profile_tsc_hz = 0;
 static bool profile_host_clock = false;
 
 u64 machine_profile_tsc_hz() {
-    // QPC is a VM exit on some hosts, which makes it useless for whole-frame
-    // profiling: the timer would dominate the profile. The invariant TSC is a
-    // single instruction; calibrate it once against os_time_ns.
+  // QPC is a VM exit on some hosts, which makes it useless for whole-frame
+  // profiling: the timer would dominate the profile. The invariant TSC is a
+  // single instruction; calibrate it once against os_time_ns.
 #if defined(_MSC_VER) || defined(__x86_64__) || defined(__i386__)
-    if (profile_tsc_hz == 0 && !profile_host_clock) {
-        u64 host_start = os_time_ns();
-        u64 tsc_start = profile_rdtsc();
-        u64 host_end = host_start;
-        while (host_end - host_start < 5'000'000ull) {
-            host_end = os_time_ns();
-        }
-        u64 tsc_end = profile_rdtsc();
-        u64 host_delta = host_end - host_start;
-        u64 tsc_delta = tsc_end - tsc_start;
-        if (host_delta == 0 || tsc_delta == 0) {
-            profile_host_clock = true;
-        } else {
-            profile_tsc_hz = tsc_delta * 1'000'000'000ull / host_delta;
-            if (profile_tsc_hz == 0) {
-                profile_host_clock = true;
-            }
-        }
+  if (profile_tsc_hz == 0 && !profile_host_clock) {
+    u64 host_start = os_time_ns();
+    u64 tsc_start = profile_rdtsc();
+    u64 host_end = host_start;
+    while (host_end - host_start < 5'000'000ull) {
+      host_end = os_time_ns();
     }
+    u64 tsc_end = profile_rdtsc();
+    u64 host_delta = host_end - host_start;
+    u64 tsc_delta = tsc_end - tsc_start;
+    if (host_delta == 0 || tsc_delta == 0) {
+      profile_host_clock = true;
+    } else {
+      profile_tsc_hz = tsc_delta * 1'000'000'000ull / host_delta;
+      if (profile_tsc_hz == 0) {
+        profile_host_clock = true;
+      }
+    }
+  }
 #endif
-    if (profile_host_clock || profile_tsc_hz == 0) {
-        return 1'000'000'000ull;
-    }
-    return profile_tsc_hz;
+  if (profile_host_clock || profile_tsc_hz == 0) {
+    return 1'000'000'000ull;
+  }
+  return profile_tsc_hz;
 }
 
 u64 machine_profile_now_ticks() {
-    if (profile_host_clock) {
-        return os_time_ns();
-    }
-    return profile_rdtsc();
+  if (profile_host_clock) {
+    return os_time_ns();
+  }
+  return profile_rdtsc();
 }
 
 u64 machine_profile_now_ns() {
-    u64 hz = machine_profile_tsc_hz();
-    u64 ticks = machine_profile_now_ticks();
-    return ticks / hz * 1'000'000'000ull + (ticks % hz) * 1'000'000'000ull / hz;
+  u64 hz = machine_profile_tsc_hz();
+  u64 ticks = machine_profile_now_ticks();
+  return ticks / hz * 1'000'000'000ull + (ticks % hz) * 1'000'000'000ull / hz;
 }
 
 u32 machine_step(Machine* machine) {
-    DCHECK(machine);
+  DCHECK(machine);
 
-    MachineProfile* profile = machine->profile;
-    ExecutionStats* stats = machine->cache.stats;
-    if (stats != nullptr && stats->now_ticks == nullptr) {
-        stats = nullptr;
-    }
-    u64 t0 = profile ? machine_profile_now_ns() : 0;
-    u32 stats_pc = stats ? machine->cpu.pc : 0;
-    u64 stats_start_ns = stats ? stats->now_ticks() : 0;
+  MachineProfile* profile = machine->profile;
+  ExecutionStats* stats = machine->cache.stats;
+  if (stats != nullptr && stats->now_ticks == nullptr) {
+    stats = nullptr;
+  }
+  u64 t0 = profile ? machine_profile_now_ns() : 0;
+  u32 stats_pc = stats ? machine->cpu.pc : 0;
+  u64 stats_start_ns = stats ? stats->now_ticks() : 0;
 
-    u32 cycles = cpu_step(&machine->cpu, &machine->bus);
-    u64 t1 = profile ? machine_profile_now_ns() : 0;
-    if (stats != nullptr) {
-        stats->precise_ticks += stats->now_ticks() - stats_start_ns;
-        stats->precise_cycles += cycles;
-        if (bus_fetch_is_ram(&machine->bus, stats_pc)) {
-            stats->ram_cycles += cycles;
-        } else if (bus_fetch_is_bios(&machine->bus, stats_pc)) {
-            stats->bios_cycles += cycles;
-        } else {
-            u32 paddr = stats_pc & 0x1FFFFFFFu;
-            if (paddr < 0x10000u) {
-                stats->low_ram_cycles += cycles;
-            } else if (paddr >= BUS_SCRATCH_BASE && paddr < BUS_SCRATCH_BASE + BUS_SCRATCH_SIZE) {
-                stats->scratch_cycles += cycles;
-            } else {
-                stats->other_cycles += cycles;
-            }
-        }
+  u32 cycles = cpu_step(&machine->cpu, &machine->bus);
+  u64 t1 = profile ? machine_profile_now_ns() : 0;
+  if (stats != nullptr) {
+    stats->precise_ticks += stats->now_ticks() - stats_start_ns;
+    stats->precise_cycles += cycles;
+    if (bus_fetch_is_ram(&machine->bus, stats_pc)) {
+      stats->ram_cycles += cycles;
+    } else if (bus_fetch_is_bios(&machine->bus, stats_pc)) {
+      stats->bios_cycles += cycles;
+    } else {
+      u32 paddr = stats_pc & 0x1FFFFFFFu;
+      if (paddr < 0x10000u) {
+        stats->low_ram_cycles += cycles;
+      } else if (paddr >= BUS_SCRATCH_BASE &&
+                 paddr < BUS_SCRATCH_BASE + BUS_SCRATCH_SIZE) {
+        stats->scratch_cycles += cycles;
+      } else {
+        stats->other_cycles += cycles;
+      }
     }
+  }
 
-    // DMA starts are visible on the instruction that requests them.
-    dma_run_pending(machine);
-    u64 t2 = profile ? machine_profile_now_ns() : 0;
+  // DMA starts are visible on the instruction that requests them.
+  dma_run_pending(machine);
+  u64 t2 = profile ? machine_profile_now_ns() : 0;
 
-    u32 hblank_before = machine->gpu.hblank_count;
-    u32 vblank_before = machine->gpu.vblank_count;
-    if (gpu_step(&machine->gpu, cycles)) {
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_VBLANK);
-        spu_flush(&machine->spu);
-    }
-    u32 hblank_ticks = machine->gpu.hblank_count - hblank_before;
-    u32 vblank_ticks = machine->gpu.vblank_count - vblank_before;
-    u64 t3 = profile ? machine_profile_now_ns() : 0;
+  u32 hblank_before = machine->gpu.hblank_count;
+  u32 vblank_before = machine->gpu.vblank_count;
+  if (gpu_step(&machine->gpu, cycles)) {
+    interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_VBLANK);
+    spu_flush(&machine->spu);
+  }
+  u32 hblank_ticks = machine->gpu.hblank_count - hblank_before;
+  u32 vblank_ticks = machine->gpu.vblank_count - vblank_before;
+  u64 t3 = profile ? machine_profile_now_ns() : 0;
 
-    // The three timer state machines are the expensive part of the per-step
-    // fan-out, so they advance on the batch boundary with the cycles and hblank
-    // events they are owed. Every other device stays on instruction time, which
-    // keeps command handshakes and IRQ edges exact.
-    machine->device_cycles += cycles;
-    machine->device_hblank_ticks += hblank_ticks;
-    machine->device_vblank_ticks += vblank_ticks;
-    if (machine->device_cycles >= MACHINE_DEVICE_BATCH_CYCLES) {
-        u32 batch = machine->device_cycles;
-        u32 batch_hblank_ticks = machine->device_hblank_ticks;
-        u32 batch_vblank_ticks = machine->device_vblank_ticks;
-        machine->device_cycles = 0;
-        machine->device_hblank_ticks = 0;
-        machine->device_vblank_ticks = 0;
-        raise_timer_interrupts(machine, batch, batch_hblank_ticks, batch_vblank_ticks);
-    }
-    u64 t4 = profile ? machine_profile_now_ns() : 0;
+  // The three timer state machines are the expensive part of the per-step
+  // fan-out, so they advance on the batch boundary with the cycles and hblank
+  // events they are owed. Every other device stays on instruction time, which
+  // keeps command handshakes and IRQ edges exact.
+  machine->device_cycles += cycles;
+  machine->device_hblank_ticks += hblank_ticks;
+  machine->device_vblank_ticks += vblank_ticks;
+  if (machine->device_cycles >= MACHINE_DEVICE_BATCH_CYCLES) {
+    u32 batch = machine->device_cycles;
+    u32 batch_hblank_ticks = machine->device_hblank_ticks;
+    u32 batch_vblank_ticks = machine->device_vblank_ticks;
+    machine->device_cycles = 0;
+    machine->device_hblank_ticks = 0;
+    machine->device_vblank_ticks = 0;
+    raise_timer_interrupts(machine, batch, batch_hblank_ticks,
+                           batch_vblank_ticks);
+  }
+  u64 t4 = profile ? machine_profile_now_ns() : 0;
 
-    sync_gpu_irq(machine);
-    // SIO steps are no-ops when no request is pending or maturing.
-    if ((machine->sio0.irq || machine->sio0.irq_wait_cycles != 0) &&
-        sio0_step(&machine->sio0, cycles)) {
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CONTROLLER);
-    }
-    if (machine->sio1.irq && sio1_step(&machine->sio1, cycles)) {
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_SIO);
-    }
-    dma_tick(machine, cycles);
-    mdec_step(&machine->mdec, cycles);
-    if (machine->spu_clock == SpuClock::Cycle) {
-        spu_step(&machine->spu, cycles);
-    }
-    cdrom_step(&machine->cdrom, cycles);
-    sync_cdrom_irq(machine);
-    sync_spu_irq(machine);
-    interrupts_update_cpu(&machine->interrupts, &machine->cpu);
-    machine->bus.immediate = false;
-    machine->scheduler_started = false;
-    machine->watch_ack = false;
-    u64 t5 = profile ? machine_profile_now_ns() : 0;
+  sync_gpu_irq(machine);
+  // SIO steps are no-ops when no request is pending or maturing.
+  if ((machine->sio0.irq || machine->sio0.irq_wait_cycles != 0) &&
+      sio0_step(&machine->sio0, cycles)) {
+    interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CONTROLLER);
+  }
+  if (machine->sio1.irq && sio1_step(&machine->sio1, cycles)) {
+    interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_SIO);
+  }
+  dma_tick(machine, cycles);
+  mdec_step(&machine->mdec, cycles);
+  if (machine->spu_clock == SpuClock::Cycle) {
+    spu_step(&machine->spu, cycles);
+  }
+  cdrom_step(&machine->cdrom, cycles);
+  sync_cdrom_irq(machine);
+  sync_spu_irq(machine);
+  interrupts_update_cpu(&machine->interrupts, &machine->cpu);
+  machine->bus.immediate = false;
+  machine->scheduler_started = false;
+  machine->watch_ack = false;
+  u64 t5 = profile ? machine_profile_now_ns() : 0;
 
-    if (profile) {
-        profile->cpu_ns += t1 - t0;
-        profile->device_ns += (t2 - t1) + (t5 - t4);
-        profile->gpu_ns += t3 - t2;
-        profile->timer_ns += t4 - t3;
-    }
-    return cycles;
+  if (profile) {
+    profile->cpu_ns += t1 - t0;
+    profile->device_ns += (t2 - t1) + (t5 - t4);
+    profile->gpu_ns += t3 - t2;
+    profile->timer_ns += t4 - t3;
+  }
+  return cycles;
 }
 
 struct MachineDeadlines {
-    u64 gpu;
-    u64 slow;
-    u64 dma;
-    u64 spu;
-    u64 mdec;
+  u64 gpu;
+  u64 slow;
+  u64 dma;
+  u64 spu;
+  u64 mdec;
 };
 
 inline constexpr u64 MACHINE_NO_DEADLINE = ~(u64)0;
@@ -833,265 +852,268 @@ inline constexpr u64 MACHINE_NO_DEADLINE = ~(u64)0;
 // Deadlines are absolute and anchored to the last service, so a block that
 // overshoots one is serviced with the true elapsed delta and cannot drift.
 static MachineDeadlines machine_deadlines(Machine* machine) {
-    u64 now = machine->cpu.cycles_total;
-    u64 gpu = machine->gpu_last_cycle + gpu_next_event_cycles(&machine->gpu);
-    u64 slow = machine->slow_last_cycle + MACHINE_DEVICE_BATCH_CYCLES;
-    u64 spu = machine->spu_clock == SpuClock::Cycle
-                  ? machine->spu_last_cycle + spu_next_sample_cycles(&machine->spu)
-                  : MACHINE_NO_DEADLINE;
+  u64 now = machine->cpu.cycles_total;
+  u64 gpu = machine->gpu_last_cycle + gpu_next_event_cycles(&machine->gpu);
+  u64 slow = machine->slow_last_cycle + MACHINE_DEVICE_BATCH_CYCLES;
+  u64 spu =
+      machine->spu_clock == SpuClock::Cycle
+          ? machine->spu_last_cycle + spu_next_sample_cycles(&machine->spu)
+          : MACHINE_NO_DEADLINE;
 
-    u32 dma_delta = dma_next_event_cycles(&machine->dma);
-    u64 dma = dma_delta == 0xFFFFFFFFu ? MACHINE_NO_DEADLINE : machine->dma_last_cycle + dma_delta;
+  u32 dma_delta = dma_next_event_cycles(&machine->dma);
+  u64 dma = dma_delta == 0xFFFFFFFFu ? MACHINE_NO_DEADLINE
+                                     : machine->dma_last_cycle + dma_delta;
 
-    u32 mdec_delta = mdec_next_event_cycles(&machine->mdec);
-    u64 mdec =
-        mdec_delta == 0xFFFFFFFFu ? MACHINE_NO_DEADLINE : machine->mdec_last_cycle + mdec_delta;
+  u32 mdec_delta = mdec_next_event_cycles(&machine->mdec);
+  u64 mdec = mdec_delta == 0xFFFFFFFFu ? MACHINE_NO_DEADLINE
+                                       : machine->mdec_last_cycle + mdec_delta;
 
-    if (gpu < now) {
-        gpu = now;
-    }
-    if (slow < now) {
-        slow = now;
-    }
-    if (spu < now) {
-        spu = now;
-    }
-    if (dma < now) {
-        dma = now;
-    }
-    if (mdec < now) {
-        mdec = now;
-    }
-    return {gpu, slow, dma, spu, mdec};
+  if (gpu < now) {
+    gpu = now;
+  }
+  if (slow < now) {
+    slow = now;
+  }
+  if (spu < now) {
+    spu = now;
+  }
+  if (dma < now) {
+    dma = now;
+  }
+  if (mdec < now) {
+    mdec = now;
+  }
+  return {gpu, slow, dma, spu, mdec};
 }
 
 static void machine_service_gpu(Machine* machine) {
-    u64 now = machine->cpu.cycles_total;
-    u32 delta = (u32)(now - machine->gpu_last_cycle);
-    if (gpu_step(&machine->gpu, delta)) {
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_VBLANK);
-        spu_flush(&machine->spu);
-    }
-    machine->gpu_last_cycle = now;
+  u64 now = machine->cpu.cycles_total;
+  u32 delta = (u32)(now - machine->gpu_last_cycle);
+  if (gpu_step(&machine->gpu, delta)) {
+    interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_VBLANK);
+    spu_flush(&machine->spu);
+  }
+  machine->gpu_last_cycle = now;
 }
 
 static void machine_service_slow(Machine* machine) {
-    u64 now = machine->cpu.cycles_total;
-    u32 delta = (u32)(now - machine->slow_last_cycle);
-    u32 hblank_ticks = machine->gpu.hblank_count - machine->hblank_cursor;
-    u32 vblank_ticks = machine->gpu.vblank_count - machine->vblank_cursor;
-    MachineProfile* profile = machine->profile;
+  u64 now = machine->cpu.cycles_total;
+  u32 delta = (u32)(now - machine->slow_last_cycle);
+  u32 hblank_ticks = machine->gpu.hblank_count - machine->hblank_cursor;
+  u32 vblank_ticks = machine->gpu.vblank_count - machine->vblank_cursor;
+  MachineProfile* profile = machine->profile;
 
-    u64 t0 = profile ? machine_profile_now_ns() : 0;
-    raise_timer_interrupts(machine, delta, hblank_ticks, vblank_ticks);
-    u64 t1 = profile ? machine_profile_now_ns() : 0;
-    // SIO steps are no-ops when no request is pending or maturing.
-    if ((machine->sio0.irq || machine->sio0.irq_wait_cycles != 0) &&
-        sio0_step(&machine->sio0, delta)) {
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CONTROLLER);
-    }
-    if (machine->sio1.irq && sio1_step(&machine->sio1, delta)) {
-        interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_SIO);
-    }
-    u64 t2 = profile ? machine_profile_now_ns() : 0;
-    cdrom_step(&machine->cdrom, delta);
-    if (profile) {
-        u64 t4 = machine_profile_now_ns();
-        profile->slow_timer_ns += t1 - t0;
-        profile->slow_sio_ns += t2 - t1;
-        profile->slow_cd_ns += t4 - t2;
-    }
+  u64 t0 = profile ? machine_profile_now_ns() : 0;
+  raise_timer_interrupts(machine, delta, hblank_ticks, vblank_ticks);
+  u64 t1 = profile ? machine_profile_now_ns() : 0;
+  // SIO steps are no-ops when no request is pending or maturing.
+  if ((machine->sio0.irq || machine->sio0.irq_wait_cycles != 0) &&
+      sio0_step(&machine->sio0, delta)) {
+    interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_CONTROLLER);
+  }
+  if (machine->sio1.irq && sio1_step(&machine->sio1, delta)) {
+    interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_SIO);
+  }
+  u64 t2 = profile ? machine_profile_now_ns() : 0;
+  cdrom_step(&machine->cdrom, delta);
+  if (profile) {
+    u64 t4 = machine_profile_now_ns();
+    profile->slow_timer_ns += t1 - t0;
+    profile->slow_sio_ns += t2 - t1;
+    profile->slow_cd_ns += t4 - t2;
+  }
 
-    machine->slow_last_cycle = now;
-    machine->hblank_cursor = machine->gpu.hblank_count;
-    machine->vblank_cursor = machine->gpu.vblank_count;
+  machine->slow_last_cycle = now;
+  machine->hblank_cursor = machine->gpu.hblank_count;
+  machine->vblank_cursor = machine->gpu.vblank_count;
 }
 
 static void machine_service_dma(Machine* machine) {
-    u64 now = machine->cpu.cycles_total;
-    dma_tick(machine, (u32)(now - machine->dma_last_cycle));
-    machine->dma_last_cycle = now;
+  u64 now = machine->cpu.cycles_total;
+  dma_tick(machine, (u32)(now - machine->dma_last_cycle));
+  machine->dma_last_cycle = now;
 }
 
 static void machine_service_mdec(Machine* machine) {
-    u64 now = machine->cpu.cycles_total;
-    mdec_step(&machine->mdec, (u32)(now - machine->mdec_last_cycle));
-    machine->mdec_last_cycle = now;
+  u64 now = machine->cpu.cycles_total;
+  mdec_step(&machine->mdec, (u32)(now - machine->mdec_last_cycle));
+  machine->mdec_last_cycle = now;
 }
 
 static void machine_service_spu(Machine* machine) {
-    u64 now = machine->cpu.cycles_total;
-    spu_step(&machine->spu, (u32)(now - machine->spu_last_cycle));
-    machine->spu_last_cycle = now;
+  u64 now = machine->cpu.cycles_total;
+  spu_step(&machine->spu, (u32)(now - machine->spu_last_cycle));
+  machine->spu_last_cycle = now;
 }
 
 static void machine_service_immediate(Machine* machine) {
-    // Consume the time owed to an earlier transfer before a new start, then
-    // anchor the new transfer's delay at this cycle.
-    machine_service_dma(machine);
-    dma_run_pending(machine);
-    machine->dma_last_cycle = machine->cpu.cycles_total;
+  // Consume the time owed to an earlier transfer before a new start, then
+  // anchor the new transfer's delay at this cycle.
+  machine_service_dma(machine);
+  dma_run_pending(machine);
+  machine->dma_last_cycle = machine->cpu.cycles_total;
 
-    sync_gpu_irq(machine);
-    sync_cdrom_irq(machine);
-    sync_spu_irq(machine);
-    machine->bus.immediate = false;
-    interrupts_update_cpu(&machine->interrupts, &machine->cpu);
+  sync_gpu_irq(machine);
+  sync_cdrom_irq(machine);
+  sync_spu_irq(machine);
+  machine->bus.immediate = false;
+  interrupts_update_cpu(&machine->interrupts, &machine->cpu);
 }
 
 static void machine_service_due(Machine* machine, MachineDeadlines deadlines) {
-    u64 now = machine->cpu.cycles_total;
-    MachineProfile* profile = machine->profile;
+  u64 now = machine->cpu.cycles_total;
+  MachineProfile* profile = machine->profile;
+  if (profile) {
+    profile->services++;
+  }
+  if (deadlines.gpu <= now) {
+    u64 t0 = profile ? machine_profile_now_ns() : 0;
+    machine_service_gpu(machine);
     if (profile) {
-        profile->services++;
+      profile->gpu_ns += machine_profile_now_ns() - t0;
     }
-    if (deadlines.gpu <= now) {
-        u64 t0 = profile ? machine_profile_now_ns() : 0;
-        machine_service_gpu(machine);
-        if (profile) {
-            profile->gpu_ns += machine_profile_now_ns() - t0;
-        }
-    }
-    if (deadlines.slow <= now) {
-        u64 t0 = profile ? machine_profile_now_ns() : 0;
-        machine_service_slow(machine);
-        if (profile) {
-            profile->timer_ns += machine_profile_now_ns() - t0;
-        }
-    }
-    // MDEC before DMA so a DMA deadline at the same cycle sees fresh output.
-    if (deadlines.mdec <= now) {
-        machine_service_mdec(machine);
-    }
-    if (deadlines.dma <= now) {
-        u64 t0 = profile ? machine_profile_now_ns() : 0;
-        machine_service_dma(machine);
-        if (profile) {
-            profile->dma_ns += machine_profile_now_ns() - t0;
-        }
-    }
-    if (deadlines.spu <= now) {
-        u64 t0 = profile ? machine_profile_now_ns() : 0;
-        machine_service_spu(machine);
-        if (profile) {
-            profile->spu_ns += machine_profile_now_ns() - t0;
-        }
-    }
-    u64 t_sync = profile ? machine_profile_now_ns() : 0;
-    sync_gpu_irq(machine);
-    u64 t_cd = profile ? machine_profile_now_ns() : 0;
-    sync_cdrom_irq(machine);
-    u64 t_spu = profile ? machine_profile_now_ns() : 0;
-    sync_spu_irq(machine);
-    u64 t_irq = profile ? machine_profile_now_ns() : 0;
-    interrupts_update_cpu(&machine->interrupts, &machine->cpu);
+  }
+  if (deadlines.slow <= now) {
+    u64 t0 = profile ? machine_profile_now_ns() : 0;
+    machine_service_slow(machine);
     if (profile) {
-        profile->sync_gpu_ns += t_cd - t_sync;
-        profile->sync_cd_ns += t_spu - t_cd;
-        profile->sync_spu_ns += t_irq - t_spu;
-        profile->sync_irq_ns += machine_profile_now_ns() - t_irq;
+      profile->timer_ns += machine_profile_now_ns() - t0;
     }
+  }
+  // MDEC before DMA so a DMA deadline at the same cycle sees fresh output.
+  if (deadlines.mdec <= now) {
+    machine_service_mdec(machine);
+  }
+  if (deadlines.dma <= now) {
+    u64 t0 = profile ? machine_profile_now_ns() : 0;
+    machine_service_dma(machine);
+    if (profile) {
+      profile->dma_ns += machine_profile_now_ns() - t0;
+    }
+  }
+  if (deadlines.spu <= now) {
+    u64 t0 = profile ? machine_profile_now_ns() : 0;
+    machine_service_spu(machine);
+    if (profile) {
+      profile->spu_ns += machine_profile_now_ns() - t0;
+    }
+  }
+  u64 t_sync = profile ? machine_profile_now_ns() : 0;
+  sync_gpu_irq(machine);
+  u64 t_cd = profile ? machine_profile_now_ns() : 0;
+  sync_cdrom_irq(machine);
+  u64 t_spu = profile ? machine_profile_now_ns() : 0;
+  sync_spu_irq(machine);
+  u64 t_irq = profile ? machine_profile_now_ns() : 0;
+  interrupts_update_cpu(&machine->interrupts, &machine->cpu);
+  if (profile) {
+    profile->sync_gpu_ns += t_cd - t_sync;
+    profile->sync_cd_ns += t_spu - t_cd;
+    profile->sync_spu_ns += t_irq - t_spu;
+    profile->sync_irq_ns += machine_profile_now_ns() - t_irq;
+  }
 }
 
 u64 machine_run(Machine* machine, u64 cycle_limit, bool stop_on_frame) {
-    CHECK(machine);
+  CHECK(machine);
 
-    // Switching from precise stepping means the device cursors are stale.
-    // Start a fresh scheduled session at the current cycle.
-    if (!machine->scheduler_started) {
-        // Flush the precise path's residual timer batch before resyncing, or
-        // those sub-batch owed cycles would be skipped.
-        if (machine->device_cycles > 0) {
-            raise_timer_interrupts(machine, machine->device_cycles, machine->device_hblank_ticks,
-                                   machine->device_vblank_ticks);
-            machine->device_cycles = 0;
-            machine->device_hblank_ticks = 0;
-            machine->device_vblank_ticks = 0;
-        }
-        u64 now = machine->cpu.cycles_total;
-        machine->gpu_last_cycle = now;
-        machine->slow_last_cycle = now;
-        machine->dma_last_cycle = now;
-        machine->spu_last_cycle = now;
-        machine->mdec_last_cycle = now;
-        machine->hblank_cursor = machine->gpu.hblank_count;
-        machine->vblank_cursor = machine->gpu.vblank_count;
-        machine->scheduler_started = true;
+  // Switching from precise stepping means the device cursors are stale.
+  // Start a fresh scheduled session at the current cycle.
+  if (!machine->scheduler_started) {
+    // Flush the precise path's residual timer batch before resyncing, or
+    // those sub-batch owed cycles would be skipped.
+    if (machine->device_cycles > 0) {
+      raise_timer_interrupts(machine, machine->device_cycles,
+                             machine->device_hblank_ticks,
+                             machine->device_vblank_ticks);
+      machine->device_cycles = 0;
+      machine->device_hblank_ticks = 0;
+      machine->device_vblank_ticks = 0;
+    }
+    u64 now = machine->cpu.cycles_total;
+    machine->gpu_last_cycle = now;
+    machine->slow_last_cycle = now;
+    machine->dma_last_cycle = now;
+    machine->spu_last_cycle = now;
+    machine->mdec_last_cycle = now;
+    machine->hblank_cursor = machine->gpu.hblank_count;
+    machine->vblank_cursor = machine->gpu.vblank_count;
+    machine->scheduler_started = true;
+  }
+
+  u64 start = machine->cpu.cycles_total;
+  u64 end = start + cycle_limit;
+  CpuWatch watch{machine->watch_pc, machine->watch_count, &machine->watch_ack};
+
+  for (;;) {
+    u64 now = machine->cpu.cycles_total;
+    if (now >= end) {
+      break;
     }
 
-    u64 start = machine->cpu.cycles_total;
-    u64 end = start + cycle_limit;
-    CpuWatch watch{machine->watch_pc, machine->watch_count, &machine->watch_ack};
-
-    for (;;) {
-        u64 now = machine->cpu.cycles_total;
-        if (now >= end) {
-            break;
-        }
-
-        // Sampled once per device deadline (at most every
-        // MACHINE_DEVICE_BATCH_CYCLES), which is fine-grained enough to expose a
-        // polling loop without touching the CPU's inner block loop.
-        TraceDev* trace = machine->trace_dev;
-        if (trace) {
-            u32 field = machine->gpu.field_index;
-            if (field > trace->field) {
-                trace_dev_field_end(trace);
-            } else if (field == trace->field) {
-                trace_dev_sample(trace, field, machine->cpu.pc);
-            }
-        }
-
-        MachineDeadlines deadlines = machine_deadlines(machine);
-        u64 target = deadlines.gpu;
-        if (deadlines.slow < target) {
-            target = deadlines.slow;
-        }
-        if (deadlines.dma < target) {
-            target = deadlines.dma;
-        }
-        if (deadlines.spu < target) {
-            target = deadlines.spu;
-        }
-        if (deadlines.mdec < target) {
-            target = deadlines.mdec;
-        }
-        if (end < target) {
-            target = end;
-        }
-
-        u64 cpu_start_ns = machine->profile ? machine_profile_now_ns() : 0;
-        CpuRunStop stop =
-            cpu_run_until(&machine->cpu, &machine->bus, &machine->cache, target, watch);
-        u64 cpu_end_ns = machine->profile ? machine_profile_now_ns() : 0;
-        if (stop == CpuRunStop::WatchPc) {
-            // A watch stop is an observation boundary, not a device boundary.
-            // Service any deadline the CPU has already passed so frequent
-            // observation PCs (the BIOS TTY sites) cannot starve the GPU.
-            machine_service_due(machine, machine_deadlines(machine));
-            if (machine->profile) {
-                machine->profile->cpu_ns += cpu_end_ns - cpu_start_ns;
-            }
-            break;
-        }
-        if (stop == CpuRunStop::Immediate) {
-            machine_service_immediate(machine);
-            if (machine->profile) {
-                machine->profile->cpu_ns += cpu_end_ns - cpu_start_ns;
-            }
-            if (stop_on_frame && machine->gpu.frame_ready) {
-                break;
-            }
-            continue;
-        }
-
-        machine_service_due(machine, deadlines);
-        if (machine->profile) {
-            machine->profile->cpu_ns += cpu_end_ns - cpu_start_ns;
-        }
-        if (stop_on_frame && machine->gpu.frame_ready) {
-            break;
-        }
+    // Sampled once per device deadline (at most every
+    // MACHINE_DEVICE_BATCH_CYCLES), which is fine-grained enough to expose a
+    // polling loop without touching the CPU's inner block loop.
+    TraceDev* trace = machine->trace_dev;
+    if (trace) {
+      u32 field = machine->gpu.field_index;
+      if (field > trace->field) {
+        trace_dev_field_end(trace);
+      } else if (field == trace->field) {
+        trace_dev_sample(trace, field, machine->cpu.pc);
+      }
     }
-    return machine->cpu.cycles_total - start;
+
+    MachineDeadlines deadlines = machine_deadlines(machine);
+    u64 target = deadlines.gpu;
+    if (deadlines.slow < target) {
+      target = deadlines.slow;
+    }
+    if (deadlines.dma < target) {
+      target = deadlines.dma;
+    }
+    if (deadlines.spu < target) {
+      target = deadlines.spu;
+    }
+    if (deadlines.mdec < target) {
+      target = deadlines.mdec;
+    }
+    if (end < target) {
+      target = end;
+    }
+
+    u64 cpu_start_ns = machine->profile ? machine_profile_now_ns() : 0;
+    CpuRunStop stop = cpu_run_until(&machine->cpu, &machine->bus,
+                                    &machine->cache, target, watch);
+    u64 cpu_end_ns = machine->profile ? machine_profile_now_ns() : 0;
+    if (stop == CpuRunStop::WatchPc) {
+      // A watch stop is an observation boundary, not a device boundary.
+      // Service any deadline the CPU has already passed so frequent
+      // observation PCs (the BIOS TTY sites) cannot starve the GPU.
+      machine_service_due(machine, machine_deadlines(machine));
+      if (machine->profile) {
+        machine->profile->cpu_ns += cpu_end_ns - cpu_start_ns;
+      }
+      break;
+    }
+    if (stop == CpuRunStop::Immediate) {
+      machine_service_immediate(machine);
+      if (machine->profile) {
+        machine->profile->cpu_ns += cpu_end_ns - cpu_start_ns;
+      }
+      if (stop_on_frame && machine->gpu.frame_ready) {
+        break;
+      }
+      continue;
+    }
+
+    machine_service_due(machine, deadlines);
+    if (machine->profile) {
+      machine->profile->cpu_ns += cpu_end_ns - cpu_start_ns;
+    }
+    if (stop_on_frame && machine->gpu.frame_ready) {
+      break;
+    }
+  }
+  return machine->cpu.cycles_total - start;
 }

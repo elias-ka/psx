@@ -9,8 +9,9 @@
 // not pull in <format>.
 template <>
 struct std::formatter<Str, char> : std::formatter<std::string_view, char> {
-    template <typename FormatContext>
-    auto format(Str s, FormatContext& ctx) const {
-        return std::formatter<std::string_view, char>::format(std::string_view(s), ctx);
-    }
+  template <typename FormatContext>
+  auto format(Str s, FormatContext& ctx) const {
+    return std::formatter<std::string_view, char>::format(std::string_view(s),
+                                                          ctx);
+  }
 };

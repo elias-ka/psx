@@ -9,76 +9,78 @@ static bool is_kseg1(u32 addr) { return (addr & 0xE0000000) == 0xA0000000; }
 static u32 const SEGMENT_BASES[] = {0x00000000u, 0x80000000u, 0xA0000000u};
 
 static Region* find_region(Bus* bus, u32 paddr) {
-    for (iz i = 0; i < bus->io_count; i++) {
-        Region* region = &bus->io[i];
-        if (paddr >= region->base && paddr < region->base + region->size) {
-            return region;
-        }
+  for (iz i = 0; i < bus->io_count; i++) {
+    Region* region = &bus->io[i];
+    if (paddr >= region->base && paddr < region->base + region->size) {
+      return region;
     }
-    return nullptr;
+  }
+  return nullptr;
 }
 
 // Map `size` bytes of host memory starting at virtual address `vbase` into a
 // page table. `host_mask` wraps the host buffer for mirrored ranges.
-static void map_pages(u8** table, u32 vbase, u32 size, u8* host, u32 host_mask) {
-    u32 first = vbase >> BUS_PAGE_SHIFT;
-    u32 count = size >> BUS_PAGE_SHIFT;
-    for (u32 i = 0; i < count; i++) {
-        table[first + i] = host + ((i << BUS_PAGE_SHIFT) & host_mask);
-    }
+static void map_pages(u8** table, u32 vbase, u32 size, u8* host,
+                      u32 host_mask) {
+  u32 first = vbase >> BUS_PAGE_SHIFT;
+  u32 count = size >> BUS_PAGE_SHIFT;
+  for (u32 i = 0; i < count; i++) {
+    table[first + i] = host + ((i << BUS_PAGE_SHIFT) & host_mask);
+  }
 }
 
 // A region that shares a page with a mapped RAM or BIOS page would be served by
 // the fast path instead of its handler. Reject that at registration time.
 static bool overlaps_fast_page(Bus* bus, u32 paddr, u32 size) {
-    u32 first = paddr >> BUS_PAGE_SHIFT;
-    u32 last = (paddr + size - 1) >> BUS_PAGE_SHIFT;
-    for (u32 i = first; i <= last; i++) {
-        if (bus->read_page[i] || bus->write_page[i]) {
-            return true;
-        }
+  u32 first = paddr >> BUS_PAGE_SHIFT;
+  u32 last = (paddr + size - 1) >> BUS_PAGE_SHIFT;
+  for (u32 i = first; i <= last; i++) {
+    if (bus->read_page[i] || bus->write_page[i]) {
+      return true;
     }
-    return false;
+  }
+  return false;
 }
 
 static bool region_overlaps_fast_page(Bus* bus, u32 base, u32 size) {
-    static u32 const SEGMENT_OFFSETS[] = {0x00000000u, 0x80000000u, 0xA0000000u};
-    for (iz i = 0; i < countof(SEGMENT_OFFSETS); i++) {
-        if (overlaps_fast_page(bus, SEGMENT_OFFSETS[i] + base, size)) {
-            return true;
-        }
+  static u32 const SEGMENT_OFFSETS[] = {0x00000000u, 0x80000000u, 0xA0000000u};
+  for (iz i = 0; i < countof(SEGMENT_OFFSETS); i++) {
+    if (overlaps_fast_page(bus, SEGMENT_OFFSETS[i] + base, size)) {
+      return true;
     }
-    return false;
+  }
+  return false;
 }
 
 static void map_costs(Bus* bus, u32 vbase, u32 size, u8 cost) {
-    u32 first = vbase >> BUS_PAGE_SHIFT;
-    u32 count = (size + BUS_PAGE_SIZE - 1u) >> BUS_PAGE_SHIFT;
-    for (u32 i = 0; i < count && first + i < BUS_PAGE_COUNT; i++) {
-        bus->page_cycles[first + i] = cost;
-    }
+  u32 first = vbase >> BUS_PAGE_SHIFT;
+  u32 count = (size + BUS_PAGE_SIZE - 1u) >> BUS_PAGE_SHIFT;
+  for (u32 i = 0; i < count && first + i < BUS_PAGE_COUNT; i++) {
+    bus->page_cycles[first + i] = cost;
+  }
 }
 
 // The cost table is indexed by virtual address; the scratchpad and the I/O
 // block share the 1F80h page, so the 1 KiB scratchpad is special-cased in
 // bus_data_cycles.
 static void bus_rebuild_costs(Bus* bus) {
-    mem_zero(bus->page_cycles, (iz)sizeof(u8) * BUS_PAGE_COUNT);
+  mem_zero(bus->page_cycles, (iz)sizeof(u8) * BUS_PAGE_COUNT);
 
-    u32 const bios_span =
-        bus->bios_mirror_enabled ? (BUS_BIOS_MIRROR_END - BUS_BIOS_BASE) : BUS_BIOS_SIZE;
+  u32 const bios_span = bus->bios_mirror_enabled
+                            ? (BUS_BIOS_MIRROR_END - BUS_BIOS_BASE)
+                            : BUS_BIOS_SIZE;
 
-    for (iz i = 0; i < countof(SEGMENT_BASES); i++) {
-        u32 base = SEGMENT_BASES[i];
-        map_costs(bus, base + BUS_RAM_BASE, bus->ram_mirror_size, 7);
-        map_costs(bus, base + BUS_BIOS_BASE, bios_span, bus->bios_cycles);
-        // The on-die I/O and DEV8 regions share the 1F80h page; the I/O cost
-        // governs the page and the scratchpad is special-cased by address.
-        map_costs(bus, base + 0x1F801000u, 0x1000u, 5);
-    }
+  for (iz i = 0; i < countof(SEGMENT_BASES); i++) {
+    u32 base = SEGMENT_BASES[i];
+    map_costs(bus, base + BUS_RAM_BASE, bus->ram_mirror_size, 7);
+    map_costs(bus, base + BUS_BIOS_BASE, bios_span, bus->bios_cycles);
+    // The on-die I/O and DEV8 regions share the 1F80h page; the I/O cost
+    // governs the page and the scratchpad is special-cased by address.
+    map_costs(bus, base + 0x1F801000u, 0x1000u, 5);
+  }
 
-    // Cache-control registers at FFFE0000h.
-    map_costs(bus, 0xFFFE0000u, 0x1000u, 5);
+  // Cache-control registers at FFFE0000h.
+  map_costs(bus, 0xFFFE0000u, 0x1000u, 5);
 }
 
 // Keep the window's protection in step with the LUT. RAM aliases above the
@@ -86,33 +88,38 @@ static void bus_rebuild_costs(Bus* bus) {
 // guard pages, so a direct access faults instead of seeing retired bytes.
 // ps1_docs/system/memorycontrol.md
 static void bus_sync_window(Bus* bus) {
-    GuestWindow* window = bus->window;
-    if (!window) {
-        return;
-    }
-    u32 const bios_span =
-        bus->bios_mirror_enabled ? (BUS_BIOS_MIRROR_END - BUS_BIOS_BASE) : BUS_BIOS_SIZE;
-    if (bus->window_ram_span == bus->ram_mirror_size && bus->window_bios_span == bios_span) {
-        return;
-    }
+  GuestWindow* window = bus->window;
+  if (!window) {
+    return;
+  }
+  u32 const bios_span = bus->bios_mirror_enabled
+                            ? (BUS_BIOS_MIRROR_END - BUS_BIOS_BASE)
+                            : BUS_BIOS_SIZE;
+  if (bus->window_ram_span == bus->ram_mirror_size &&
+      bus->window_bios_span == bios_span) {
+    return;
+  }
 
-    for (iz i = 0; i < countof(SEGMENT_BASES); i++) {
-        u32 base = SEGMENT_BASES[i];
-        for (u32 offset = 0; offset < BUS_RAM_MIRROR_MAX; offset += BUS_RAM_MIRROR_MIN) {
-            GuestWindowAccess access = offset < bus->ram_mirror_size ? GuestWindowAccess::ReadWrite
-                                                                     : GuestWindowAccess::None;
-            CHECK(guest_window_protect(window, base + offset, BUS_RAM_MIRROR_MIN, access));
-        }
-        for (u32 offset = 0; offset < BUS_BIOS_MIRROR_END - BUS_BIOS_BASE;
-             offset += BUS_BIOS_SIZE) {
-            GuestWindowAccess access =
-                offset < bios_span ? GuestWindowAccess::Read : GuestWindowAccess::None;
-            CHECK(
-                guest_window_protect(window, base + BUS_BIOS_BASE + offset, BUS_BIOS_SIZE, access));
-        }
+  for (iz i = 0; i < countof(SEGMENT_BASES); i++) {
+    u32 base = SEGMENT_BASES[i];
+    for (u32 offset = 0; offset < BUS_RAM_MIRROR_MAX;
+         offset += BUS_RAM_MIRROR_MIN) {
+      GuestWindowAccess access = offset < bus->ram_mirror_size
+                                     ? GuestWindowAccess::ReadWrite
+                                     : GuestWindowAccess::None;
+      CHECK(guest_window_protect(window, base + offset, BUS_RAM_MIRROR_MIN,
+                                 access));
     }
-    bus->window_ram_span = bus->ram_mirror_size;
-    bus->window_bios_span = bios_span;
+    for (u32 offset = 0; offset < BUS_BIOS_MIRROR_END - BUS_BIOS_BASE;
+         offset += BUS_BIOS_SIZE) {
+      GuestWindowAccess access = offset < bios_span ? GuestWindowAccess::Read
+                                                    : GuestWindowAccess::None;
+      CHECK(guest_window_protect(window, base + BUS_BIOS_BASE + offset,
+                                 BUS_BIOS_SIZE, access));
+    }
+  }
+  bus->window_ram_span = bus->ram_mirror_size;
+  bus->window_bios_span = bios_span;
 }
 
 // Invariant: mapping changes reach here only between guest execution
@@ -121,306 +128,313 @@ static void bus_sync_window(Bus* bus) {
 // Generated chain code revalidates map_generation at block boundaries as a
 // backstop, so compiled code built under an older mapping is never entered.
 static void bus_rebuild_pages(Bus* bus) {
-    bus->map_generation++;
-    bus->code_generation++;
-    mem_zero(bus->read_page, (iz)sizeof(u8*) * BUS_PAGE_COUNT);
-    mem_zero(bus->write_page, (iz)sizeof(u8*) * BUS_PAGE_COUNT);
+  bus->map_generation++;
+  bus->code_generation++;
+  mem_zero(bus->read_page, (iz)sizeof(u8*) * BUS_PAGE_COUNT);
+  mem_zero(bus->write_page, (iz)sizeof(u8*) * BUS_PAGE_COUNT);
 
-    // The BIOS mirror covers the last 4 MiB of the 512 MiB region
-    // (ps1_docs/system/memorymap.md).
-    u32 const bios_span =
-        bus->bios_mirror_enabled ? (BUS_BIOS_MIRROR_END - BUS_BIOS_BASE) : BUS_BIOS_SIZE;
+  // The BIOS mirror covers the last 4 MiB of the 512 MiB region
+  // (ps1_docs/system/memorymap.md).
+  u32 const bios_span = bus->bios_mirror_enabled
+                            ? (BUS_BIOS_MIRROR_END - BUS_BIOS_BASE)
+                            : BUS_BIOS_SIZE;
 
-    for (iz i = 0; i < countof(SEGMENT_BASES); i++) {
-        u32 base = SEGMENT_BASES[i];
+  for (iz i = 0; i < countof(SEGMENT_BASES); i++) {
+    u32 base = SEGMENT_BASES[i];
 
-        // Main RAM, tiled through the configured mirror window.
-        map_pages(bus->read_page, base + BUS_RAM_BASE, bus->ram_mirror_size, bus->ram,
-                  BUS_RAM_SIZE - 1);
-        map_pages(bus->write_page, base + BUS_RAM_BASE, bus->ram_mirror_size, bus->ram,
-                  BUS_RAM_SIZE - 1);
+    // Main RAM, tiled through the configured mirror window.
+    map_pages(bus->read_page, base + BUS_RAM_BASE, bus->ram_mirror_size,
+              bus->ram, BUS_RAM_SIZE - 1);
+    map_pages(bus->write_page, base + BUS_RAM_BASE, bus->ram_mirror_size,
+              bus->ram, BUS_RAM_SIZE - 1);
 
-        // BIOS ROM is read-only; stores land in the discard page.
-        map_pages(bus->read_page, base + BUS_BIOS_BASE, bios_span, bus->bios, BUS_BIOS_SIZE - 1);
-        map_pages(bus->write_page, base + BUS_BIOS_BASE, bios_span, bus->discard_page, 0);
-    }
+    // BIOS ROM is read-only; stores land in the discard page.
+    map_pages(bus->read_page, base + BUS_BIOS_BASE, bios_span, bus->bios,
+              BUS_BIOS_SIZE - 1);
+    map_pages(bus->write_page, base + BUS_BIOS_BASE, bios_span,
+              bus->discard_page, 0);
+  }
 
-    DCHECK(bus->read_page[0] == bus->ram);
-    DCHECK(bus->read_page[0xA0000000u >> BUS_PAGE_SHIFT] == bus->ram);
-    DCHECK(bus->read_page[BUS_SCRATCH_BASE >> BUS_PAGE_SHIFT] == nullptr);
-    DCHECK(bus->read_page[0xBF800000u >> BUS_PAGE_SHIFT] == nullptr);
-    DCHECK(bus->read_page[0x1F801000u >> BUS_PAGE_SHIFT] == nullptr);
+  DCHECK(bus->read_page[0] == bus->ram);
+  DCHECK(bus->read_page[0xA0000000u >> BUS_PAGE_SHIFT] == bus->ram);
+  DCHECK(bus->read_page[BUS_SCRATCH_BASE >> BUS_PAGE_SHIFT] == nullptr);
+  DCHECK(bus->read_page[0xBF800000u >> BUS_PAGE_SHIFT] == nullptr);
+  DCHECK(bus->read_page[0x1F801000u >> BUS_PAGE_SHIFT] == nullptr);
 
-    bus_sync_window(bus);
-    bus_rebuild_costs(bus);
+  bus_sync_window(bus);
+  bus_rebuild_costs(bus);
 }
 
-void bus_init(Bus* bus, Arena* arena, u8* ram, u8* bios, u8* scratch, GuestWindow* window) {
-    CHECK(bus);
-    CHECK(arena);
-    CHECK(ram);
-    CHECK(bios);
-    CHECK(scratch);
-    mem_zero(bus, (iz)sizeof(*bus));
-    bus->ram = ram;
-    bus->bios = bios;
-    bus->scratch = scratch;
-    bus->window = window;
-    bus->fastmem_base = window ? window->base : nullptr;
-    bus->read_page = push_array(arena, u8*, BUS_PAGE_COUNT);
-    bus->write_page = push_array(arena, u8*, BUS_PAGE_COUNT);
-    bus->page_cycles = push_array(arena, u8, BUS_PAGE_COUNT);
-    bus->discard_page = push_array(arena, u8, BUS_PAGE_SIZE);
-    bus->bios_cycles = 27;
-    bus_reset(bus);
+void bus_init(Bus* bus, Arena* arena, u8* ram, u8* bios, u8* scratch,
+              GuestWindow* window) {
+  CHECK(bus);
+  CHECK(arena);
+  CHECK(ram);
+  CHECK(bios);
+  CHECK(scratch);
+  mem_zero(bus, (iz)sizeof(*bus));
+  bus->ram = ram;
+  bus->bios = bios;
+  bus->scratch = scratch;
+  bus->window = window;
+  bus->fastmem_base = window ? window->base : nullptr;
+  bus->read_page = push_array(arena, u8*, BUS_PAGE_COUNT);
+  bus->write_page = push_array(arena, u8*, BUS_PAGE_COUNT);
+  bus->page_cycles = push_array(arena, u8, BUS_PAGE_COUNT);
+  bus->discard_page = push_array(arena, u8, BUS_PAGE_SIZE);
+  bus->bios_cycles = 27;
+  bus_reset(bus);
 }
 
 void bus_reset(Bus* bus) {
-    DCHECK(bus);
-    bus->fault = false;
-    bus->ram_mirror_size = BUS_RAM_MIRROR_SIZE;
-    bus->bios_mirror_enabled = false;
-    bus->bios_cycles = 27;
-    bus->cache_control = 0;
-    bus_rebuild_pages(bus);
+  DCHECK(bus);
+  bus->fault = false;
+  bus->ram_mirror_size = BUS_RAM_MIRROR_SIZE;
+  bus->bios_mirror_enabled = false;
+  bus->bios_cycles = 27;
+  bus->cache_control = 0;
+  bus_rebuild_pages(bus);
 }
 
-bool bus_register(Bus* bus, u32 base, u32 size, BusReadFn read, BusWriteFn write, void* ctx,
-                  RegionKind kind) {
-    CHECK(bus);
-    CHECK(read);
-    CHECK(write);
-    CHECK(!region_overlaps_fast_page(bus, base, size));
-    if (bus->io_count >= (iz)countof(bus->io)) {
-        return false;
-    }
-    Region* region = &bus->io[bus->io_count++];
-    region->base = base;
-    region->size = size;
-    region->read = read;
-    region->write = write;
-    region->ctx = ctx;
-    region->kind = kind;
-    bus_rebuild_pages(bus);
-    return true;
+bool bus_register(Bus* bus, u32 base, u32 size, BusReadFn read,
+                  BusWriteFn write, void* ctx, RegionKind kind) {
+  CHECK(bus);
+  CHECK(read);
+  CHECK(write);
+  CHECK(!region_overlaps_fast_page(bus, base, size));
+  if (bus->io_count >= (iz)countof(bus->io)) {
+    return false;
+  }
+  Region* region = &bus->io[bus->io_count++];
+  region->base = base;
+  region->size = size;
+  region->read = read;
+  region->write = write;
+  region->ctx = ctx;
+  region->kind = kind;
+  bus_rebuild_pages(bus);
+  return true;
 }
 
 void bus_set_ram_mirror(Bus* bus, bool enabled) {
-    bus_set_ram_mirror_size(bus, enabled ? BUS_RAM_MIRROR_SIZE : BUS_RAM_SIZE);
+  bus_set_ram_mirror_size(bus, enabled ? BUS_RAM_MIRROR_SIZE : BUS_RAM_SIZE);
 }
 
 void bus_set_ram_mirror_size(Bus* bus, u32 size) {
-    CHECK(bus);
-    if (size < BUS_RAM_MIRROR_MIN) {
-        size = BUS_RAM_MIRROR_MIN;
-    } else if (size > BUS_RAM_MIRROR_MAX) {
-        size = BUS_RAM_MIRROR_MAX;
-    }
-    // The LUT rebuilds at 64 KiB page granularity while window protections
-    // toggle in 1 MiB chunks; the DRAM_CTRL field only selects multiples of
-    // BUS_RAM_MIRROR_MIN, and both sides must agree on the extent.
-    // ps1_docs/system/memorycontrol.md
-    CHECK(size % BUS_RAM_MIRROR_MIN == 0);
-    if (size == bus->ram_mirror_size) {
-        return;
-    }
-    bus->ram_mirror_size = size;
-    bus_rebuild_pages(bus);
+  CHECK(bus);
+  if (size < BUS_RAM_MIRROR_MIN) {
+    size = BUS_RAM_MIRROR_MIN;
+  } else if (size > BUS_RAM_MIRROR_MAX) {
+    size = BUS_RAM_MIRROR_MAX;
+  }
+  // The LUT rebuilds at 64 KiB page granularity while window protections
+  // toggle in 1 MiB chunks; the DRAM_CTRL field only selects multiples of
+  // BUS_RAM_MIRROR_MIN, and both sides must agree on the extent.
+  // ps1_docs/system/memorycontrol.md
+  CHECK(size % BUS_RAM_MIRROR_MIN == 0);
+  if (size == bus->ram_mirror_size) {
+    return;
+  }
+  bus->ram_mirror_size = size;
+  bus_rebuild_pages(bus);
 }
 
 void bus_set_bios_mirror(Bus* bus, bool enabled) {
-    if (enabled == bus->bios_mirror_enabled) {
-        return;
-    }
-    bus->bios_mirror_enabled = enabled;
-    bus_rebuild_pages(bus);
+  if (enabled == bus->bios_mirror_enabled) {
+    return;
+  }
+  bus->bios_mirror_enabled = enabled;
+  bus_rebuild_pages(bus);
 }
 
 bool bus_is_cached(u32 addr) { return addr < 0xA0000000u; }
 
 u32 bus_data_cycles(Bus const* bus, u32 addr) {
-    DCHECK(bus);
-    u32 paddr = addr & 0x1FFFFFFFu;
-    if (!is_kseg1(addr) && paddr >= BUS_SCRATCH_BASE &&
-        paddr < BUS_SCRATCH_BASE + BUS_SCRATCH_SIZE) {
-        return 1;
-    }
-    u8 cost = bus->page_cycles[addr >> BUS_PAGE_SHIFT];
-    return cost ? cost : 7;
+  DCHECK(bus);
+  u32 paddr = addr & 0x1FFFFFFFu;
+  if (!is_kseg1(addr) && paddr >= BUS_SCRATCH_BASE &&
+      paddr < BUS_SCRATCH_BASE + BUS_SCRATCH_SIZE) {
+    return 1;
+  }
+  u8 cost = bus->page_cycles[addr >> BUS_PAGE_SHIFT];
+  return cost ? cost : 7;
 }
 
 u32 bus_fetch_cycles(Bus const* bus, u32 addr) {
-    return bus_is_cached(addr) ? 1u : bus_data_cycles(bus, addr);
+  return bus_is_cached(addr) ? 1u : bus_data_cycles(bus, addr);
 }
 
 void bus_set_bios_cycles(Bus* bus, u8 cycles) {
-    CHECK(bus);
-    if (bus->bios_cycles == cycles) {
-        return;
-    }
-    bus->bios_cycles = cycles;
-    // Cycle costs are re-read at runtime by direct BIOS accesses, and the
-    // code-generation word revalidation restamps fetch costs; the mapping
-    // itself does not change, so compiled code and patches survive.
-    bus->code_generation++;
-    bus_rebuild_costs(bus);
+  CHECK(bus);
+  if (bus->bios_cycles == cycles) {
+    return;
+  }
+  bus->bios_cycles = cycles;
+  // Cycle costs are re-read at runtime by direct BIOS accesses, and the
+  // code-generation word revalidation restamps fetch costs; the mapping
+  // itself does not change, so compiled code and patches survive.
+  bus->code_generation++;
+  bus_rebuild_costs(bus);
 }
 
 template <u32 Width>
 static u32 load_value(u8 const* p) {
-    if constexpr (Width == 1) {
-        return p[0];
-    } else if constexpr (Width == 2) {
-        u16 value;
-        mem_copy(&value, p, (iz)sizeof(value));
-        return value;
-    } else {
-        u32 value;
-        mem_copy(&value, p, (iz)sizeof(value));
-        return value;
-    }
+  if constexpr (Width == 1) {
+    return p[0];
+  } else if constexpr (Width == 2) {
+    u16 value;
+    mem_copy(&value, p, (iz)sizeof(value));
+    return value;
+  } else {
+    u32 value;
+    mem_copy(&value, p, (iz)sizeof(value));
+    return value;
+  }
 }
 
 template <u32 Width>
 static void store_value(u8* p, u32 value) {
-    if constexpr (Width == 1) {
-        p[0] = (u8)value;
-    } else if constexpr (Width == 2) {
-        u16 half = (u16)value;
-        mem_copy(p, &half, (iz)sizeof(half));
-    } else {
-        mem_copy(p, &value, (iz)sizeof(value));
-    }
+  if constexpr (Width == 1) {
+    p[0] = (u8)value;
+  } else if constexpr (Width == 2) {
+    u16 half = (u16)value;
+    mem_copy(p, &half, (iz)sizeof(half));
+  } else {
+    mem_copy(p, &value, (iz)sizeof(value));
+  }
 }
 
 template <u32 Width>
 static u32 bus_read_slow(Bus* bus, u32 addr) {
-    if (addr == 0xFFFE0130u) {
-        return bus->cache_control;
-    }
-    if (addr >= 0xC0000000) {
-        bus->fault = true;
-        return 0;
-    }
-
-    u32 paddr = addr & 0x1FFFFFFF;
-    bool kseg1 = is_kseg1(addr);
-
-    // The scratchpad is data-only and has no KSEG1 address
-    // (ps1_docs/system/memorymap.md).
-    if (!kseg1 && paddr >= BUS_SCRATCH_BASE && paddr < BUS_SCRATCH_BASE + BUS_SCRATCH_SIZE) {
-        return load_value<Width>(bus->scratch + (paddr - BUS_SCRATCH_BASE));
-    }
-
-    Region* region = find_region(bus, paddr);
-    if (region) {
-        return region->read(region->ctx, paddr - region->base, Width);
-    }
-
+  if (addr == 0xFFFE0130u) {
+    return bus->cache_control;
+  }
+  if (addr >= 0xC0000000) {
     bus->fault = true;
     return 0;
+  }
+
+  u32 paddr = addr & 0x1FFFFFFF;
+  bool kseg1 = is_kseg1(addr);
+
+  // The scratchpad is data-only and has no KSEG1 address
+  // (ps1_docs/system/memorymap.md).
+  if (!kseg1 && paddr >= BUS_SCRATCH_BASE &&
+      paddr < BUS_SCRATCH_BASE + BUS_SCRATCH_SIZE) {
+    return load_value<Width>(bus->scratch + (paddr - BUS_SCRATCH_BASE));
+  }
+
+  Region* region = find_region(bus, paddr);
+  if (region) {
+    return region->read(region->ctx, paddr - region->base, Width);
+  }
+
+  bus->fault = true;
+  return 0;
 }
 
 template <u32 Width>
 static u32 bus_read(Bus* bus, u32 addr) {
-    bus->fault = false;
-    u8* page = bus->read_page[addr >> BUS_PAGE_SHIFT];
-    if (page) [[likely]] {
-        DCHECK((addr & (Width - 1u)) == 0);
-        return load_value<Width>(page + (addr & BUS_PAGE_MASK));
-    }
-    return bus_read_slow<Width>(bus, addr);
+  bus->fault = false;
+  u8* page = bus->read_page[addr >> BUS_PAGE_SHIFT];
+  if (page) [[likely]] {
+    DCHECK((addr & (Width - 1u)) == 0);
+    return load_value<Width>(page + (addr & BUS_PAGE_MASK));
+  }
+  return bus_read_slow<Width>(bus, addr);
 }
 
 static u32 bus_fetch_slow(Bus* bus, u32 addr) {
-    // The PS1 permits instruction fetch from SPU and DMA register space, but not
-    // from the scratchpad, MDEC, or interrupt control.
-    if (addr < 0xC0000000) {
-        u32 paddr = addr & 0x1FFFFFFF;
-        if ((paddr >= 0x1F801C00 && paddr < 0x1F801E00) ||
-            (paddr >= 0x1F801080 && paddr < 0x1F801100)) {
-            return bus_read_slow<4>(bus, addr);
-        }
+  // The PS1 permits instruction fetch from SPU and DMA register space, but not
+  // from the scratchpad, MDEC, or interrupt control.
+  if (addr < 0xC0000000) {
+    u32 paddr = addr & 0x1FFFFFFF;
+    if ((paddr >= 0x1F801C00 && paddr < 0x1F801E00) ||
+        (paddr >= 0x1F801080 && paddr < 0x1F801100)) {
+      return bus_read_slow<4>(bus, addr);
     }
-    bus->fault = true;
-    return 0;
+  }
+  bus->fault = true;
+  return 0;
 }
 
 static void dispatch_write(Region* region, u32 paddr, u32 value, u32 width) {
-    u32 offset = paddr - region->base;
-    switch (region->kind) {
-    case RegionKind::OnDie:
-        region->write(region->ctx, offset, value << ((paddr & 3) * 8), 4);
-        break;
-    case RegionKind::Sbus16:
-        if (width == 4) {
-            region->write(region->ctx, offset, value & 0xFFFF, 2);
-            region->write(region->ctx, offset + 2, value >> 16, 2);
-        } else {
-            region->write(region->ctx, offset, value & width_mask(width), width);
-        }
-        break;
-    case RegionKind::Sbus8:
-        if (width == 4) {
-            for (u32 i = 0; i < 4; i++) {
-                region->write(region->ctx, offset + i, (value >> (i * 8)) & 0xFF, 1);
-            }
-        } else if (width == 2) {
-            region->write(region->ctx, offset, value & 0xFF, 1);
-            region->write(region->ctx, offset + 1, (value >> 8) & 0xFF, 1);
-        } else {
-            region->write(region->ctx, offset, value & 0xFF, 1);
-        }
-        break;
+  u32 offset = paddr - region->base;
+  switch (region->kind) {
+  case RegionKind::OnDie:
+    region->write(region->ctx, offset, value << ((paddr & 3) * 8), 4);
+    break;
+  case RegionKind::Sbus16:
+    if (width == 4) {
+      region->write(region->ctx, offset, value & 0xFFFF, 2);
+      region->write(region->ctx, offset + 2, value >> 16, 2);
+    } else {
+      region->write(region->ctx, offset, value & width_mask(width), width);
     }
+    break;
+  case RegionKind::Sbus8:
+    if (width == 4) {
+      for (u32 i = 0; i < 4; i++) {
+        region->write(region->ctx, offset + i, (value >> (i * 8)) & 0xFF, 1);
+      }
+    } else if (width == 2) {
+      region->write(region->ctx, offset, value & 0xFF, 1);
+      region->write(region->ctx, offset + 1, (value >> 8) & 0xFF, 1);
+    } else {
+      region->write(region->ctx, offset, value & 0xFF, 1);
+    }
+    break;
+  }
 }
 
 template <u32 Width>
 static void bus_write_slow(Bus* bus, u32 addr, u32 value) {
-    if (addr == 0xFFFE0130u) {
-        // FlushCache writes the cache-control register; treat the write as the
-        // guest's code-coherency point. ps1_docs/kernelbios/file-execute-and-flush-cache.md
-        bus->cache_control = value;
-        bus->code_generation++;
-        bus->immediate = true;
-        return;
-    }
-    if (addr >= 0xC0000000) {
-        bus->fault = true;
-        return;
-    }
-
-    u32 paddr = addr & 0x1FFFFFFF;
-    bool kseg1 = is_kseg1(addr);
-
-    if (!kseg1 && paddr >= BUS_SCRATCH_BASE && paddr < BUS_SCRATCH_BASE + BUS_SCRATCH_SIZE) {
-        store_value<Width>(bus->scratch + (paddr - BUS_SCRATCH_BASE), value);
-        return;
-    }
-
-    Region* region = find_region(bus, paddr);
-    if (region) {
-        // Device registers are outside RAM and the scratchpad, so a write can
-        // change a device state the next instruction may poll. Let the block
-        // runner stop after this store.
-        bus->immediate = true;
-        dispatch_write(region, paddr, value, Width);
-        return;
-    }
-
+  if (addr == 0xFFFE0130u) {
+    // FlushCache writes the cache-control register; treat the write as the
+    // guest's code-coherency point.
+    // ps1_docs/kernelbios/file-execute-and-flush-cache.md
+    bus->cache_control = value;
+    bus->code_generation++;
+    bus->immediate = true;
+    return;
+  }
+  if (addr >= 0xC0000000) {
     bus->fault = true;
+    return;
+  }
+
+  u32 paddr = addr & 0x1FFFFFFF;
+  bool kseg1 = is_kseg1(addr);
+
+  if (!kseg1 && paddr >= BUS_SCRATCH_BASE &&
+      paddr < BUS_SCRATCH_BASE + BUS_SCRATCH_SIZE) {
+    store_value<Width>(bus->scratch + (paddr - BUS_SCRATCH_BASE), value);
+    return;
+  }
+
+  Region* region = find_region(bus, paddr);
+  if (region) {
+    // Device registers are outside RAM and the scratchpad, so a write can
+    // change a device state the next instruction may poll. Let the block
+    // runner stop after this store.
+    bus->immediate = true;
+    dispatch_write(region, paddr, value, Width);
+    return;
+  }
+
+  bus->fault = true;
 }
 
 template <u32 Width>
 static void bus_write(Bus* bus, u32 addr, u32 value) {
-    bus->fault = false;
-    u8* page = bus->write_page[addr >> BUS_PAGE_SHIFT];
-    if (page) [[likely]] {
-        DCHECK((addr & (Width - 1u)) == 0);
-        store_value<Width>(page + (addr & BUS_PAGE_MASK), value);
-        return;
-    }
-    bus_write_slow<Width>(bus, addr, value);
+  bus->fault = false;
+  u8* page = bus->write_page[addr >> BUS_PAGE_SHIFT];
+  if (page) [[likely]] {
+    DCHECK((addr & (Width - 1u)) == 0);
+    store_value<Width>(page + (addr & BUS_PAGE_MASK), value);
+    return;
+  }
+  bus_write_slow<Width>(bus, addr, value);
 }
 
 u32 bus_read8(Bus* bus, u32 addr) { return bus_read<1>(bus, addr); }
@@ -428,117 +442,126 @@ u32 bus_read16(Bus* bus, u32 addr) { return bus_read<2>(bus, addr); }
 u32 bus_read32(Bus* bus, u32 addr) { return bus_read<4>(bus, addr); }
 
 u32 bus_fetch32(Bus* bus, u32 addr) {
-    bus->fault = false;
-    u8* page = bus->read_page[addr >> BUS_PAGE_SHIFT];
-    if (page) [[likely]] {
-        return load_value<4>(page + (addr & BUS_PAGE_MASK));
-    }
-    return bus_fetch_slow(bus, addr);
+  bus->fault = false;
+  u8* page = bus->read_page[addr >> BUS_PAGE_SHIFT];
+  if (page) [[likely]] {
+    return load_value<4>(page + (addr & BUS_PAGE_MASK));
+  }
+  return bus_fetch_slow(bus, addr);
 }
 
 static bool page_in_region(u8* page, u8* base, iz size) {
-    uz value = (uz)page;
-    uz begin = (uz)base;
-    return page != nullptr && value >= begin && value < begin + (uz)size;
+  uz value = (uz)page;
+  uz begin = (uz)base;
+  return page != nullptr && value >= begin && value < begin + (uz)size;
 }
 
 bool bus_fetch_is_ram(Bus const* bus, u32 addr) {
-    DCHECK(bus);
-    if ((addr & 3u) != 0) {
-        return false;
-    }
-    u8* page = bus->read_page[addr >> BUS_PAGE_SHIFT];
-    if (!page_in_region(page, bus->ram, BUS_RAM_SIZE)) {
-        return false;
-    }
+  DCHECK(bus);
+  if ((addr & 3u) != 0) {
+    return false;
+  }
+  u8* page = bus->read_page[addr >> BUS_PAGE_SHIFT];
+  if (!page_in_region(page, bus->ram, BUS_RAM_SIZE)) {
+    return false;
+  }
 
-    // The kernel patches exception handlers and other low-RAM code without
-    // always flushing the code cache, unlike loaded executables. Do not cache
-    // the first 64 KiB of RAM through any alias. ps1_docs/cpu/cpuspecifications.md
-    uz offset = (uz)page - (uz)bus->ram;
-    return offset >= 0x10000u;
+  // The kernel patches exception handlers and other low-RAM code without
+  // always flushing the code cache, unlike loaded executables. Do not cache
+  // the first 64 KiB of RAM through any alias.
+  // ps1_docs/cpu/cpuspecifications.md
+  uz offset = (uz)page - (uz)bus->ram;
+  return offset >= 0x10000u;
 }
 
 bool bus_fetch_is_bios(Bus const* bus, u32 addr) {
-    DCHECK(bus);
-    if ((addr & 3u) != 0) {
-        return false;
-    }
-    u8* page = bus->read_page[addr >> BUS_PAGE_SHIFT];
-    return page_in_region(page, bus->bios, BUS_BIOS_SIZE);
+  DCHECK(bus);
+  if ((addr & 3u) != 0) {
+    return false;
+  }
+  u8* page = bus->read_page[addr >> BUS_PAGE_SHIFT];
+  return page_in_region(page, bus->bios, BUS_BIOS_SIZE);
 }
 
 bool bus_fetch_is_cacheable(Bus const* bus, u32 addr) {
-    return bus_fetch_is_ram(bus, addr) || bus_fetch_is_bios(bus, addr);
+  return bus_fetch_is_ram(bus, addr) || bus_fetch_is_bios(bus, addr);
 }
 
 u8* bus_fastmem_base(Bus const* bus) {
-    DCHECK(bus);
-    return bus->fastmem_base;
+  DCHECK(bus);
+  return bus->fastmem_base;
 }
 
 bool bus_can_fastmem(Bus const* bus, u32 addr, u32 width, bool write) {
-    DCHECK(bus);
-    if (!bus->window || !bus->fastmem_base) {
-        return false;
-    }
-    if (width != 1 && width != 2 && width != 4) {
-        return false;
-    }
-    if ((addr & (width - 1u)) != 0) {
-        return false;
-    }
-
-    u32 paddr = addr & 0x1FFFFFFFu;
-    if (paddr >= BUS_SCRATCH_BASE && paddr < BUS_SCRATCH_BASE + BUS_SCRATCH_SIZE) {
-        return false;
-    }
-    if (paddr < bus->ram_mirror_size) {
-        return guest_window_contains(bus->window, addr, width, write);
-    }
-
-    u32 bios_span =
-        bus->bios_mirror_enabled ? (BUS_BIOS_MIRROR_END - BUS_BIOS_BASE) : BUS_BIOS_SIZE;
-    if (paddr >= BUS_BIOS_BASE && paddr < BUS_BIOS_BASE + bios_span) {
-        if (write) {
-            return false;
-        }
-        return guest_window_contains(bus->window, addr, width);
-    }
+  DCHECK(bus);
+  if (!bus->window || !bus->fastmem_base) {
     return false;
+  }
+  if (width != 1 && width != 2 && width != 4) {
+    return false;
+  }
+  if ((addr & (width - 1u)) != 0) {
+    return false;
+  }
+
+  u32 paddr = addr & 0x1FFFFFFFu;
+  if (paddr >= BUS_SCRATCH_BASE &&
+      paddr < BUS_SCRATCH_BASE + BUS_SCRATCH_SIZE) {
+    return false;
+  }
+  if (paddr < bus->ram_mirror_size) {
+    return guest_window_contains(bus->window, addr, width, write);
+  }
+
+  u32 bios_span = bus->bios_mirror_enabled
+                      ? (BUS_BIOS_MIRROR_END - BUS_BIOS_BASE)
+                      : BUS_BIOS_SIZE;
+  if (paddr >= BUS_BIOS_BASE && paddr < BUS_BIOS_BASE + bios_span) {
+    if (write) {
+      return false;
+    }
+    return guest_window_contains(bus->window, addr, width);
+  }
+  return false;
 }
 
 u32 bus_read_checked(Bus* bus, u32 addr, u32 width) {
-    switch (width) {
-    case 1:
-        return bus_read8(bus, addr);
-    case 2:
-        return bus_read16(bus, addr);
-    case 4:
-        return bus_read32(bus, addr);
-    default:
-        bus->fault = true;
-        return 0;
-    }
+  switch (width) {
+  case 1:
+    return bus_read8(bus, addr);
+  case 2:
+    return bus_read16(bus, addr);
+  case 4:
+    return bus_read32(bus, addr);
+  default:
+    bus->fault = true;
+    return 0;
+  }
 }
 
 void bus_write_checked(Bus* bus, u32 addr, u32 value, u32 width) {
-    switch (width) {
-    case 1:
-        bus_write8(bus, addr, value);
-        break;
-    case 2:
-        bus_write16(bus, addr, value);
-        break;
-    case 4:
-        bus_write32(bus, addr, value);
-        break;
-    default:
-        bus->fault = true;
-        break;
-    }
+  switch (width) {
+  case 1:
+    bus_write8(bus, addr, value);
+    break;
+  case 2:
+    bus_write16(bus, addr, value);
+    break;
+  case 4:
+    bus_write32(bus, addr, value);
+    break;
+  default:
+    bus->fault = true;
+    break;
+  }
 }
 
-void bus_write8(Bus* bus, u32 addr, u32 value) { bus_write<1>(bus, addr, value); }
-void bus_write16(Bus* bus, u32 addr, u32 value) { bus_write<2>(bus, addr, value); }
-void bus_write32(Bus* bus, u32 addr, u32 value) { bus_write<4>(bus, addr, value); }
+void bus_write8(Bus* bus, u32 addr, u32 value) {
+  bus_write<1>(bus, addr, value);
+}
+void bus_write16(Bus* bus, u32 addr, u32 value) {
+  bus_write<2>(bus, addr, value);
+}
+void bus_write32(Bus* bus, u32 addr, u32 value) {
+  bus_write<4>(bus, addr, value);
+}

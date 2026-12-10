@@ -7,15 +7,15 @@
 inline constexpr iz RUNNER_MAX_NAMES = 32;
 
 struct NameList {
-    Str names[RUNNER_MAX_NAMES];
-    iz count = 0;
+  Str names[RUNNER_MAX_NAMES];
+  iz count = 0;
 };
 
 struct CommonOptions {
-    char const* bios = nullptr;
-    char const* manifest = nullptr;
-    u32 budget = 0;
-    NameList names{};
+  char const* bios = nullptr;
+  char const* manifest = nullptr;
+  u32 budget = 0;
+  NameList names{};
 };
 
 [[nodiscard]] bool runner_name_add(NameList* list, Str name);

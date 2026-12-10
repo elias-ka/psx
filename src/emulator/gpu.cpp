@@ -11,31 +11,31 @@
 static constexpr u8 GP0_LENGTH_STREAM = 0xFF;
 
 static constexpr u8 gp0_length_for_opcode(u8 opcode) {
-    u32 code = (u32)opcode >> 5;
+  u32 code = (u32)opcode >> 5;
 
-    if (code == 0) {
-        return opcode == 0x02 ? 2 : 0;
+  if (code == 0) {
+    return opcode == 0x02 ? 2 : 0;
+  }
+  if (code == 1) {
+    u32 textured = (opcode & 0x04) != 0;
+    u32 quad = (opcode & 0x08) != 0;
+    u32 gouraud = (opcode & 0x10) != 0;
+    u32 verts = quad ? 4 : 3;
+    return (u8)(verts * (1 + textured + gouraud) - gouraud);
+  }
+  if (code == 2) {
+    if (opcode & 0x08) {
+      return GP0_LENGTH_STREAM; // polyline
     }
-    if (code == 1) {
-        u32 textured = (opcode & 0x04) != 0;
-        u32 quad = (opcode & 0x08) != 0;
-        u32 gouraud = (opcode & 0x10) != 0;
-        u32 verts = quad ? 4 : 3;
-        return (u8)(verts * (1 + textured + gouraud) - gouraud);
-    }
-    if (code == 2) {
-        if (opcode & 0x08) {
-            return GP0_LENGTH_STREAM; // polyline
-        }
-        return (opcode & 0x10) ? 3 : 2;
-    }
-    if (code == 3) {
-        u32 textured = (opcode & 0x04) != 0;
-        u32 size = ((u32)opcode >> 3) & 3;
-        u32 variable = size == 0;
-        return (u8)(1 + textured + variable);
-    }
-    return 0;
+    return (opcode & 0x10) ? 3 : 2;
+  }
+  if (code == 3) {
+    u32 textured = (opcode & 0x04) != 0;
+    u32 size = ((u32)opcode >> 3) & 3;
+    u32 variable = size == 0;
+    return (u8)(1 + textured + variable);
+  }
+  return 0;
 }
 
 static_assert(gp0_length_for_opcode(0x20) == 3, "flat triangle");
@@ -46,65 +46,65 @@ static_assert(gp0_length_for_opcode(0x60) == 2, "variable rectangle");
 static_assert(gp0_length_for_opcode(0x64) == 3, "textured variable rectangle");
 
 struct Gp0LengthTable {
-    u8 length[256];
+  u8 length[256];
 
-    constexpr Gp0LengthTable() {
-        for (u32 i = 0; i < 256; i++) {
-            length[i] = gp0_length_for_opcode((u8)i);
-        }
+  constexpr Gp0LengthTable() {
+    for (u32 i = 0; i < 256; i++) {
+      length[i] = gp0_length_for_opcode((u8)i);
     }
+  }
 };
 
 static constexpr Gp0LengthTable GP0_LENGTHS{};
 
 static s32 sign_extend_11(u32 value) {
-    u32 v = value & 0x7FF;
-    return (s32)(v ^ 0x400) - 0x400;
+  u32 v = value & 0x7FF;
+  return (s32)(v ^ 0x400) - 0x400;
 }
 
 static void gpu_clear_state(Gpu* gpu) {
-    u16* vram = gpu->vram;
-    FILE* trace_file = gpu->trace_file;
-    u16* pixel_tags = gpu->pixel_tags;
-    u16* tag_snapshot = gpu->tag_snapshot;
-    u32 field_index = gpu->field_index;
-    u32 trace_field = gpu->trace_field;
-    ExecutionStats* stats = gpu->stats;
-    GpuStats gpu_stats = gpu->gpu_stats;
-    mem_zero(gpu, (iz)sizeof(*gpu));
-    gpu->vram = vram;
-    // The trace and stats binding outlive a soft reset: a game resets the GPU
-    // during boot.
-    gpu->trace_file = trace_file;
-    gpu->pixel_tags = pixel_tags;
-    gpu->tag_snapshot = tag_snapshot;
-    gpu->field_index = field_index;
-    gpu->trace_field = trace_field;
-    gpu->stats = stats;
-    gpu->gpu_stats = gpu_stats;
-    gpu->status = 0x14802000;
+  u16* vram = gpu->vram;
+  FILE* trace_file = gpu->trace_file;
+  u16* pixel_tags = gpu->pixel_tags;
+  u16* tag_snapshot = gpu->tag_snapshot;
+  u32 field_index = gpu->field_index;
+  u32 trace_field = gpu->trace_field;
+  ExecutionStats* stats = gpu->stats;
+  GpuStats gpu_stats = gpu->gpu_stats;
+  mem_zero(gpu, (iz)sizeof(*gpu));
+  gpu->vram = vram;
+  // The trace and stats binding outlive a soft reset: a game resets the GPU
+  // during boot.
+  gpu->trace_file = trace_file;
+  gpu->pixel_tags = pixel_tags;
+  gpu->tag_snapshot = tag_snapshot;
+  gpu->field_index = field_index;
+  gpu->trace_field = trace_field;
+  gpu->stats = stats;
+  gpu->gpu_stats = gpu_stats;
+  gpu->status = 0x14802000;
 
-    // GP1(00) display defaults: 256x240 NTSC, display off, Y1=0x10, Y2=0x100.
-    // The field clock restarts at line 0, which lies inside the default VBlank.
-    // ps1_docs/gpu/display-control-commands-gp1.md
-    gpu->display_h_start = 0x200;
-    gpu->display_h_end = 0xC00;
-    gpu->display_v_start = 0x10;
-    gpu->display_v_end = 0x100;
-    gpu->display_mode = 0;
-    gpu->scanline = 0;
-    gpu->field_lines = GPU_NTSC_FIELD_LINES;
-    gpu->line_half_cycles = GPU_NTSC_LINE_HALF_CYCLES;
-    gpu->long_field = true;
-    gpu->line_accumulator = 0;
-    gpu->vblank = true;
-    gpu->frame_ready = false;
-    gpu->raster_state_dirty = true;
+  // GP1(00) display defaults: 256x240 NTSC, display off, Y1=0x10, Y2=0x100.
+  // The field clock restarts at line 0, which lies inside the default VBlank.
+  // ps1_docs/gpu/display-control-commands-gp1.md
+  gpu->display_h_start = 0x200;
+  gpu->display_h_end = 0xC00;
+  gpu->display_v_start = 0x10;
+  gpu->display_v_end = 0x100;
+  gpu->display_mode = 0;
+  gpu->scanline = 0;
+  gpu->field_lines = GPU_NTSC_FIELD_LINES;
+  gpu->line_half_cycles = GPU_NTSC_LINE_HALF_CYCLES;
+  gpu->long_field = true;
+  gpu->line_accumulator = 0;
+  gpu->vblank = true;
+  gpu->frame_ready = false;
+  gpu->raster_state_dirty = true;
 }
 
 // ps1_docs/gpu/status-register.md
 static bool gpu_packet_pending(Gpu const* gpu) {
-    return gpu->gp0_param_needed != 0 || gpu->line_active;
+  return gpu->gp0_param_needed != 0 || gpu->line_active;
 }
 
 // GPUSTAT ready, DREQ, and RFFL are derived from live state instead of being
@@ -112,67 +112,71 @@ static bool gpu_packet_pending(Gpu const* gpu) {
 // a GPUSTAT read, so computing them here is equivalent and keeps the command
 // path free of a status update per word.
 static u32 gpu_status_value(Gpu const* gpu) {
-    bool const wfep = !gpu_packet_pending(gpu);
-    bool const idle = wfep && !gpu->read_active && !gpu->copy_active;
-    bool const rffl = gpu->read_active;
-    u32 const direction = gpu->dma_direction & 3;
-    bool const dreq = direction == 1 || (direction == 2 && wfep) || (direction == 3 && rffl);
+  bool const wfep = !gpu_packet_pending(gpu);
+  bool const idle = wfep && !gpu->read_active && !gpu->copy_active;
+  bool const rffl = gpu->read_active;
+  u32 const direction = gpu->dma_direction & 3;
+  bool const dreq =
+      direction == 1 || (direction == 2 && wfep) || (direction == 3 && rffl);
 
-    u32 status = gpu->status & ~((1u << 25) | (1u << 26) | (1u << 27) | (1u << 28));
-    if (dreq) {
-        status |= 1u << 25;
-    }
-    if (idle) {
-        status |= 1u << 26;
-    }
-    if (rffl) {
-        status |= 1u << 27;
-    }
-    if (wfep) {
-        status |= 1u << 28;
-    }
-    return status;
+  u32 status =
+      gpu->status & ~((1u << 25) | (1u << 26) | (1u << 27) | (1u << 28));
+  if (dreq) {
+    status |= 1u << 25;
+  }
+  if (idle) {
+    status |= 1u << 26;
+  }
+  if (rffl) {
+    status |= 1u << 27;
+  }
+  if (wfep) {
+    status |= 1u << 28;
+  }
+  return status;
 }
 
 static void gpu_abort_read(Gpu* gpu) {
-    gpu->read_active = false;
-    gpu->read_remaining = 0;
+  gpu->read_active = false;
+  gpu->read_remaining = 0;
 }
 
 static void begin_read(Gpu* gpu) {
-    u32 xy = gpu->gp0_params[0];
-    u32 wh = gpu->gp0_params[1];
-    u32 w = (((wh & 0x3FF) - 1) & 0x3FF) + 1;
-    u32 h = ((((wh >> 16) & 0x1FF) - 1) & 0x1FF) + 1;
+  u32 xy = gpu->gp0_params[0];
+  u32 wh = gpu->gp0_params[1];
+  u32 w = (((wh & 0x3FF) - 1) & 0x3FF) + 1;
+  u32 h = ((((wh >> 16) & 0x1FF) - 1) & 0x1FF) + 1;
 
-    gpu->read_x = xy & 0x3FF;
-    gpu->read_y = (xy >> 16) & 0x1FF;
-    gpu->read_w = w;
-    gpu->read_h = h;
-    gpu->read_count = w * h;
-    gpu->read_cx = 0;
-    gpu->read_cy = 0;
-    gpu->read_remaining = gpu->read_count;
-    gpu->read_active = true;
-    gpu->info_valid = false; // a VRAM read replaces the GP1(10) latch
-    gpu->gpu_stats.read_pixels += (u64)w * (u64)h;
+  gpu->read_x = xy & 0x3FF;
+  gpu->read_y = (xy >> 16) & 0x1FF;
+  gpu->read_w = w;
+  gpu->read_h = h;
+  gpu->read_count = w * h;
+  gpu->read_cx = 0;
+  gpu->read_cy = 0;
+  gpu->read_remaining = gpu->read_count;
+  gpu->read_active = true;
+  gpu->info_valid = false; // a VRAM read replaces the GP1(10) latch
+  gpu->gpu_stats.read_pixels += (u64)w * (u64)h;
 }
 
 static u32 read_next_halfword(Gpu* gpu) {
-    u32 x = (gpu->read_x + gpu->read_cx) & (GPU_VRAM_WIDTH - 1);
-    u32 y = (gpu->read_y + gpu->read_cy) & (GPU_VRAM_HEIGHT - 1);
-    u32 value = gpu->vram[(iz)y * GPU_VRAM_WIDTH + x];
+  u32 x = (gpu->read_x + gpu->read_cx) & (GPU_VRAM_WIDTH - 1);
+  u32 y = (gpu->read_y + gpu->read_cy) & (GPU_VRAM_HEIGHT - 1);
+  u32 value = gpu->vram[(iz)y * GPU_VRAM_WIDTH + x];
 
-    gpu->read_cx++;
-    if (gpu->read_cx >= gpu->read_w) {
-        gpu->read_cx = 0;
-        gpu->read_cy++;
-    }
-    gpu->read_remaining--;
-    return value;
+  gpu->read_cx++;
+  if (gpu->read_cx >= gpu->read_w) {
+    gpu->read_cx = 0;
+    gpu->read_cy++;
+  }
+  gpu->read_remaining--;
+  return value;
 }
 
-static bool gpu_interlace_enabled(Gpu const* gpu) { return gpu->dm_interlace != 0; }
+static bool gpu_interlace_enabled(Gpu const* gpu) {
+  return gpu->dm_interlace != 0;
+}
 
 // GP1(08) bit 3 selects NTSC (0) or PAL (1) video mode.
 // ps1_docs/gpu/display-control-commands-gp1.md
@@ -180,374 +184,390 @@ static bool gpu_pal_mode(Gpu const* gpu) { return gpu->dm_pal != 0; }
 
 // ps1_docs/gpu/timings.md
 static u32 gpu_line_half_cycles(Gpu const* gpu) {
-    return gpu_pal_mode(gpu) ? GPU_PAL_LINE_HALF_CYCLES : GPU_NTSC_LINE_HALF_CYCLES;
+  return gpu_pal_mode(gpu) ? GPU_PAL_LINE_HALF_CYCLES
+                           : GPU_NTSC_LINE_HALF_CYCLES;
 }
 
 // ps1_docs/gpu/timings.md: NTSC fields are 263 lines (263/262 interlaced),
 // PAL fields 314 lines (313/312 interlaced).
 static u32 gpu_field_lines_for(Gpu const* gpu, bool long_field) {
-    bool pal = gpu_pal_mode(gpu);
-    if (!gpu_interlace_enabled(gpu)) {
-        return pal ? GPU_PAL_FIELD_LINES : GPU_NTSC_FIELD_LINES;
-    }
-    if (pal) {
-        return long_field ? GPU_PAL_INTERLACED_LONG_LINES : GPU_PAL_INTERLACED_SHORT_LINES;
-    }
-    return long_field ? GPU_NTSC_FIELD_LINES : GPU_NTSC_INTERLACED_SHORT_LINES;
+  bool pal = gpu_pal_mode(gpu);
+  if (!gpu_interlace_enabled(gpu)) {
+    return pal ? GPU_PAL_FIELD_LINES : GPU_NTSC_FIELD_LINES;
+  }
+  if (pal) {
+    return long_field ? GPU_PAL_INTERLACED_LONG_LINES
+                      : GPU_PAL_INTERLACED_SHORT_LINES;
+  }
+  return long_field ? GPU_NTSC_FIELD_LINES : GPU_NTSC_INTERLACED_SHORT_LINES;
 }
 
 // VBlank starts at Y2 and ends at Y1. The normal display range has Y1 < Y2, so
-// VBlank wraps across the field boundary. ps1_docs/gpu/display-control-commands-gp1.md
+// VBlank wraps across the field boundary.
+// ps1_docs/gpu/display-control-commands-gp1.md
 static bool gpu_in_vblank(Gpu const* gpu) {
-    u32 y1 = gpu->display_v_start;
-    u32 y2 = gpu->display_v_end;
-    // A Y2 past the field end suppresses the hardware VBlank IRQ, but software
-    // that programs an out-of-field display area still needs the field-boundary
-    // interrupt to advance its VSync counter. Clamp instead of suppressing.
-    if (y2 >= gpu->field_lines) {
-        y2 = gpu->field_lines - 1;
-    }
-    if (y1 < y2) {
-        return gpu->scanline >= y2 || gpu->scanline < y1;
-    }
-    return gpu->scanline >= y2 && gpu->scanline < y1;
+  u32 y1 = gpu->display_v_start;
+  u32 y2 = gpu->display_v_end;
+  // A Y2 past the field end suppresses the hardware VBlank IRQ, but software
+  // that programs an out-of-field display area still needs the field-boundary
+  // interrupt to advance its VSync counter. Clamp instead of suppressing.
+  if (y2 >= gpu->field_lines) {
+    y2 = gpu->field_lines - 1;
+  }
+  if (y1 < y2) {
+    return gpu->scanline >= y2 || gpu->scanline < y1;
+  }
+  return gpu->scanline >= y2 && gpu->scanline < y1;
 }
 
 // Bit 31 is the field/odd-line indicator and bit 13 distinguishes interlaced
-// fields on a v2 GPU. Only those two bits are touched. ps1_docs/gpu/status-register.md
+// fields on a v2 GPU. Only those two bits are touched.
+// ps1_docs/gpu/status-register.md
 static void gpu_update_field_status(Gpu* gpu) {
-    bool displayed =
-        !gpu->vblank && gpu->scanline >= gpu->display_v_start && gpu->scanline < gpu->display_v_end;
-    u32 bit31 = 0;
-    u32 bit13 = 1;
+  bool displayed = !gpu->vblank && gpu->scanline >= gpu->display_v_start &&
+                   gpu->scanline < gpu->display_v_end;
+  u32 bit31 = 0;
+  u32 bit13 = 1;
 
-    if (gpu_interlace_enabled(gpu)) {
-        bit31 = gpu->long_field && displayed ? 1u : 0u;
-        bit13 = gpu->long_field ? 1u : 0u;
-    } else {
-        // The scanout row advances with every line from the top of the active
-        // picture, not only inside Y1..Y2. Software polls this bit to detect a
-        // new line even when it programs an out-of-field display area.
-        // ps1_docs/gpu/status-register.md, bit 31.
-        u32 visible_lines = gpu->status_pal ? 256u : 240u;
-        bit31 = gpu->scanline < visible_lines ? (gpu->scanline & 1u) : 0u;
-        bit13 = 1;
-    }
+  if (gpu_interlace_enabled(gpu)) {
+    bit31 = gpu->long_field && displayed ? 1u : 0u;
+    bit13 = gpu->long_field ? 1u : 0u;
+  } else {
+    // The scanout row advances with every line from the top of the active
+    // picture, not only inside Y1..Y2. Software polls this bit to detect a
+    // new line even when it programs an out-of-field display area.
+    // ps1_docs/gpu/status-register.md, bit 31.
+    u32 visible_lines = gpu->status_pal ? 256u : 240u;
+    bit31 = gpu->scanline < visible_lines ? (gpu->scanline & 1u) : 0u;
+    bit13 = 1;
+  }
 
-    gpu->status_row_parity = bit31;
-    gpu->status_interlace_field = bit13;
+  gpu->status_row_parity = bit31;
+  gpu->status_interlace_field = bit13;
 }
 
 static bool gpu_advance_scanline(Gpu* gpu, u32 line_half_cycles) {
-    gpu->hblank_count++;
-    gpu->field_half_cycles += line_half_cycles;
-    u32 next = gpu->scanline + 1;
-    if (next >= gpu->field_lines) {
-        next = 0;
-        // Presentation follows the field boundary, not VBlank: an out-of-range
-        // Y2 suppresses IRQ0 but must not stop the picture.
-        gpu->frame_ready = true;
-        gpu->last_field_half_cycles = gpu->field_half_cycles;
-        gpu->field_half_cycles = 0;
-        if (gpu_interlace_enabled(gpu)) {
-            gpu->long_field = !gpu->long_field;
-            gpu->field_lines = gpu_field_lines_for(gpu, gpu->long_field);
-        } else {
-            gpu->long_field = true;
-            gpu->field_lines = gpu_field_lines_for(gpu, true);
-        }
+  gpu->hblank_count++;
+  gpu->field_half_cycles += line_half_cycles;
+  u32 next = gpu->scanline + 1;
+  if (next >= gpu->field_lines) {
+    next = 0;
+    // Presentation follows the field boundary, not VBlank: an out-of-range
+    // Y2 suppresses IRQ0 but must not stop the picture.
+    gpu->frame_ready = true;
+    gpu->last_field_half_cycles = gpu->field_half_cycles;
+    gpu->field_half_cycles = 0;
+    if (gpu_interlace_enabled(gpu)) {
+      gpu->long_field = !gpu->long_field;
+      gpu->field_lines = gpu_field_lines_for(gpu, gpu->long_field);
+    } else {
+      gpu->long_field = true;
+      gpu->field_lines = gpu_field_lines_for(gpu, true);
     }
-    gpu->scanline = next;
-    if (next == 0) {
-        gpu->field_index++;
-        // Start the traced field from a clean slate so every tag written during
-        // it maps to a command logged for that field, and freeze the tags when
-        // that field ends.
-        if (gpu->trace_file && gpu->pixel_tags) {
-            if (gpu->field_index == gpu->trace_field) {
-                gpu->prim_ordinal = 0;
-                mem_zero(gpu->pixel_tags, GPU_VRAM_PIXELS * (iz)sizeof(u16));
-            } else if (gpu->field_index == gpu->trace_field + 1 && gpu->tag_snapshot) {
-                mem_copy(gpu->tag_snapshot, gpu->pixel_tags, GPU_VRAM_PIXELS * (iz)sizeof(u16));
-                gpu->tag_ready = true;
-            }
-        }
+  }
+  gpu->scanline = next;
+  if (next == 0) {
+    gpu->field_index++;
+    // Start the traced field from a clean slate so every tag written during
+    // it maps to a command logged for that field, and freeze the tags when
+    // that field ends.
+    if (gpu->trace_file && gpu->pixel_tags) {
+      if (gpu->field_index == gpu->trace_field) {
+        gpu->prim_ordinal = 0;
+        mem_zero(gpu->pixel_tags, GPU_VRAM_PIXELS * (iz)sizeof(u16));
+      } else if (gpu->field_index == gpu->trace_field + 1 &&
+                 gpu->tag_snapshot) {
+        mem_copy(gpu->tag_snapshot, gpu->pixel_tags,
+                 GPU_VRAM_PIXELS * (iz)sizeof(u16));
+        gpu->tag_ready = true;
+      }
     }
+  }
 
-    bool was_vblank = gpu->vblank;
-    gpu->vblank = gpu_in_vblank(gpu);
-    bool vblank_started = gpu->vblank && !was_vblank;
-    if (vblank_started) {
-        gpu->vblank_count++;
-    }
-    gpu_update_field_status(gpu);
-    return vblank_started;
+  bool was_vblank = gpu->vblank;
+  gpu->vblank = gpu_in_vblank(gpu);
+  bool vblank_started = gpu->vblank && !was_vblank;
+  if (vblank_started) {
+    gpu->vblank_count++;
+  }
+  gpu_update_field_status(gpu);
+  return vblank_started;
 }
 
 static void vram_put(Gpu* gpu, u32 x, u32 y, u16 color) {
-    iz index = (iz)(y & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH + (x & (GPU_VRAM_WIDTH - 1));
-    gpu->vram[index] = color;
-    if (gpu->pixel_tags) {
-        gpu->pixel_tags[index] = (u16)(gpu->prim_ordinal > 0xFFFFu ? 0xFFFFu : gpu->prim_ordinal);
-    }
+  iz index = (iz)(y & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH +
+             (x & (GPU_VRAM_WIDTH - 1));
+  gpu->vram[index] = color;
+  if (gpu->pixel_tags) {
+    gpu->pixel_tags[index] =
+        (u16)(gpu->prim_ordinal > 0xFFFFu ? 0xFFFFu : gpu->prim_ordinal);
+  }
 }
 
 // CPU-to-VRAM and VRAM-to-VRAM transfers honour the mask bit per halfword;
 // fills use the raw writer because they ignore the mask.
 // ps1_docs/gpu/rendering-attributes.md
 static void vram_put_transfer(Gpu* gpu, u32 x, u32 y, u16 color) {
-    iz index = (iz)(y & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH + (x & (GPU_VRAM_WIDTH - 1));
-    if (gpu->mask_check && (gpu->vram[index] & 0x8000) != 0) {
-        return;
-    }
-    if (gpu->mask_set) {
-        color |= 0x8000;
-    }
-    vram_put(gpu, x, y, color);
+  iz index = (iz)(y & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH +
+             (x & (GPU_VRAM_WIDTH - 1));
+  if (gpu->mask_check && (gpu->vram[index] & 0x8000) != 0) {
+    return;
+  }
+  if (gpu->mask_set) {
+    color |= 0x8000;
+  }
+  vram_put(gpu, x, y, color);
 }
 
 // Unmasked transfer writers. The command path selects one of these once per
 // word so the common upload loop does not test the tag pointer per halfword.
 static inline void vram_put_transfer_plain(Gpu* gpu, u32 x, u32 y, u16 color) {
-    iz index = (iz)(y & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH + (x & (GPU_VRAM_WIDTH - 1));
-    gpu->vram[index] = color;
+  iz index = (iz)(y & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH +
+             (x & (GPU_VRAM_WIDTH - 1));
+  gpu->vram[index] = color;
 }
 
 static inline void vram_put_transfer_tagged(Gpu* gpu, u32 x, u32 y, u16 color) {
-    iz index = (iz)(y & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH + (x & (GPU_VRAM_WIDTH - 1));
-    gpu->vram[index] = color;
-    gpu->pixel_tags[index] = (u16)(gpu->prim_ordinal > 0xFFFFu ? 0xFFFFu : gpu->prim_ordinal);
+  iz index = (iz)(y & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH +
+             (x & (GPU_VRAM_WIDTH - 1));
+  gpu->vram[index] = color;
+  gpu->pixel_tags[index] =
+      (u16)(gpu->prim_ordinal > 0xFFFFu ? 0xFFFFu : gpu->prim_ordinal);
 }
 
 static void flush_copy_hold(Gpu* gpu) {
-    if (gpu->copy_hold_valid) {
-        vram_put_transfer(gpu, gpu->copy_hold_x, gpu->copy_hold_y, gpu->copy_hold);
-        gpu->copy_hold_valid = false;
-    }
+  if (gpu->copy_hold_valid) {
+    vram_put_transfer(gpu, gpu->copy_hold_x, gpu->copy_hold_y, gpu->copy_hold);
+    gpu->copy_hold_valid = false;
+  }
 }
 
 // Fills a 16-bit row segment, splitting at the VRAM right edge so the inner
 // stores never need a per-pixel wrap. `x` may be a full VRAM coordinate; the
 // helper masks it at each segment. Fills ignore the mask bit.
 static void fill_row(u16* vram, u16* tags, u32 x, u32 w, u16 color, u16 tag) {
-    u64 const color_pattern = (u64)color * 0x0001000100010001ull;
-    u64 const tag_pattern = (u64)tag * 0x0001000100010001ull;
+  u64 const color_pattern = (u64)color * 0x0001000100010001ull;
+  u64 const tag_pattern = (u64)tag * 0x0001000100010001ull;
 
-    while (w > 0) {
-        u32 const x0 = x & (GPU_VRAM_WIDTH - 1);
-        u32 run = w;
-        if (run > GPU_VRAM_WIDTH - x0) {
-            run = GPU_VRAM_WIDTH - x0;
-        }
-
-        u16* dst = vram + x0;
-        u16* tag_dst = tags ? tags + x0 : nullptr;
-        u32 i = 0;
-        for (; i + 3 < run; i += 4) {
-            mem_copy(dst + i, &color_pattern, (iz)sizeof(color_pattern));
-            if (tag_dst) {
-                mem_copy(tag_dst + i, &tag_pattern, (iz)sizeof(tag_pattern));
-            }
-        }
-        for (; i < run; i++) {
-            dst[i] = color;
-            if (tag_dst) {
-                tag_dst[i] = tag;
-            }
-        }
-
-        w -= run;
-        x += run;
+  while (w > 0) {
+    u32 const x0 = x & (GPU_VRAM_WIDTH - 1);
+    u32 run = w;
+    if (run > GPU_VRAM_WIDTH - x0) {
+      run = GPU_VRAM_WIDTH - x0;
     }
+
+    u16* dst = vram + x0;
+    u16* tag_dst = tags ? tags + x0 : nullptr;
+    u32 i = 0;
+    for (; i + 3 < run; i += 4) {
+      mem_copy(dst + i, &color_pattern, (iz)sizeof(color_pattern));
+      if (tag_dst) {
+        mem_copy(tag_dst + i, &tag_pattern, (iz)sizeof(tag_pattern));
+      }
+    }
+    for (; i < run; i++) {
+      dst[i] = color;
+      if (tag_dst) {
+        tag_dst[i] = tag;
+      }
+    }
+
+    w -= run;
+    x += run;
+  }
 }
 
 static void fill_rect(Gpu* gpu, u32 x, u32 y, u32 w, u32 h, u16 color) {
-    // ps1_docs/gpu/memory-transfer-commands.md
-    x &= 0x3F0;
-    y &= 0x1FF;
-    w = ((w & 0x3FF) + 0x0F) & ~0x0Fu;
-    h &= 0x1FF;
+  // ps1_docs/gpu/memory-transfer-commands.md
+  x &= 0x3F0;
+  y &= 0x1FF;
+  w = ((w & 0x3FF) + 0x0F) & ~0x0Fu;
+  h &= 0x1FF;
 
-    bool const dfe = gpu->status_dfe != 0;
-    bool const interlace = gpu_interlace_enabled(gpu);
-    u32 const field = (u32)gpu->status_row_parity;
-    u16 const tag = (u16)(gpu->prim_ordinal > 0xFFFFu ? 0xFFFFu : gpu->prim_ordinal);
+  bool const dfe = gpu->status_dfe != 0;
+  bool const interlace = gpu_interlace_enabled(gpu);
+  u32 const field = (u32)gpu->status_row_parity;
+  u16 const tag =
+      (u16)(gpu->prim_ordinal > 0xFFFFu ? 0xFFFFu : gpu->prim_ordinal);
 
-    for (u32 yy = 0; yy < h; yy++) {
-        if (!dfe && interlace && ((y + yy) & 1u) == field) {
-            continue;
-        }
-        u32 const row = (y + yy) & (GPU_VRAM_HEIGHT - 1);
-        u16* row_vram = gpu->vram + (iz)row * GPU_VRAM_WIDTH;
-        u16* row_tags = gpu->pixel_tags ? gpu->pixel_tags + (iz)row * GPU_VRAM_WIDTH : nullptr;
-        fill_row(row_vram, row_tags, x, w, color, tag);
-        gpu->gpu_stats.fill_pixels += w;
+  for (u32 yy = 0; yy < h; yy++) {
+    if (!dfe && interlace && ((y + yy) & 1u) == field) {
+      continue;
     }
+    u32 const row = (y + yy) & (GPU_VRAM_HEIGHT - 1);
+    u16* row_vram = gpu->vram + (iz)row * GPU_VRAM_WIDTH;
+    u16* row_tags =
+        gpu->pixel_tags ? gpu->pixel_tags + (iz)row * GPU_VRAM_WIDTH : nullptr;
+    fill_row(row_vram, row_tags, x, w, color, tag);
+    gpu->gpu_stats.fill_pixels += w;
+  }
 }
 
 static void begin_upload(Gpu* gpu) {
-    u32 xy = gpu->gp0_params[0];
-    u32 wh = gpu->gp0_params[1];
-    u32 w = (((wh & 0x3FF) - 1) & 0x3FF) + 1;
-    u32 h = ((((wh >> 16) & 0x1FF) - 1) & 0x1FF) + 1;
+  u32 xy = gpu->gp0_params[0];
+  u32 wh = gpu->gp0_params[1];
+  u32 w = (((wh & 0x3FF) - 1) & 0x3FF) + 1;
+  u32 h = ((((wh >> 16) & 0x1FF) - 1) & 0x1FF) + 1;
 
-    gpu->copy_x = xy & 0x3FF;
-    gpu->copy_y = (xy >> 16) & 0x1FF;
-    gpu->copy_w = w;
-    gpu->copy_h = h;
-    gpu->copy_pixels = w * h;
-    gpu->copy_cx = 0;
-    gpu->copy_cy = 0;
-    gpu->copy_remaining = gpu->copy_pixels;
-    gpu->copy_hold_valid = false;
-    gpu->copy_active = gpu->copy_pixels != 0;
-    gpu->gpu_stats.upload_pixels += (u64)gpu->copy_pixels;
+  gpu->copy_x = xy & 0x3FF;
+  gpu->copy_y = (xy >> 16) & 0x1FF;
+  gpu->copy_w = w;
+  gpu->copy_h = h;
+  gpu->copy_pixels = w * h;
+  gpu->copy_cx = 0;
+  gpu->copy_cy = 0;
+  gpu->copy_remaining = gpu->copy_pixels;
+  gpu->copy_hold_valid = false;
+  gpu->copy_active = gpu->copy_pixels != 0;
+  gpu->gpu_stats.upload_pixels += (u64)gpu->copy_pixels;
 }
 
 static void copy_word(Gpu* gpu, u32 word) {
-    gpu->gpu_stats.data_words++;
-    if (!gpu->copy_active) {
-        return;
-    }
-    if (gpu->copy_w == 0 || gpu->copy_h == 0) {
+  gpu->gpu_stats.data_words++;
+  if (!gpu->copy_active) {
+    return;
+  }
+  if (gpu->copy_w == 0 || gpu->copy_h == 0) {
+    gpu->copy_active = false;
+    return;
+  }
+
+  bool const unmasked = !gpu->mask_check && !gpu->mask_set;
+  // Adjacent-pair fast path: both halfwords land in the same row at
+  // contiguous VRAM addresses, so one u32 store replaces two indexed
+  // halfword stores. No hold may be pending (it would flush first), and
+  // the pair must not cross the row end or the VRAM right edge.
+  if (unmasked && !gpu->copy_hold_valid && gpu->copy_remaining >= 2 &&
+      gpu->copy_cx + 1 < gpu->copy_w) {
+    u32 px = gpu->copy_x + gpu->copy_cx;
+    u32 py = gpu->copy_y + gpu->copy_cy;
+    if ((px & (GPU_VRAM_WIDTH - 1)) + 1 < GPU_VRAM_WIDTH) {
+      iz index = (iz)(py & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH +
+                 (iz)(px & (GPU_VRAM_WIDTH - 1));
+      mem_copy(&gpu->vram[index], &word, (iz)sizeof(word));
+      if (gpu->pixel_tags != nullptr) {
+        u32 tag = gpu->prim_ordinal > 0xFFFFu ? 0xFFFFu : gpu->prim_ordinal;
+        u32 tag_pair = tag | (tag << 16);
+        mem_copy(&gpu->pixel_tags[index], &tag_pair, (iz)sizeof(tag_pair));
+      }
+      gpu->copy_remaining -= 2;
+      gpu->copy_cx += 2;
+      if (gpu->copy_cx >= gpu->copy_w) {
+        gpu->copy_cx = 0;
+        gpu->copy_cy++;
+      }
+      if (gpu->copy_remaining == 0) {
         gpu->copy_active = false;
-        return;
+      }
+      return;
+    }
+  }
+
+  for (u32 i = 0; i < 2 && gpu->copy_remaining > 0; i++) {
+    u32 px = gpu->copy_x + gpu->copy_cx;
+    u32 py = gpu->copy_y + gpu->copy_cy;
+    u16 color = (u16)(i == 0 ? word : (word >> 16));
+
+    // An odd-width row can end in the middle of a word. The halfword that
+    // starts the next row is held until the following word arrives; ending
+    // the transfer there leaves that pixel unwritten. GP1(01) flushes the
+    // held halfword, GP1(00) discards it.
+    // ps1_docs/gpu/memory-transfer-commands.md
+    if (i == 1 && gpu->copy_cx == 0) {
+      gpu->copy_hold = color;
+      gpu->copy_hold_x = px;
+      gpu->copy_hold_y = py;
+      gpu->copy_hold_valid = true;
+    } else {
+      flush_copy_hold(gpu);
+      if (unmasked && gpu->pixel_tags == nullptr) {
+        vram_put_transfer_plain(gpu, px, py, color);
+      } else if (unmasked) {
+        vram_put_transfer_tagged(gpu, px, py, color);
+      } else {
+        vram_put_transfer(gpu, px, py, color);
+      }
     }
 
-    bool const unmasked = !gpu->mask_check && !gpu->mask_set;
-    // Adjacent-pair fast path: both halfwords land in the same row at
-    // contiguous VRAM addresses, so one u32 store replaces two indexed
-    // halfword stores. No hold may be pending (it would flush first), and
-    // the pair must not cross the row end or the VRAM right edge.
-    if (unmasked && !gpu->copy_hold_valid && gpu->copy_remaining >= 2 &&
-        gpu->copy_cx + 1 < gpu->copy_w) {
-        u32 px = gpu->copy_x + gpu->copy_cx;
-        u32 py = gpu->copy_y + gpu->copy_cy;
-        if ((px & (GPU_VRAM_WIDTH - 1)) + 1 < GPU_VRAM_WIDTH) {
-            iz index =
-                (iz)(py & (GPU_VRAM_HEIGHT - 1)) * GPU_VRAM_WIDTH + (iz)(px & (GPU_VRAM_WIDTH - 1));
-            mem_copy(&gpu->vram[index], &word, (iz)sizeof(word));
-            if (gpu->pixel_tags != nullptr) {
-                u32 tag = gpu->prim_ordinal > 0xFFFFu ? 0xFFFFu : gpu->prim_ordinal;
-                u32 tag_pair = tag | (tag << 16);
-                mem_copy(&gpu->pixel_tags[index], &tag_pair, (iz)sizeof(tag_pair));
-            }
-            gpu->copy_remaining -= 2;
-            gpu->copy_cx += 2;
-            if (gpu->copy_cx >= gpu->copy_w) {
-                gpu->copy_cx = 0;
-                gpu->copy_cy++;
-            }
-            if (gpu->copy_remaining == 0) {
-                gpu->copy_active = false;
-            }
-            return;
-        }
+    gpu->copy_remaining--;
+    gpu->copy_cx++;
+    if (gpu->copy_cx >= gpu->copy_w) {
+      gpu->copy_cx = 0;
+      gpu->copy_cy++;
     }
+  }
 
-    for (u32 i = 0; i < 2 && gpu->copy_remaining > 0; i++) {
-        u32 px = gpu->copy_x + gpu->copy_cx;
-        u32 py = gpu->copy_y + gpu->copy_cy;
-        u16 color = (u16)(i == 0 ? word : (word >> 16));
-
-        // An odd-width row can end in the middle of a word. The halfword that
-        // starts the next row is held until the following word arrives; ending
-        // the transfer there leaves that pixel unwritten. GP1(01) flushes the
-        // held halfword, GP1(00) discards it.
-        // ps1_docs/gpu/memory-transfer-commands.md
-        if (i == 1 && gpu->copy_cx == 0) {
-            gpu->copy_hold = color;
-            gpu->copy_hold_x = px;
-            gpu->copy_hold_y = py;
-            gpu->copy_hold_valid = true;
-        } else {
-            flush_copy_hold(gpu);
-            if (unmasked && gpu->pixel_tags == nullptr) {
-                vram_put_transfer_plain(gpu, px, py, color);
-            } else if (unmasked) {
-                vram_put_transfer_tagged(gpu, px, py, color);
-            } else {
-                vram_put_transfer(gpu, px, py, color);
-            }
-        }
-
-        gpu->copy_remaining--;
-        gpu->copy_cx++;
-        if (gpu->copy_cx >= gpu->copy_w) {
-            gpu->copy_cx = 0;
-            gpu->copy_cy++;
-        }
-    }
-
-    if (gpu->copy_remaining == 0) {
-        gpu->copy_active = false;
-    }
+  if (gpu->copy_remaining == 0) {
+    gpu->copy_active = false;
+  }
 }
 
 static void vram_copy(Gpu* gpu) {
-    u32 src = gpu->gp0_params[0];
-    u32 dst = gpu->gp0_params[1];
-    u32 wh = gpu->gp0_params[2];
-    u32 sx = src & 0x3FF;
-    u32 sy = (src >> 16) & 0x1FF;
-    u32 dx = dst & 0x3FF;
-    u32 dy = (dst >> 16) & 0x1FF;
-    u32 w = (((wh & 0x3FF) - 1) & 0x3FF) + 1;
-    u32 h = ((((wh >> 16) & 0x1FF) - 1) & 0x1FF) + 1;
+  u32 src = gpu->gp0_params[0];
+  u32 dst = gpu->gp0_params[1];
+  u32 wh = gpu->gp0_params[2];
+  u32 sx = src & 0x3FF;
+  u32 sy = (src >> 16) & 0x1FF;
+  u32 dx = dst & 0x3FF;
+  u32 dy = (dst >> 16) & 0x1FF;
+  u32 w = (((wh & 0x3FF) - 1) & 0x3FF) + 1;
+  u32 h = ((((wh >> 16) & 0x1FF) - 1) & 0x1FF) + 1;
 
-    gpu->gpu_stats.copy_pixels += (u64)w * (u64)h;
+  gpu->gpu_stats.copy_pixels += (u64)w * (u64)h;
 
-    // A forward row-major copy is observable when the regions overlap, and the
-    // mask bit is a per-halfword read/write. The fast path is limited to a
-    // non-wrapping, disjoint, unmasked, untagged copy; everything else keeps
-    // the ordered per-pixel loop.
-    // ps1_docs/gpu/memory-transfer-commands.md
-    bool const no_wrap = sx + w <= GPU_VRAM_WIDTH && dx + w <= GPU_VRAM_WIDTH &&
-                         sy + h <= GPU_VRAM_HEIGHT && dy + h <= GPU_VRAM_HEIGHT;
-    bool const overlap = sx < dx + w && dx < sx + w && sy < dy + h && dy < sy + h;
-    bool const ordered =
-        gpu->mask_check || gpu->mask_set || gpu->pixel_tags != nullptr || !no_wrap || overlap;
+  // A forward row-major copy is observable when the regions overlap, and the
+  // mask bit is a per-halfword read/write. The fast path is limited to a
+  // non-wrapping, disjoint, unmasked, untagged copy; everything else keeps
+  // the ordered per-pixel loop.
+  // ps1_docs/gpu/memory-transfer-commands.md
+  bool const no_wrap = sx + w <= GPU_VRAM_WIDTH && dx + w <= GPU_VRAM_WIDTH &&
+                       sy + h <= GPU_VRAM_HEIGHT && dy + h <= GPU_VRAM_HEIGHT;
+  bool const overlap = sx < dx + w && dx < sx + w && sy < dy + h && dy < sy + h;
+  bool const ordered = gpu->mask_check || gpu->mask_set ||
+                       gpu->pixel_tags != nullptr || !no_wrap || overlap;
 
-    if (!ordered) {
-        for (u32 y = 0; y < h; y++) {
-            mem_copy(gpu->vram + (iz)(dy + y) * GPU_VRAM_WIDTH + dx,
-                     gpu->vram + (iz)(sy + y) * GPU_VRAM_WIDTH + sx, (iz)w * (iz)sizeof(u16));
-        }
-        return;
-    }
-
+  if (!ordered) {
     for (u32 y = 0; y < h; y++) {
-        for (u32 x = 0; x < w; x++) {
-            u16 color = gpu->vram[(iz)((sy + y) & 0x1FF) * GPU_VRAM_WIDTH + ((sx + x) & 0x3FF)];
-            vram_put_transfer(gpu, dx + x, dy + y, color);
-        }
+      mem_copy(gpu->vram + (iz)(dy + y) * GPU_VRAM_WIDTH + dx,
+               gpu->vram + (iz)(sy + y) * GPU_VRAM_WIDTH + sx,
+               (iz)w * (iz)sizeof(u16));
     }
+    return;
+  }
+
+  for (u32 y = 0; y < h; y++) {
+    for (u32 x = 0; x < w; x++) {
+      u16 color = gpu->vram[(iz)((sy + y) & 0x1FF) * GPU_VRAM_WIDTH +
+                            ((sx + x) & 0x3FF)];
+      vram_put_transfer(gpu, dx + x, dy + y, color);
+    }
+  }
 }
 
 static RasterState const* gpu_current_raster_state(Gpu* gpu) {
-    RasterState* state = &gpu->raster_state;
-    if (gpu->raster_state_dirty) {
-        state->tpage.value = gpu->tpage.value;
-        state->tex_window.value = gpu->tex_window.value;
-        state->offset_x = gpu->draw_offset_x;
-        state->offset_y = gpu->draw_offset_y;
-        state->area_left = gpu->draw_area_left;
-        state->area_top = gpu->draw_area_top;
-        state->area_right = gpu->draw_area_right;
-        state->area_bottom = gpu->draw_area_bottom;
-        state->mask_set = gpu->mask_set ? 1 : 0;
-        state->mask_check = gpu->mask_check ? 1 : 0;
-        gpu->raster_state_dirty = false;
-    }
+  RasterState* state = &gpu->raster_state;
+  if (gpu->raster_state_dirty) {
+    state->tpage.value = gpu->tpage.value;
+    state->tex_window.value = gpu->tex_window.value;
+    state->offset_x = gpu->draw_offset_x;
+    state->offset_y = gpu->draw_offset_y;
+    state->area_left = gpu->draw_area_left;
+    state->area_top = gpu->draw_area_top;
+    state->area_right = gpu->draw_area_right;
+    state->area_bottom = gpu->draw_area_bottom;
+    state->mask_set = gpu->mask_set ? 1 : 0;
+    state->mask_check = gpu->mask_check ? 1 : 0;
+    gpu->raster_state_dirty = false;
+  }
 
-    // These change with the field clock or the command trace, not with the
-    // draw-state registers.
-    state->dfe = (u8)gpu->status_dfe;
-    state->interlace = gpu_interlace_enabled(gpu) ? 1 : 0;
-    state->field_bit = (u8)gpu->status_row_parity;
-    state->tags = gpu->pixel_tags;
-    state->tag = (u16)(gpu->prim_ordinal > 0xFFFFu ? 0xFFFFu : gpu->prim_ordinal);
-    return state;
+  // These change with the field clock or the command trace, not with the
+  // draw-state registers.
+  state->dfe = (u8)gpu->status_dfe;
+  state->interlace = gpu_interlace_enabled(gpu) ? 1 : 0;
+  state->field_bit = (u8)gpu->status_row_parity;
+  state->tags = gpu->pixel_tags;
+  state->tag = (u16)(gpu->prim_ordinal > 0xFFFFu ? 0xFFFFu : gpu->prim_ordinal);
+  return state;
 }
 
 // Logs one GP0 command and assigns it the ordinal that per-pixel tags store.
@@ -555,136 +575,78 @@ static RasterState const* gpu_current_raster_state(Gpu* gpu) {
 // the ordinal of the command they came from.
 // 5.1: trace format is "field ordinal opcode params...".
 static void trace_command(Gpu* gpu, u8 opcode, u32 const* params, iz count) {
-    if (!gpu->trace_file || gpu->field_index != gpu->trace_field) {
-        return;
-    }
-    gpu->prim_ordinal++;
-    std::fprintf(gpu->trace_file, "%u %u %02X %06X", gpu->field_index, gpu->prim_ordinal, opcode,
-                 gpu->gp0_command & 0xFFFFFFu);
-    for (iz i = 0; i < count; i++) {
-        std::fprintf(gpu->trace_file, " %08X", params[i]);
-    }
-    std::fputc('\n', gpu->trace_file);
-    std::fflush(gpu->trace_file);
+  if (!gpu->trace_file || gpu->field_index != gpu->trace_field) {
+    return;
+  }
+  gpu->prim_ordinal++;
+  std::fprintf(gpu->trace_file, "%u %u %02X %06X", gpu->field_index,
+               gpu->prim_ordinal, opcode, gpu->gp0_command & 0xFFFFFFu);
+  for (iz i = 0; i < count; i++) {
+    std::fprintf(gpu->trace_file, " %08X", params[i]);
+  }
+  std::fputc('\n', gpu->trace_file);
+  std::fflush(gpu->trace_file);
 }
 
-static void raster_draw_timed(Gpu* gpu, RasterState const* state, RasterPrim const* prim) {
-    ExecutionStats* stats = gpu->stats;
-    u64 start = stats ? stats->now_ticks() : 0;
-    raster_draw(gpu->vram, state, prim);
-    if (stats) {
-        stats->raster_ticks += stats->now_ticks() - start;
-    }
+static void raster_draw_timed(Gpu* gpu, RasterState const* state,
+                              RasterPrim const* prim) {
+  ExecutionStats* stats = gpu->stats;
+  u64 start = stats ? stats->now_ticks() : 0;
+  raster_draw(gpu->vram, state, prim);
+  if (stats) {
+    stats->raster_ticks += stats->now_ticks() - start;
+  }
 }
 
-static void raster_draw_line_timed(Gpu* gpu, RasterState const* state, s32 x0, s32 y0, s32 x1,
-                                   s32 y1, u32 color0, u32 color1, bool gouraud, bool semi) {
-    ExecutionStats* stats = gpu->stats;
-    u64 start = stats ? stats->now_ticks() : 0;
-    raster_draw_line(gpu->vram, state, x0, y0, x1, y1, color0, color1, gouraud, semi);
-    if (stats) {
-        stats->raster_ticks += stats->now_ticks() - start;
-    }
+static void raster_draw_line_timed(Gpu* gpu, RasterState const* state, s32 x0,
+                                   s32 y0, s32 x1, s32 y1, u32 color0,
+                                   u32 color1, bool gouraud, bool semi) {
+  ExecutionStats* stats = gpu->stats;
+  u64 start = stats ? stats->now_ticks() : 0;
+  raster_draw_line(gpu->vram, state, x0, y0, x1, y1, color0, color1, gouraud,
+                   semi);
+  if (stats) {
+    stats->raster_ticks += stats->now_ticks() - start;
+  }
 }
 
 static void decode_polygon(Gpu* gpu, u8 opcode) {
-    gpu->gpu_stats.primitives++;
-    bool textured = (opcode & 0x04) != 0;
-    bool gouraud = (opcode & 0x10) != 0;
-    bool quad = (opcode & 0x08) != 0;
+  gpu->gpu_stats.primitives++;
+  bool textured = (opcode & 0x04) != 0;
+  bool gouraud = (opcode & 0x10) != 0;
+  bool quad = (opcode & 0x08) != 0;
 
-    RasterPrim prim;
-    prim.kind = quad ? PrimKind::Quad : PrimKind::Triangle;
-    prim.flags = 0;
-    prim.count = quad ? 4 : 3;
-    prim.clut = 0;
-    prim.tpage = 0;
-    prim.size_x = 0;
-    prim.size_y = 0;
-    if (textured) {
-        prim.flags |= PRIM_TEXTURED;
-    }
-    if (opcode & 0x01) {
-        prim.flags |= PRIM_RAW;
-    }
-    if (opcode & 0x02) {
-        prim.flags |= PRIM_SEMI;
-    }
-    if (gouraud) {
-        prim.flags |= PRIM_GOURAUD;
-    }
+  RasterPrim prim;
+  prim.kind = quad ? PrimKind::Quad : PrimKind::Triangle;
+  prim.flags = 0;
+  prim.count = quad ? 4 : 3;
+  prim.clut = 0;
+  prim.tpage = 0;
+  prim.size_x = 0;
+  prim.size_y = 0;
+  if (textured) {
+    prim.flags |= PRIM_TEXTURED;
+  }
+  if (opcode & 0x01) {
+    prim.flags |= PRIM_RAW;
+  }
+  if (opcode & 0x02) {
+    prim.flags |= PRIM_SEMI;
+  }
+  if (gouraud) {
+    prim.flags |= PRIM_GOURAUD;
+  }
 
-    u32 command_color = gpu->gp0_command & 0xFFFFFF;
-    iz p = 0;
+  u32 command_color = gpu->gp0_command & 0xFFFFFF;
+  iz p = 0;
 
-    for (u32 i = 0; i < prim.count; i++) {
-        u32 color = command_color;
-        if (gouraud && i > 0) {
-            color = gpu->gp0_params[p++];
-        }
-
-        RasterVertex* v = &prim.verts[i];
-        Gp0WordBits color_bits;
-        color_bits.value = color;
-        v->r = (u8)color_bits.red;
-        v->g = (u8)color_bits.green;
-        v->b = (u8)color_bits.blue;
-
-        VertexWordBits xy_bits;
-        xy_bits.value = gpu->gp0_params[p++];
-        v->x = xy_bits.x;
-        v->y = xy_bits.y;
-
-        if (textured) {
-            u32 uv = gpu->gp0_params[p++];
-            v->u = (u8)(uv & 0xFF);
-            v->v = (u8)((uv >> 8) & 0xFF);
-            if (i == 0) {
-                prim.clut = (u16)(uv >> 16);
-            }
-            if (i == 1) {
-                prim.tpage = (u16)(uv >> 16);
-            }
-        }
+  for (u32 i = 0; i < prim.count; i++) {
+    u32 color = command_color;
+    if (gouraud && i > 0) {
+      color = gpu->gp0_params[p++];
     }
 
-    RasterState const* state = gpu_current_raster_state(gpu);
-    raster_draw_timed(gpu, state, &prim);
-}
-
-static void decode_rect(Gpu* gpu, u8 opcode) {
-    gpu->gpu_stats.primitives++;
-    bool textured = (opcode & 0x04) != 0;
-    bool raw = (opcode & 0x01) != 0;
-    bool semi = (opcode & 0x02) != 0;
-    u32 size = ((u32)opcode >> 3) & 3;
-
-    RasterPrim prim;
-    prim.kind = PrimKind::Rect;
-    prim.flags = 0;
-    prim.count = 1;
-    prim.clut = 0;
-    prim.tpage = 0;
-    prim.size_x = 0;
-    prim.size_y = 0;
-    if (textured) {
-        prim.flags |= PRIM_TEXTURED;
-    }
-    if (raw) {
-        prim.flags |= PRIM_RAW;
-    }
-    if (semi) {
-        prim.flags |= PRIM_SEMI;
-    }
-    if (gpu->tpage.flip_x) {
-        prim.flags |= PRIM_FLIP_X;
-    }
-    if (gpu->tpage.flip_y) {
-        prim.flags |= PRIM_FLIP_Y;
-    }
-
-    u32 color = gpu->gp0_command & 0xFFFFFF;
-    RasterVertex* v = &prim.verts[0];
+    RasterVertex* v = &prim.verts[i];
     Gp0WordBits color_bits;
     color_bits.value = color;
     v->r = (u8)color_bits.red;
@@ -692,630 +654,703 @@ static void decode_rect(Gpu* gpu, u8 opcode) {
     v->b = (u8)color_bits.blue;
 
     VertexWordBits xy_bits;
-    xy_bits.value = gpu->gp0_params[0];
+    xy_bits.value = gpu->gp0_params[p++];
     v->x = xy_bits.x;
     v->y = xy_bits.y;
 
-    iz p = 1;
     if (textured) {
-        u32 uv = gpu->gp0_params[p++];
-        v->u = (u8)(uv & 0xFF);
-        v->v = (u8)((uv >> 8) & 0xFF);
+      u32 uv = gpu->gp0_params[p++];
+      v->u = (u8)(uv & 0xFF);
+      v->v = (u8)((uv >> 8) & 0xFF);
+      if (i == 0) {
         prim.clut = (u16)(uv >> 16);
+      }
+      if (i == 1) {
+        prim.tpage = (u16)(uv >> 16);
+      }
     }
+  }
 
-    u32 w = 1;
-    u32 h = 1;
-    if (size == 0) {
-        u32 wh = gpu->gp0_params[p++];
-        w = wh & 0x3FF;
-        h = (wh >> 16) & 0x1FF;
-    } else if (size == 2) {
-        w = 8;
-        h = 8;
-    } else if (size == 3) {
-        w = 16;
-        h = 16;
-    }
+  RasterState const* state = gpu_current_raster_state(gpu);
+  raster_draw_timed(gpu, state, &prim);
+}
 
-    prim.size_x = (u16)w;
-    prim.size_y = (u16)h;
+static void decode_rect(Gpu* gpu, u8 opcode) {
+  gpu->gpu_stats.primitives++;
+  bool textured = (opcode & 0x04) != 0;
+  bool raw = (opcode & 0x01) != 0;
+  bool semi = (opcode & 0x02) != 0;
+  u32 size = ((u32)opcode >> 3) & 3;
 
-    raster_draw_timed(gpu, gpu_current_raster_state(gpu), &prim);
+  RasterPrim prim;
+  prim.kind = PrimKind::Rect;
+  prim.flags = 0;
+  prim.count = 1;
+  prim.clut = 0;
+  prim.tpage = 0;
+  prim.size_x = 0;
+  prim.size_y = 0;
+  if (textured) {
+    prim.flags |= PRIM_TEXTURED;
+  }
+  if (raw) {
+    prim.flags |= PRIM_RAW;
+  }
+  if (semi) {
+    prim.flags |= PRIM_SEMI;
+  }
+  if (gpu->tpage.flip_x) {
+    prim.flags |= PRIM_FLIP_X;
+  }
+  if (gpu->tpage.flip_y) {
+    prim.flags |= PRIM_FLIP_Y;
+  }
+
+  u32 color = gpu->gp0_command & 0xFFFFFF;
+  RasterVertex* v = &prim.verts[0];
+  Gp0WordBits color_bits;
+  color_bits.value = color;
+  v->r = (u8)color_bits.red;
+  v->g = (u8)color_bits.green;
+  v->b = (u8)color_bits.blue;
+
+  VertexWordBits xy_bits;
+  xy_bits.value = gpu->gp0_params[0];
+  v->x = xy_bits.x;
+  v->y = xy_bits.y;
+
+  iz p = 1;
+  if (textured) {
+    u32 uv = gpu->gp0_params[p++];
+    v->u = (u8)(uv & 0xFF);
+    v->v = (u8)((uv >> 8) & 0xFF);
+    prim.clut = (u16)(uv >> 16);
+  }
+
+  u32 w = 1;
+  u32 h = 1;
+  if (size == 0) {
+    u32 wh = gpu->gp0_params[p++];
+    w = wh & 0x3FF;
+    h = (wh >> 16) & 0x1FF;
+  } else if (size == 2) {
+    w = 8;
+    h = 8;
+  } else if (size == 3) {
+    w = 16;
+    h = 16;
+  }
+
+  prim.size_x = (u16)w;
+  prim.size_y = (u16)h;
+
+  raster_draw_timed(gpu, gpu_current_raster_state(gpu), &prim);
 }
 
 static void apply_draw_state(Gpu* gpu, u32 opcode) {
-    u32 param = gpu->gp0_command & 0xFFFFFF;
-    gpu->raster_state_dirty = true;
+  u32 param = gpu->gp0_command & 0xFFFFFF;
+  gpu->raster_state_dirty = true;
 
-    switch (opcode) {
-    case 0xE1:
-        gpu->tpage.value = param;
-        gpu->status = (gpu->status & ~0x7FFu) | (param & 0x7FFu);
-        break;
-    case 0xE2:
-        gpu->tex_window.value = param & 0xFFFFF;
-        break;
-    case 0xE3:
-        gpu->draw_area_left = (s32)(param & 0x3FF);
-        gpu->draw_area_top = (s32)((param >> 10) & 0x1FF);
-        break;
-    case 0xE4:
-        gpu->draw_area_right = (s32)(param & 0x3FF);
-        gpu->draw_area_bottom = (s32)((param >> 10) & 0x1FF);
-        break;
-    case 0xE5:
-        gpu->draw_offset_x = sign_extend_11(param & 0x7FF);
-        gpu->draw_offset_y = sign_extend_11((param >> 11) & 0x7FF);
-        break;
-    case 0xE6:
-        gpu->mask_set = (param & 1) != 0;
-        gpu->mask_check = (param & 2) != 0;
-        gpu->status_mask_bit_set = gpu->mask_set ? 1u : 0u;
-        gpu->status_mask_bit_check = gpu->mask_check ? 1u : 0u;
-        break;
-    default:
-        break;
-    }
+  switch (opcode) {
+  case 0xE1:
+    gpu->tpage.value = param;
+    gpu->status = (gpu->status & ~0x7FFu) | (param & 0x7FFu);
+    break;
+  case 0xE2:
+    gpu->tex_window.value = param & 0xFFFFF;
+    break;
+  case 0xE3:
+    gpu->draw_area_left = (s32)(param & 0x3FF);
+    gpu->draw_area_top = (s32)((param >> 10) & 0x1FF);
+    break;
+  case 0xE4:
+    gpu->draw_area_right = (s32)(param & 0x3FF);
+    gpu->draw_area_bottom = (s32)((param >> 10) & 0x1FF);
+    break;
+  case 0xE5:
+    gpu->draw_offset_x = sign_extend_11(param & 0x7FF);
+    gpu->draw_offset_y = sign_extend_11((param >> 11) & 0x7FF);
+    break;
+  case 0xE6:
+    gpu->mask_set = (param & 1) != 0;
+    gpu->mask_check = (param & 2) != 0;
+    gpu->status_mask_bit_set = gpu->mask_set ? 1u : 0u;
+    gpu->status_mask_bit_check = gpu->mask_check ? 1u : 0u;
+    break;
+  default:
+    break;
+  }
 }
 
-static void draw_line_segment(Gpu* gpu, s32 x0, s32 y0, s32 x1, s32 y1, u32 color0, u32 color1,
-                              bool gouraud, bool semi) {
-    gpu->gpu_stats.primitives++;
-    raster_draw_line_timed(gpu, gpu_current_raster_state(gpu), x0, y0, x1, y1, color0, color1,
-                           gouraud, semi);
+static void draw_line_segment(Gpu* gpu, s32 x0, s32 y0, s32 x1, s32 y1,
+                              u32 color0, u32 color1, bool gouraud, bool semi) {
+  gpu->gpu_stats.primitives++;
+  raster_draw_line_timed(gpu, gpu_current_raster_state(gpu), x0, y0, x1, y1,
+                         color0, color1, gouraud, semi);
 }
 
 static void decode_line(Gpu* gpu, u8 opcode) {
-    bool gouraud = (opcode & 0x10) != 0;
-    bool semi = (opcode & 0x02) != 0;
-    u32 color0 = gpu->gp0_command & 0xFFFFFF;
-    VertexWordBits xy0_bits;
-    xy0_bits.value = gpu->gp0_params[0];
-    s32 x0 = xy0_bits.x;
-    s32 y0 = xy0_bits.y;
+  bool gouraud = (opcode & 0x10) != 0;
+  bool semi = (opcode & 0x02) != 0;
+  u32 color0 = gpu->gp0_command & 0xFFFFFF;
+  VertexWordBits xy0_bits;
+  xy0_bits.value = gpu->gp0_params[0];
+  s32 x0 = xy0_bits.x;
+  s32 y0 = xy0_bits.y;
 
-    iz p = 1;
-    u32 color1 = color0;
-    if (gouraud) {
-        color1 = gpu->gp0_params[p++];
-    }
-    VertexWordBits xy1_bits;
-    xy1_bits.value = gpu->gp0_params[p];
-    s32 x1 = xy1_bits.x;
-    s32 y1 = xy1_bits.y;
-    draw_line_segment(gpu, x0, y0, x1, y1, color0, color1, gouraud, semi);
+  iz p = 1;
+  u32 color1 = color0;
+  if (gouraud) {
+    color1 = gpu->gp0_params[p++];
+  }
+  VertexWordBits xy1_bits;
+  xy1_bits.value = gpu->gp0_params[p];
+  s32 x1 = xy1_bits.x;
+  s32 y1 = xy1_bits.y;
+  draw_line_segment(gpu, x0, y0, x1, y1, color0, color1, gouraud, semi);
 }
 
 static void gp0_finalize(Gpu* gpu) {
-    Gp0WordBits command_bits;
-    command_bits.value = gpu->gp0_command;
-    u8 opcode = (u8)command_bits.command;
-    u32 code = (u32)opcode >> 5;
+  Gp0WordBits command_bits;
+  command_bits.value = gpu->gp0_command;
+  u8 opcode = (u8)command_bits.command;
+  u32 code = (u32)opcode >> 5;
 
-    trace_command(gpu, opcode, gpu->gp0_params, gpu->gp0_param_count);
+  trace_command(gpu, opcode, gpu->gp0_params, gpu->gp0_param_count);
 
-    switch (code) {
-    case 0:
-        if (opcode == 0x02) {
-            u32 xy = gpu->gp0_params[0];
-            u32 wh = gpu->gp0_params[1];
-            fill_rect(gpu, xy & 0xFFFF, xy >> 16, wh & 0xFFFF, wh >> 16,
-                      color_15(gpu->gp0_command & 0xFFFFFF));
-        } else if (opcode == 0x1F) {
-            // ps1_docs/gpu/status-register.md: GP0(1Fh) requests IRQ1.
-            gpu->irq_request = true;
-            gpu->status_irq = 1;
-        }
-        break;
-    case 1:
-        decode_polygon(gpu, opcode);
-        break;
-    case 2:
-        decode_line(gpu, opcode);
-        break;
-    case 3:
-        decode_rect(gpu, opcode);
-        break;
-    case 4:
-        vram_copy(gpu);
-        break;
-    case 5:
-        begin_upload(gpu);
-        break;
-    case 6:
-        begin_read(gpu);
-        break;
-    case 7:
-        apply_draw_state(gpu, opcode);
-        break;
-    default:
-        break;
+  switch (code) {
+  case 0:
+    if (opcode == 0x02) {
+      u32 xy = gpu->gp0_params[0];
+      u32 wh = gpu->gp0_params[1];
+      fill_rect(gpu, xy & 0xFFFF, xy >> 16, wh & 0xFFFF, wh >> 16,
+                color_15(gpu->gp0_command & 0xFFFFFF));
+    } else if (opcode == 0x1F) {
+      // ps1_docs/gpu/status-register.md: GP0(1Fh) requests IRQ1.
+      gpu->irq_request = true;
+      gpu->status_irq = 1;
     }
+    break;
+  case 1:
+    decode_polygon(gpu, opcode);
+    break;
+  case 2:
+    decode_line(gpu, opcode);
+    break;
+  case 3:
+    decode_rect(gpu, opcode);
+    break;
+  case 4:
+    vram_copy(gpu);
+    break;
+  case 5:
+    begin_upload(gpu);
+    break;
+  case 6:
+    begin_read(gpu);
+    break;
+  case 7:
+    apply_draw_state(gpu, opcode);
+    break;
+  default:
+    break;
+  }
 }
 
 static void gp0_start(Gpu* gpu, u32 word) {
-    gpu->gpu_stats.command_words++;
-    u8 opcode = (u8)(word >> 24);
-    u32 code = (u32)opcode >> 5;
+  gpu->gpu_stats.command_words++;
+  u8 opcode = (u8)(word >> 24);
+  u32 code = (u32)opcode >> 5;
 
-    gpu->gp0_command = word;
-    gpu->gp0_param_count = 0;
-    gpu->gp0_param_needed = 0;
+  gpu->gp0_command = word;
+  gpu->gp0_param_count = 0;
+  gpu->gp0_param_needed = 0;
 
-    if (code == 4) {
-        gpu->gp0_param_needed = 3; // VRAM-to-VRAM copy
-        return;
-    }
-    if (code == 5) {
-        gpu->gp0_param_needed = 2; // CPU-to-VRAM upload header
-        return;
-    }
-    if (code == 6) {
-        gpu->gp0_param_needed = 2; // VRAM-to-CPU readback header
-        return;
-    }
-    if (code == 2 && (opcode & 0x08)) {
-        gpu->line_active = true;
-        gpu->line_gouraud = (opcode & 0x10) != 0;
-        gpu->line_semi = (opcode & 0x02) != 0;
-        gpu->line_expect_color = false;
-        gpu->line_has_prev = false;
-        gpu->line_color = word & 0xFFFFFF;
-        trace_command(gpu, opcode, nullptr, 0);
-        return;
-    }
+  if (code == 4) {
+    gpu->gp0_param_needed = 3; // VRAM-to-VRAM copy
+    return;
+  }
+  if (code == 5) {
+    gpu->gp0_param_needed = 2; // CPU-to-VRAM upload header
+    return;
+  }
+  if (code == 6) {
+    gpu->gp0_param_needed = 2; // VRAM-to-CPU readback header
+    return;
+  }
+  if (code == 2 && (opcode & 0x08)) {
+    gpu->line_active = true;
+    gpu->line_gouraud = (opcode & 0x10) != 0;
+    gpu->line_semi = (opcode & 0x02) != 0;
+    gpu->line_expect_color = false;
+    gpu->line_has_prev = false;
+    gpu->line_color = word & 0xFFFFFF;
+    trace_command(gpu, opcode, nullptr, 0);
+    return;
+  }
 
-    u8 length = GP0_LENGTHS.length[opcode];
-    gpu->gp0_param_needed = length;
-    if (length == 0) {
-        gp0_finalize(gpu);
-    }
+  u8 length = GP0_LENGTHS.length[opcode];
+  gpu->gp0_param_needed = length;
+  if (length == 0) {
+    gp0_finalize(gpu);
+  }
 }
 
 static void line_word(Gpu* gpu, u32 word) {
-    gpu->gpu_stats.data_words++;
-    // The terminator is the first word of a vertex (the color word when
-    // Gouraud is enabled). ps1_docs/gpu/render-line-commands.md
-    if ((word & 0xF000F000u) == 0x50005000u) {
-        gpu->line_active = false;
-        return;
-    }
+  gpu->gpu_stats.data_words++;
+  // The terminator is the first word of a vertex (the color word when
+  // Gouraud is enabled). ps1_docs/gpu/render-line-commands.md
+  if ((word & 0xF000F000u) == 0x50005000u) {
+    gpu->line_active = false;
+    return;
+  }
 
-    if (gpu->line_gouraud && gpu->line_expect_color) {
-        gpu->line_color = word & 0xFFFFFF;
-        gpu->line_expect_color = false;
-        return;
-    }
+  if (gpu->line_gouraud && gpu->line_expect_color) {
+    gpu->line_color = word & 0xFFFFFF;
+    gpu->line_expect_color = false;
+    return;
+  }
 
-    s32 x = sign_extend_11(word & 0xFFFF);
-    s32 y = sign_extend_11(word >> 16);
-    if (gpu->line_has_prev) {
-        u32 segment[2] = {(gpu->line_prev_y << 16) | (gpu->line_prev_x & 0xFFFF),
-                          (word & 0xFFFF0000u) | (word & 0xFFFFu)};
-        trace_command(gpu, gpu->line_gouraud ? 0x50 : 0x40, segment, 2);
-        draw_line_segment(gpu, (s32)gpu->line_prev_x, (s32)gpu->line_prev_y, x, y,
-                          gpu->line_prev_color, gpu->line_color, gpu->line_gouraud, gpu->line_semi);
-    }
-    gpu->line_prev_x = (u32)x;
-    gpu->line_prev_y = (u32)y;
-    gpu->line_prev_color = gpu->line_color;
-    gpu->line_has_prev = true;
-    if (gpu->line_gouraud) {
-        gpu->line_expect_color = true;
-    }
+  s32 x = sign_extend_11(word & 0xFFFF);
+  s32 y = sign_extend_11(word >> 16);
+  if (gpu->line_has_prev) {
+    u32 segment[2] = {(gpu->line_prev_y << 16) | (gpu->line_prev_x & 0xFFFF),
+                      (word & 0xFFFF0000u) | (word & 0xFFFFu)};
+    trace_command(gpu, gpu->line_gouraud ? 0x50 : 0x40, segment, 2);
+    draw_line_segment(gpu, (s32)gpu->line_prev_x, (s32)gpu->line_prev_y, x, y,
+                      gpu->line_prev_color, gpu->line_color, gpu->line_gouraud,
+                      gpu->line_semi);
+  }
+  gpu->line_prev_x = (u32)x;
+  gpu->line_prev_y = (u32)y;
+  gpu->line_prev_color = gpu->line_color;
+  gpu->line_has_prev = true;
+  if (gpu->line_gouraud) {
+    gpu->line_expect_color = true;
+  }
 }
 
 static void gp0_write(Gpu* gpu, u32 word) {
-    if (gpu->copy_active) {
-        copy_word(gpu, word);
-    } else if (gpu->line_active) {
-        line_word(gpu, word);
-    } else if (gpu->gp0_param_needed == 0) {
-        gp0_start(gpu, word);
-    } else {
-        gpu->gpu_stats.data_words++;
-        if (gpu->gp0_param_count < GPU_GP0_MAX_PARAMS) {
-            gpu->gp0_params[gpu->gp0_param_count++] = word;
-        }
-
-        if (gpu->gp0_param_count == gpu->gp0_param_needed) {
-            gp0_finalize(gpu);
-            gpu->gp0_param_needed = 0;
-        }
+  if (gpu->copy_active) {
+    copy_word(gpu, word);
+  } else if (gpu->line_active) {
+    line_word(gpu, word);
+  } else if (gpu->gp0_param_needed == 0) {
+    gp0_start(gpu, word);
+  } else {
+    gpu->gpu_stats.data_words++;
+    if (gpu->gp0_param_count < GPU_GP0_MAX_PARAMS) {
+      gpu->gp0_params[gpu->gp0_param_count++] = word;
     }
+
+    if (gpu->gp0_param_count == gpu->gp0_param_needed) {
+      gp0_finalize(gpu);
+      gpu->gp0_param_needed = 0;
+    }
+  }
 }
 
 // GP1(10h..1Fh) reads GPU state through GPUREAD.
 // ps1_docs/gpu/display-control-commands-gp1.md
 static void gp1_read_info(Gpu* gpu, u32 word) {
-    u32 sub = word & 0x0Fu;
-    u32 value = 0;
-    switch (sub) {
-    case 0x02:
-        value = gpu->tex_window.value & 0xFFFFF;
-        break;
-    case 0x03:
-        value = ((u32)gpu->draw_area_left & 0x3FF) | (((u32)gpu->draw_area_top & 0x3FF) << 10);
-        break;
-    case 0x04:
-        value = ((u32)gpu->draw_area_right & 0x3FF) | (((u32)gpu->draw_area_bottom & 0x3FF) << 10);
-        break;
-    case 0x05:
-        value = ((u32)gpu->draw_offset_x & 0x7FF) | (((u32)gpu->draw_offset_y & 0x7FF) << 11);
-        break;
-    case 0x07:
-        value = 2; // v2 GPU profile
-        break;
-    case 0x08:
-        value = 0;
-        break;
-    default:
-        return;
-    }
-    gpu->info_latch = value;
-    gpu->info_valid = true;
+  u32 sub = word & 0x0Fu;
+  u32 value = 0;
+  switch (sub) {
+  case 0x02:
+    value = gpu->tex_window.value & 0xFFFFF;
+    break;
+  case 0x03:
+    value = ((u32)gpu->draw_area_left & 0x3FF) |
+            (((u32)gpu->draw_area_top & 0x3FF) << 10);
+    break;
+  case 0x04:
+    value = ((u32)gpu->draw_area_right & 0x3FF) |
+            (((u32)gpu->draw_area_bottom & 0x3FF) << 10);
+    break;
+  case 0x05:
+    value = ((u32)gpu->draw_offset_x & 0x7FF) |
+            (((u32)gpu->draw_offset_y & 0x7FF) << 11);
+    break;
+  case 0x07:
+    value = 2; // v2 GPU profile
+    break;
+  case 0x08:
+    value = 0;
+    break;
+  default:
+    return;
+  }
+  gpu->info_latch = value;
+  gpu->info_valid = true;
 }
 
 // Latches GP1(08) display mode and mirrors it into GPUSTAT bits 16-22. Shared
 // by the command handler and the console-region startup so the two cannot
 // drift. ps1_docs/gpu/display-control-commands-gp1.md
 static void gpu_apply_display_mode(Gpu* gpu, u32 mode) {
-    gpu->display_mode = mode;
-    gpu->line_half_cycles = gpu_line_half_cycles(gpu);
-    gpu->raster_state_dirty = true;
-    gpu->status_hres2 = (mode >> 6) & 1u;
-    gpu->status_hres = mode & 3u;
-    gpu->status_vres = (mode >> 2) & 1u;
-    gpu->status_pal = (mode >> 3) & 1u;
-    gpu->status_color24 = (mode >> 4) & 1u;
-    gpu->status_interlace = (mode >> 5) & 1u;
+  gpu->display_mode = mode;
+  gpu->line_half_cycles = gpu_line_half_cycles(gpu);
+  gpu->raster_state_dirty = true;
+  gpu->status_hres2 = (mode >> 6) & 1u;
+  gpu->status_hres = mode & 3u;
+  gpu->status_vres = (mode >> 2) & 1u;
+  gpu->status_pal = (mode >> 3) & 1u;
+  gpu->status_color24 = (mode >> 4) & 1u;
+  gpu->status_interlace = (mode >> 5) & 1u;
 }
 
 // A Europe console powers up in PAL; the BIOS would normally set it before the
 // shell. The field length is recomputed at the next field wrap, matching a
 // GP1(08) write. ps1_docs/gpu/timings.md
 void gpu_apply_region(Gpu* gpu, ConsoleRegion region) {
-    DCHECK(gpu);
-    u32 mode = gpu->display_mode & ~0x08u;
-    if (region == ConsoleRegion::Europe) {
-        mode |= 0x08u;
-    }
-    gpu_apply_display_mode(gpu, mode);
+  DCHECK(gpu);
+  u32 mode = gpu->display_mode & ~0x08u;
+  if (region == ConsoleRegion::Europe) {
+    mode |= 0x08u;
+  }
+  gpu_apply_display_mode(gpu, mode);
 }
 
 // GP1(05h)..GP1(07h) display-range parameter layouts; overlapping fields
 // belong to different commands. ps1_docs/gpu/display-control-commands-gp1.md
 union Gp1ParamBits {
-    u32 value;
-    BitField<1, 9, u32> display_start_x; // bit 0 of the range word is dropped
-    BitField<10, 9, u32> display_start_y;
-    BitField<0, 12, u32> display_h_start;
-    BitField<12, 12, u32> display_h_end;
-    BitField<0, 10, u32> display_v_start;
-    BitField<10, 10, u32> display_v_end;
+  u32 value;
+  BitField<1, 9, u32> display_start_x; // bit 0 of the range word is dropped
+  BitField<10, 9, u32> display_start_y;
+  BitField<0, 12, u32> display_h_start;
+  BitField<12, 12, u32> display_h_end;
+  BitField<0, 10, u32> display_v_start;
+  BitField<10, 10, u32> display_v_end;
 };
 
 static void gp1_write_command(Gpu* gpu, u32 command, u32 param) {
-    Gp1ParamBits param_bits;
-    param_bits.value = param;
-    switch (command) {
-    case 0x00:
-        gpu_clear_state(gpu);
-        break;
-    case 0x01:
-        gpu->gp0_param_count = 0;
-        gpu->gp0_param_needed = 0;
-        gpu->line_active = false;
-        // The command buffer reset also ends a cut-short CPU-to-VRAM upload,
-        // writing the held halfword of a partial odd-width row first.
-        // ps1_docs/gpu/display-control-commands-gp1.md
-        flush_copy_hold(gpu);
-        gpu->copy_active = false;
-        gpu->copy_remaining = 0;
-        gpu->copy_cx = 0;
-        gpu->copy_cy = 0;
-        gpu_abort_read(gpu);
-        break;
-    case 0x02:
-        gpu->irq_request = false;
-        gpu->status_irq = 0;
-        break;
-    case 0x03: {
-        bool disabled = (param & 1) != 0;
-        gpu->display_enabled = !disabled;
-        gpu->status_display_disable = disabled ? 1u : 0u;
-        break;
-    }
-    case 0x04:
-        gpu->dma_direction = param & 3;
-        gpu->status_dma_direction = param & 3u;
-        break;
-    case 0x05:
-        gpu->display_start_x = param_bits.display_start_x;
-        gpu->display_start_y = param_bits.display_start_y;
-        break;
-    case 0x06:
-        gpu->display_h_start = param_bits.display_h_start;
-        gpu->display_h_end = param_bits.display_h_end;
-        break;
-    case 0x07:
-        gpu->display_v_start = param_bits.display_v_start;
-        gpu->display_v_end = param_bits.display_v_end;
-        break;
-    case 0x08: {
-        gpu_apply_display_mode(gpu, param & 0xFF);
-        break;
-    }
-    case 0x09:
-        // The upper-VRAM bit is accepted; the 1 MB model does not change.
-        gpu->vram_upper_enable = (param & 1) != 0;
-        break;
-    default:
-        break;
-    }
+  Gp1ParamBits param_bits;
+  param_bits.value = param;
+  switch (command) {
+  case 0x00:
+    gpu_clear_state(gpu);
+    break;
+  case 0x01:
+    gpu->gp0_param_count = 0;
+    gpu->gp0_param_needed = 0;
+    gpu->line_active = false;
+    // The command buffer reset also ends a cut-short CPU-to-VRAM upload,
+    // writing the held halfword of a partial odd-width row first.
+    // ps1_docs/gpu/display-control-commands-gp1.md
+    flush_copy_hold(gpu);
+    gpu->copy_active = false;
+    gpu->copy_remaining = 0;
+    gpu->copy_cx = 0;
+    gpu->copy_cy = 0;
+    gpu_abort_read(gpu);
+    break;
+  case 0x02:
+    gpu->irq_request = false;
+    gpu->status_irq = 0;
+    break;
+  case 0x03: {
+    bool disabled = (param & 1) != 0;
+    gpu->display_enabled = !disabled;
+    gpu->status_display_disable = disabled ? 1u : 0u;
+    break;
+  }
+  case 0x04:
+    gpu->dma_direction = param & 3;
+    gpu->status_dma_direction = param & 3u;
+    break;
+  case 0x05:
+    gpu->display_start_x = param_bits.display_start_x;
+    gpu->display_start_y = param_bits.display_start_y;
+    break;
+  case 0x06:
+    gpu->display_h_start = param_bits.display_h_start;
+    gpu->display_h_end = param_bits.display_h_end;
+    break;
+  case 0x07:
+    gpu->display_v_start = param_bits.display_v_start;
+    gpu->display_v_end = param_bits.display_v_end;
+    break;
+  case 0x08: {
+    gpu_apply_display_mode(gpu, param & 0xFF);
+    break;
+  }
+  case 0x09:
+    // The upper-VRAM bit is accepted; the 1 MB model does not change.
+    gpu->vram_upper_enable = (param & 1) != 0;
+    break;
+  default:
+    break;
+  }
 }
 
 static void gp1_write(Gpu* gpu, u32 word) {
-    u32 command = (word >> 24) & 0xFF;
-    if (command >= 0x10 && command <= 0x1F) {
-        gp1_read_info(gpu, word);
-        return;
-    }
-    // 50h/90h/D0h are the only documented mirrors of the info command.
-    if (command == 0x50 || command == 0x90 || command == 0xD0) {
-        gp1_read_info(gpu, word);
-        return;
-    }
-    // Only 09h-0Fh and 40h-FFh are not soft resets or draw-state commands; 09h
-    // latches the VRAM size bit.
-    if (command > 0x09) {
-        return;
-    }
-    gp1_write_command(gpu, command, word & 0xFFFFFF);
+  u32 command = (word >> 24) & 0xFF;
+  if (command >= 0x10 && command <= 0x1F) {
+    gp1_read_info(gpu, word);
+    return;
+  }
+  // 50h/90h/D0h are the only documented mirrors of the info command.
+  if (command == 0x50 || command == 0x90 || command == 0xD0) {
+    gp1_read_info(gpu, word);
+    return;
+  }
+  // Only 09h-0Fh and 40h-FFh are not soft resets or draw-state commands; 09h
+  // latches the VRAM size bit.
+  if (command > 0x09) {
+    return;
+  }
+  gp1_write_command(gpu, command, word & 0xFFFFFF);
 }
 
 void gpu_init(Gpu* gpu, u16* vram) {
-    CHECK(gpu);
-    CHECK(vram);
-    mem_zero(gpu, (iz)sizeof(*gpu));
-    gpu->vram = vram;
-    gpu_reset(gpu);
+  CHECK(gpu);
+  CHECK(vram);
+  mem_zero(gpu, (iz)sizeof(*gpu));
+  gpu->vram = vram;
+  gpu_reset(gpu);
 }
 
 void gpu_reset(Gpu* gpu) {
-    DCHECK(gpu);
-    u16* vram = gpu->vram;
-    ExecutionStats* stats = gpu->stats;
-    GpuStats gpu_stats = gpu->gpu_stats;
-    mem_zero(vram, GPU_VRAM_PIXELS * (iz)sizeof(u16));
-    mem_zero(gpu, (iz)sizeof(*gpu));
-    gpu->vram = vram;
-    gpu->stats = stats;
-    gpu->gpu_stats = gpu_stats;
-    gpu_clear_state(gpu);
+  DCHECK(gpu);
+  u16* vram = gpu->vram;
+  ExecutionStats* stats = gpu->stats;
+  GpuStats gpu_stats = gpu->gpu_stats;
+  mem_zero(vram, GPU_VRAM_PIXELS * (iz)sizeof(u16));
+  mem_zero(gpu, (iz)sizeof(*gpu));
+  gpu->vram = vram;
+  gpu->stats = stats;
+  gpu->gpu_stats = gpu_stats;
+  gpu_clear_state(gpu);
 }
 
 u32 gpu_read(Gpu* gpu, u32 offset, u32 width) {
-    u32 const shift = (offset & 3u) * 8u;
-    u32 const mask = width == 1 ? 0xFFu : (width == 2 ? 0xFFFFu : 0xFFFFFFFFu);
+  u32 const shift = (offset & 3u) * 8u;
+  u32 const mask = width == 1 ? 0xFFu : (width == 2 ? 0xFFFFu : 0xFFFFFFFFu);
 
-    if (offset < 4) {
-        // GP0 read port: two VRAM halfwords per 32-bit word, low first.
-        // ps1_docs/gpu/memory-transfer-commands.md
-        u32 value = 0;
-        if (gpu->read_active) {
-            u32 low = gpu->read_remaining > 0 ? read_next_halfword(gpu) : 0;
-            u32 high = gpu->read_remaining > 0 ? read_next_halfword(gpu) : 0;
-            value = low | (high << 16);
-            if (gpu->read_remaining == 0) {
-                gpu->read_active = false;
-            }
-        } else if (gpu->info_valid) {
-            value = gpu->info_latch;
-        }
-        return (value >> shift) & mask;
+  if (offset < 4) {
+    // GP0 read port: two VRAM halfwords per 32-bit word, low first.
+    // ps1_docs/gpu/memory-transfer-commands.md
+    u32 value = 0;
+    if (gpu->read_active) {
+      u32 low = gpu->read_remaining > 0 ? read_next_halfword(gpu) : 0;
+      u32 high = gpu->read_remaining > 0 ? read_next_halfword(gpu) : 0;
+      value = low | (high << 16);
+      if (gpu->read_remaining == 0) {
+        gpu->read_active = false;
+      }
+    } else if (gpu->info_valid) {
+      value = gpu->info_latch;
     }
-    if (offset < 8) {
-        u32 const status = gpu_status_value(gpu);
-        gpu->status = status;
-        return (status >> shift) & mask;
-    }
-    return 0;
+    return (value >> shift) & mask;
+  }
+  if (offset < 8) {
+    u32 const status = gpu_status_value(gpu);
+    gpu->status = status;
+    return (status >> shift) & mask;
+  }
+  return 0;
 }
 
 void gpu_write(Gpu* gpu, u32 offset, u32 value, u32 width) {
-    (void)width;
-    if (offset == 0) {
-        gp0_write(gpu, value);
-    } else if (offset == 4) {
-        gp1_write(gpu, value);
-    }
+  (void)width;
+  if (offset == 0) {
+    gp0_write(gpu, value);
+  } else if (offset == 4) {
+    gp1_write(gpu, value);
+  }
 }
 
 void gpu_gp0_write(Gpu* gpu, u32 word) { gp0_write(gpu, word); }
 
 bool gpu_step(Gpu* gpu, u32 cpu_cycles) {
-    DCHECK(gpu);
+  DCHECK(gpu);
 
-    // One CPU tick is one instruction. Keep half-cycles so the NTSC 2152.5
-    // and PAL 2167.5-cycle line periods are represented without rounding.
-    // ps1_docs/gpu/timings.md
-    u64 const add = (u64)cpu_cycles * 2u;
-    u64 const next = gpu->line_accumulator + add;
-    if (next < gpu->line_half_cycles) {
-        gpu->line_accumulator = next;
-        return false;
-    }
+  // One CPU tick is one instruction. Keep half-cycles so the NTSC 2152.5
+  // and PAL 2167.5-cycle line periods are represented without rounding.
+  // ps1_docs/gpu/timings.md
+  u64 const add = (u64)cpu_cycles * 2u;
+  u64 const next = gpu->line_accumulator + add;
+  if (next < gpu->line_half_cycles) {
     gpu->line_accumulator = next;
+    return false;
+  }
+  gpu->line_accumulator = next;
 
-    bool vblank_started = false;
-    u32 line_half_cycles = gpu->line_half_cycles;
-    while (gpu->line_accumulator >= line_half_cycles) {
-        gpu->line_accumulator -= line_half_cycles;
-        vblank_started = gpu_advance_scanline(gpu, line_half_cycles) || vblank_started;
-    }
-    return vblank_started;
+  bool vblank_started = false;
+  u32 line_half_cycles = gpu->line_half_cycles;
+  while (gpu->line_accumulator >= line_half_cycles) {
+    gpu->line_accumulator -= line_half_cycles;
+    vblank_started =
+        gpu_advance_scanline(gpu, line_half_cycles) || vblank_started;
+  }
+  return vblank_started;
 }
 
 u32 gpu_next_event_cycles(Gpu const* gpu) {
-    DCHECK(gpu);
-    if (gpu->line_accumulator >= (u64)gpu->line_half_cycles) {
-        return 0;
-    }
-    u64 remaining = (u64)gpu->line_half_cycles - gpu->line_accumulator;
-    return (u32)((remaining + 1u) / 2u);
+  DCHECK(gpu);
+  if (gpu->line_accumulator >= (u64)gpu->line_half_cycles) {
+    return 0;
+  }
+  u64 remaining = (u64)gpu->line_half_cycles - gpu->line_accumulator;
+  return (u32)((remaining + 1u) / 2u);
 }
 
 u64 gpu_field_duration_ns(Gpu const* gpu) {
-    DCHECK(gpu);
-    return (u64)gpu->last_field_half_cycles * 1'000'000'000ull / (2ull * GPU_CPU_CLOCK_HZ);
+  DCHECK(gpu);
+  return (u64)gpu->last_field_half_cycles * 1'000'000'000ull /
+         (2ull * GPU_CPU_CLOCK_HZ);
 }
 
 GpuResult gpu_scan_peterlemon(Gpu* gpu) {
-    bool saw_green = false;
-    bool saw_red = false;
+  bool saw_green = false;
+  bool saw_red = false;
 
-    // PeterLemon's CPUTest template draws PASS/FAIL at x=280, below the header.
-    for (u32 y = 16; y < GPU_VRAM_HEIGHT; y++) {
-        for (u32 x = 280; x < 320; x++) {
-            u16 pixel = gpu->vram[(iz)y * GPU_VRAM_WIDTH + x];
-            u32 red = pixel & 0x1F;
-            u32 green = (pixel >> 5) & 0x1F;
-            if (red != 0 && green == 0) {
-                saw_red = true;
-            }
-            if (green != 0 && red == 0) {
-                saw_green = true;
-            }
-        }
+  // PeterLemon's CPUTest template draws PASS/FAIL at x=280, below the header.
+  for (u32 y = 16; y < GPU_VRAM_HEIGHT; y++) {
+    for (u32 x = 280; x < 320; x++) {
+      u16 pixel = gpu->vram[(iz)y * GPU_VRAM_WIDTH + x];
+      u32 red = pixel & 0x1F;
+      u32 green = (pixel >> 5) & 0x1F;
+      if (red != 0 && green == 0) {
+        saw_red = true;
+      }
+      if (green != 0 && red == 0) {
+        saw_green = true;
+      }
     }
+  }
 
-    if (saw_red) {
-        return GpuResult::Fail;
-    }
-    if (saw_green) {
-        return GpuResult::Pass;
-    }
-    return GpuResult::Unknown;
+  if (saw_red) {
+    return GpuResult::Fail;
+  }
+  if (saw_green) {
+    return GpuResult::Pass;
+  }
+  return GpuResult::Unknown;
 }
 
 // Horizontal resolution from GP1(08). bit6 selects 368, otherwise bits 0-1
 // pick 256/320/512/640. ps1_docs/gpu/display-control-commands-gp1.md
 static u32 display_mode_width(Gpu const* gpu) {
-    if (gpu->dm_hres2) {
-        return 368;
-    }
-    switch ((u32)gpu->dm_hres) {
-    case 0:
-        return 256;
-    case 1:
-        return 320;
-    case 2:
-        return 512;
-    default:
-        return 640;
-    }
+  if (gpu->dm_hres2) {
+    return 368;
+  }
+  switch ((u32)gpu->dm_hres) {
+  case 0:
+    return 256;
+  case 1:
+    return 320;
+  case 2:
+    return 512;
+  default:
+    return 640;
+  }
 }
 
 GpuDisplayArea gpu_display_area(Gpu const* gpu) {
-    DCHECK(gpu);
+  DCHECK(gpu);
 
-    // Video clocks per pixel for the four HDS resolutions.
-    static constexpr u32 CLOCKS_PER_PIXEL[4] = {10, 8, 5, 4};
+  // Video clocks per pixel for the four HDS resolutions.
+  static constexpr u32 CLOCKS_PER_PIXEL[4] = {10, 8, 5, 4};
 
-    GpuDisplayArea area{
-        .x = gpu->display_start_x & (GPU_VRAM_WIDTH - 1),
-        .y = gpu->display_start_y & (GPU_VRAM_HEIGHT - 1),
-        .enabled = gpu->display_enabled,
-        .bpp24 = gpu->dm_color24 != 0,
-    };
+  GpuDisplayArea area{
+      .x = gpu->display_start_x & (GPU_VRAM_WIDTH - 1),
+      .y = gpu->display_start_y & (GPU_VRAM_HEIGHT - 1),
+      .enabled = gpu->display_enabled,
+      .bpp24 = gpu->dm_color24 != 0,
+  };
 
-    // width = (((X2 - X1) / clocks_per_pixel) + 2) AND NOT 3
-    u32 x1 = gpu->display_h_start;
-    u32 x2 = gpu->display_h_end;
-    u32 cpp = gpu->dm_hres2 ? 7 : CLOCKS_PER_PIXEL[(u32)gpu->dm_hres];
-    u32 width = x2 > x1 ? ((((x2 - x1) / cpp) + 2) & ~3u) : 0;
-    if (width == 0) {
-        width = display_mode_width(gpu);
-    }
-    area.width = width > GPU_VRAM_WIDTH ? GPU_VRAM_WIDTH : width;
+  // width = (((X2 - X1) / clocks_per_pixel) + 2) AND NOT 3
+  u32 x1 = gpu->display_h_start;
+  u32 x2 = gpu->display_h_end;
+  u32 cpp = gpu->dm_hres2 ? 7 : CLOCKS_PER_PIXEL[(u32)gpu->dm_hres];
+  u32 width = x2 > x1 ? ((((x2 - x1) / cpp) + 2) & ~3u) : 0;
+  if (width == 0) {
+    width = display_mode_width(gpu);
+  }
+  area.width = width > GPU_VRAM_WIDTH ? GPU_VRAM_WIDTH : width;
 
-    // The vertical range has no rounding: height = Y2 - Y1. With vertical
-    // interlace the two fields form one frame with twice as many lines, so the
-    // scanout has to cover the full doubled rectangle.
-    // ps1_docs/gpu/display-control-commands-gp1.md
-    // ps1_docs/gpu/status-register.md
-    u32 y1 = gpu->display_v_start & 0x3FF;
-    u32 y2 = gpu->display_v_end & 0x3FF;
-    u32 height = y2 > y1 ? y2 - y1 : 0;
-    if (height != 0 && gpu->dm_interlace) {
-        height <<= 1;
-    }
-    if (height == 0) {
-        height = gpu->dm_vres ? 480 : 240;
-    }
-    area.height = height > GPU_VRAM_HEIGHT ? GPU_VRAM_HEIGHT : height;
-    return area;
+  // The vertical range has no rounding: height = Y2 - Y1. With vertical
+  // interlace the two fields form one frame with twice as many lines, so the
+  // scanout has to cover the full doubled rectangle.
+  // ps1_docs/gpu/display-control-commands-gp1.md
+  // ps1_docs/gpu/status-register.md
+  u32 y1 = gpu->display_v_start & 0x3FF;
+  u32 y2 = gpu->display_v_end & 0x3FF;
+  u32 height = y2 > y1 ? y2 - y1 : 0;
+  if (height != 0 && gpu->dm_interlace) {
+    height <<= 1;
+  }
+  if (height == 0) {
+    height = gpu->dm_vres ? 480 : 240;
+  }
+  area.height = height > GPU_VRAM_HEIGHT ? GPU_VRAM_HEIGHT : height;
+  return area;
 }
 
 // Shared conversion so the single-pixel and row paths cannot diverge.
-static inline u32 display_pixel_24(Gpu const* gpu, GpuDisplayArea const& area, iz row, u32 x) {
-    // 24bpp stores three consecutive bytes per pixel in R/G/B order, with
-    // two pixels per three halfwords. ps1_docs/gpu/video-memory-vram.md
-    u32 byte = x * 3u;
-    u32 half = (area.x + byte / 2u) & (GPU_VRAM_WIDTH - 1);
-    u32 lane = byte & 1u;
-    u16 lo = gpu->vram[row + half];
-    u16 hi = gpu->vram[row + ((half + 1u) & (GPU_VRAM_WIDTH - 1))];
-    u32 rgb = ((u32)lo | ((u32)hi << 16)) >> (lane * 8u);
-    // Source is R in bits 0-7, G in 8-15, B in 16-23; the output is ARGB.
-    return 0xFF000000u | ((rgb & 0xFFu) << 16) | (rgb & 0xFF00u) | ((rgb >> 16) & 0xFFu);
+static inline u32 display_pixel_24(Gpu const* gpu, GpuDisplayArea const& area,
+                                   iz row, u32 x) {
+  // 24bpp stores three consecutive bytes per pixel in R/G/B order, with
+  // two pixels per three halfwords. ps1_docs/gpu/video-memory-vram.md
+  u32 byte = x * 3u;
+  u32 half = (area.x + byte / 2u) & (GPU_VRAM_WIDTH - 1);
+  u32 lane = byte & 1u;
+  u16 lo = gpu->vram[row + half];
+  u16 hi = gpu->vram[row + ((half + 1u) & (GPU_VRAM_WIDTH - 1))];
+  u32 rgb = ((u32)lo | ((u32)hi << 16)) >> (lane * 8u);
+  // Source is R in bits 0-7, G in 8-15, B in 16-23; the output is ARGB.
+  return 0xFF000000u | ((rgb & 0xFFu) << 16) | (rgb & 0xFF00u) |
+         ((rgb >> 16) & 0xFFu);
 }
 
-static inline u32 display_pixel_15(Gpu const* gpu, GpuDisplayArea const& area, iz row, u32 x) {
-    // 15bpp: X wraps at the VRAM edge and bit 15 does not contribute to color.
-    u32 sx = (area.x + x) & (GPU_VRAM_WIDTH - 1);
-    u16 color = gpu->vram[row + sx];
-    u32 red = expand5((u32)(color & 0x1F));
-    u32 green = expand5((u32)((color >> 5) & 0x1F));
-    u32 blue = expand5((u32)((color >> 10) & 0x1F));
-    return 0xFF000000u | (red << 16) | (green << 8) | blue;
+static inline u32 display_pixel_15(Gpu const* gpu, GpuDisplayArea const& area,
+                                   iz row, u32 x) {
+  // 15bpp: X wraps at the VRAM edge and bit 15 does not contribute to color.
+  u32 sx = (area.x + x) & (GPU_VRAM_WIDTH - 1);
+  u16 color = gpu->vram[row + sx];
+  u32 red = expand5((u32)(color & 0x1F));
+  u32 green = expand5((u32)((color >> 5) & 0x1F));
+  u32 blue = expand5((u32)((color >> 10) & 0x1F));
+  return 0xFF000000u | (red << 16) | (green << 8) | blue;
 }
 
-u32 gpu_display_pixel(Gpu const* gpu, GpuDisplayArea const& area, u32 x, u32 y) {
-    DCHECK(gpu);
+u32 gpu_display_pixel(Gpu const* gpu, GpuDisplayArea const& area, u32 x,
+                      u32 y) {
+  DCHECK(gpu);
 
-    if (!area.enabled) {
-        return 0xFF000000u;
-    }
+  if (!area.enabled) {
+    return 0xFF000000u;
+  }
 
-    // Y wraps independently at the VRAM edge for both color depths.
-    u32 sy = (area.y + y) & (GPU_VRAM_HEIGHT - 1);
-    iz row = (iz)sy * GPU_VRAM_WIDTH;
-    return area.bpp24 ? display_pixel_24(gpu, area, row, x) : display_pixel_15(gpu, area, row, x);
+  // Y wraps independently at the VRAM edge for both color depths.
+  u32 sy = (area.y + y) & (GPU_VRAM_HEIGHT - 1);
+  iz row = (iz)sy * GPU_VRAM_WIDTH;
+  return area.bpp24 ? display_pixel_24(gpu, area, row, x)
+                    : display_pixel_15(gpu, area, row, x);
 }
 
-void gpu_display_row(Gpu const* gpu, GpuDisplayArea const& area, u32 y, u32* dst) {
-    DCHECK(gpu);
-    gpu->gpu_stats.display_pixels += area.width;
+void gpu_display_row(Gpu const* gpu, GpuDisplayArea const& area, u32 y,
+                     u32* dst) {
+  DCHECK(gpu);
+  gpu->gpu_stats.display_pixels += area.width;
 
-    if (!area.enabled) {
-        for (u32 x = 0; x < area.width; x++) {
-            dst[x] = 0xFF000000u;
-        }
-        return;
+  if (!area.enabled) {
+    for (u32 x = 0; x < area.width; x++) {
+      dst[x] = 0xFF000000u;
     }
+    return;
+  }
 
-    u32 sy = (area.y + y) & (GPU_VRAM_HEIGHT - 1);
-    iz row = (iz)sy * GPU_VRAM_WIDTH;
-    if (area.bpp24) {
-        for (u32 x = 0; x < area.width; x++) {
-            dst[x] = display_pixel_24(gpu, area, row, x);
-        }
-    } else {
-        for (u32 x = 0; x < area.width; x++) {
-            dst[x] = display_pixel_15(gpu, area, row, x);
-        }
+  u32 sy = (area.y + y) & (GPU_VRAM_HEIGHT - 1);
+  iz row = (iz)sy * GPU_VRAM_WIDTH;
+  if (area.bpp24) {
+    for (u32 x = 0; x < area.width; x++) {
+      dst[x] = display_pixel_24(gpu, area, row, x);
     }
+  } else {
+    for (u32 x = 0; x < area.width; x++) {
+      dst[x] = display_pixel_15(gpu, area, row, x);
+    }
+  }
 }

@@ -17,44 +17,44 @@ namespace psx {
 namespace log {
 
 enum class Level : u8 {
-    Trace,
-    Debug,
-    Info,
-    Warning,
-    Error,
-    Critical,
-    Off,
+  Trace,
+  Debug,
+  Info,
+  Warning,
+  Error,
+  Critical,
+  Off,
 };
 
 // One channel per emulated subsystem. Append new subsystems before Count.
 enum class Channel : u8 {
-    Core,
-    Cpu,
-    Bus,
-    Dma,
-    Gpu,
-    Spu,
-    Cdrom,
-    Disc,
-    Mdec,
-    Gte,
-    Sio0,
-    Sio1,
-    Pad,
-    Card,
-    Timers,
-    Interrupts,
-    Machine,
-    Jit,
-    Host,
-    Shell,
-    Count,
+  Core,
+  Cpu,
+  Bus,
+  Dma,
+  Gpu,
+  Spu,
+  Cdrom,
+  Disc,
+  Mdec,
+  Gte,
+  Sio0,
+  Sio1,
+  Pad,
+  Card,
+  Timers,
+  Interrupts,
+  Machine,
+  Jit,
+  Host,
+  Shell,
+  Count,
 };
 
 struct SourceLoc {
-    char const* file;
-    u32 line;
-    char const* function;
+  char const* file;
+  u32 line;
+  char const* function;
 };
 
 // Installs the coloured console sink and sets every channel to `level`.
@@ -79,14 +79,15 @@ void set_level(Channel channel, Level level);
 void write(Channel channel, Level level, SourceLoc loc, Str message);
 
 template <typename... Args>
-void write(Channel channel, Level level, SourceLoc loc, std::format_string<Args...> fmt,
-           Args&&... args) {
-    if (!enabled(channel, level)) {
-        return;
-    }
-    char buffer[1024];
-    auto result = std::format_to_n(buffer, sizeof(buffer), fmt, std::forward<Args>(args)...);
-    write(channel, level, loc, Str{buffer, (iz)(result.out - buffer)});
+void write(Channel channel, Level level, SourceLoc loc,
+           std::format_string<Args...> fmt, Args&&... args) {
+  if (!enabled(channel, level)) {
+    return;
+  }
+  char buffer[1024];
+  auto result = std::format_to_n(buffer, sizeof(buffer), fmt,
+                                 std::forward<Args>(args)...);
+  write(channel, level, loc, Str{buffer, (iz)(result.out - buffer)});
 }
 
 } // namespace log
@@ -94,9 +95,10 @@ void write(Channel channel, Level level, SourceLoc loc, std::format_string<Args.
 
 // `channel` is the bare enumerator name: LOG_ERROR(Cpu, "...") writes to
 // psx::log::Channel::Cpu.
-#define LOG_GENERIC(level, channel, ...)                                                           \
-    ::psx::log::write(::psx::log::Channel::channel, ::psx::log::Level::level,                      \
-                      ::psx::log::SourceLoc{__FILE__, __LINE__, __func__}, __VA_ARGS__)
+#define LOG_GENERIC(level, channel, ...)                                       \
+  ::psx::log::write(::psx::log::Channel::channel, ::psx::log::Level::level,    \
+                    ::psx::log::SourceLoc{__FILE__, __LINE__, __func__},       \
+                    __VA_ARGS__)
 #define LOG_TRACE(channel, ...) LOG_GENERIC(Trace, channel, __VA_ARGS__)
 #define LOG_DEBUG(channel, ...) LOG_GENERIC(Debug, channel, __VA_ARGS__)
 #define LOG_INFO(channel, ...) LOG_GENERIC(Info, channel, __VA_ARGS__)

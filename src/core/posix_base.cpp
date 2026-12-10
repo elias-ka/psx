@@ -24,364 +24,370 @@
 #endif
 
 iz os_page_size() {
-    static iz page = (iz)sysconf(_SC_PAGESIZE);
-    return page;
+  static iz page = (iz)sysconf(_SC_PAGESIZE);
+  return page;
 }
 
 u64 os_time_ns() {
-    timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    return (u64)now.tv_sec * 1'000'000'000ull + (u64)now.tv_nsec;
+  timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (u64)now.tv_sec * 1'000'000'000ull + (u64)now.tv_nsec;
 }
 
 void* os_reserve(iz cap) {
-    if (cap <= 0) {
-        return nullptr;
-    }
-    void* p = mmap(nullptr, (uz)cap, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    return p == MAP_FAILED ? nullptr : p;
+  if (cap <= 0) {
+    return nullptr;
+  }
+  void* p =
+      mmap(nullptr, (uz)cap, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  return p == MAP_FAILED ? nullptr : p;
 }
 
 bool os_commit_range(void* start, iz len) {
-    if (len <= 0) {
-        return true;
-    }
-    return mprotect(start, (uz)len, PROT_READ | PROT_WRITE) == 0;
+  if (len <= 0) {
+    return true;
+  }
+  return mprotect(start, (uz)len, PROT_READ | PROT_WRITE) == 0;
 }
 
 void os_release(void* map, uz cap) { munmap(map, cap); }
 
 static u32 g_guest_window_count;
 
-GuestWindow* guest_window_create(Arena* arena, iz reserve_size, iz backing_size) {
-    CHECK(arena);
-    if (reserve_size <= 0 || backing_size <= 0) {
-        return nullptr;
-    }
-    if (os_page_size() != 4096 || (backing_size % os_page_size()) != 0) {
-        return nullptr;
-    }
+GuestWindow* guest_window_create(Arena* arena, iz reserve_size,
+                                 iz backing_size) {
+  CHECK(arena);
+  if (reserve_size <= 0 || backing_size <= 0) {
+    return nullptr;
+  }
+  if (os_page_size() != 4096 || (backing_size % os_page_size()) != 0) {
+    return nullptr;
+  }
 
-    void* base = mmap(nullptr, (uz)reserve_size, PROT_NONE,
-                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    if (base == MAP_FAILED) {
-        return nullptr;
-    }
+  void* base = mmap(nullptr, (uz)reserve_size, PROT_NONE,
+                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  if (base == MAP_FAILED) {
+    return nullptr;
+  }
 
 #if defined(SYS_memfd_create)
-    int fd = (int)syscall(SYS_memfd_create, "psx-guest", MFD_CLOEXEC);
+  int fd = (int)syscall(SYS_memfd_create, "psx-guest", MFD_CLOEXEC);
 #else
-    int fd = -1;
+  int fd = -1;
 #endif
-    if (fd < 0 || ftruncate(fd, (off_t)backing_size) != 0) {
-        if (fd >= 0) {
-            close(fd);
-        }
-        munmap(base, (uz)reserve_size);
-        return nullptr;
+  if (fd < 0 || ftruncate(fd, (off_t)backing_size) != 0) {
+    if (fd >= 0) {
+      close(fd);
     }
+    munmap(base, (uz)reserve_size);
+    return nullptr;
+  }
 
-    GuestWindow* window = push_struct(arena, GuestWindow);
-    mem_zero(window, (iz)sizeof(*window));
-    window->base = (u8*)base;
-    window->size = reserve_size;
-    window->backing_size = backing_size;
-    window->backing = (void*)(intptr_t)fd;
-    g_guest_window_count++;
-    return window;
+  GuestWindow* window = push_struct(arena, GuestWindow);
+  mem_zero(window, (iz)sizeof(*window));
+  window->base = (u8*)base;
+  window->size = reserve_size;
+  window->backing_size = backing_size;
+  window->backing = (void*)(intptr_t)fd;
+  g_guest_window_count++;
+  return window;
 }
 
 u32 guest_window_live_count() { return g_guest_window_count; }
 
 void guest_window_destroy(GuestWindow* window) {
-    if (!window) {
-        return;
-    }
-    bool live = window->base != nullptr || window->backing != nullptr;
-    if (window->base) {
-        munmap(window->base, (uz)window->size);
-        window->base = nullptr;
-    }
-    if (window->backing) {
-        close((int)(intptr_t)window->backing);
-        window->backing = nullptr;
-    }
-    window->map_count = 0;
-    window->view_count = 0;
-    if (live) {
-        g_guest_window_count--;
-    }
+  if (!window) {
+    return;
+  }
+  bool live = window->base != nullptr || window->backing != nullptr;
+  if (window->base) {
+    munmap(window->base, (uz)window->size);
+    window->base = nullptr;
+  }
+  if (window->backing) {
+    close((int)(intptr_t)window->backing);
+    window->backing = nullptr;
+  }
+  window->map_count = 0;
+  window->view_count = 0;
+  if (live) {
+    g_guest_window_count--;
+  }
 }
 
-bool guest_window_map(GuestWindow* window, iz backing_offset, u32 guest_offset, iz size,
-                      bool writable) {
-    if (!window || !window->base || !window->backing ||
-        window->map_count >= GUEST_WINDOW_MAX_MAPS ||
-        window->view_count >= GUEST_WINDOW_MAX_VIEWS) {
-        return false;
-    }
-    iz page = (iz)os_page_size();
-    if ((backing_offset % page) != 0 || (guest_offset % page) != 0 || (size % page) != 0) {
-        return false;
-    }
-    if ((iz)guest_offset + size > window->size || backing_offset + size > window->backing_size) {
-        return false;
-    }
+bool guest_window_map(GuestWindow* window, iz backing_offset, u32 guest_offset,
+                      iz size, bool writable) {
+  if (!window || !window->base || !window->backing ||
+      window->map_count >= GUEST_WINDOW_MAX_MAPS ||
+      window->view_count >= GUEST_WINDOW_MAX_VIEWS) {
+    return false;
+  }
+  iz page = (iz)os_page_size();
+  if ((backing_offset % page) != 0 || (guest_offset % page) != 0 ||
+      (size % page) != 0) {
+    return false;
+  }
+  if ((iz)guest_offset + size > window->size ||
+      backing_offset + size > window->backing_size) {
+    return false;
+  }
 
-    int fd = (int)(intptr_t)window->backing;
-    int prot = writable ? (PROT_READ | PROT_WRITE) : PROT_READ;
-    void* result = mmap(window->base + guest_offset, (uz)size, prot, MAP_SHARED | MAP_FIXED, fd,
-                        (off_t)backing_offset);
-    if (result == MAP_FAILED) {
-        return false;
-    }
-    window->maps[window->map_count++] = {guest_offset, size};
-    window->views[window->view_count++] = {
-        guest_offset, size, writable ? GuestWindowAccess::ReadWrite : GuestWindowAccess::Read};
-    return true;
+  int fd = (int)(intptr_t)window->backing;
+  int prot = writable ? (PROT_READ | PROT_WRITE) : PROT_READ;
+  void* result = mmap(window->base + guest_offset, (uz)size, prot,
+                      MAP_SHARED | MAP_FIXED, fd, (off_t)backing_offset);
+  if (result == MAP_FAILED) {
+    return false;
+  }
+  window->maps[window->map_count++] = {guest_offset, size};
+  window->views[window->view_count++] = {guest_offset, size,
+                                         writable ? GuestWindowAccess::ReadWrite
+                                                  : GuestWindowAccess::Read};
+  return true;
 }
 
 bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size,
                           GuestWindowAccess access) {
-    if (!window || !window->base) {
-        return false;
-    }
-    iz page = (iz)os_page_size();
-    if ((guest_offset % page) != 0 || (size % page) != 0) {
-        return false;
-    }
-    if ((iz)guest_offset + size > window->size ||
-        !guest_window_is_mapped(window, guest_offset, size)) {
-        return false;
-    }
+  if (!window || !window->base) {
+    return false;
+  }
+  iz page = (iz)os_page_size();
+  if ((guest_offset % page) != 0 || (size % page) != 0) {
+    return false;
+  }
+  if ((iz)guest_offset + size > window->size ||
+      !guest_window_is_mapped(window, guest_offset, size)) {
+    return false;
+  }
 
-    int prot = access == GuestWindowAccess::None   ? PROT_NONE
-               : access == GuestWindowAccess::Read ? PROT_READ
-                                                   : (PROT_READ | PROT_WRITE);
-    if (mprotect(window->base + guest_offset, (uz)size, prot) != 0) {
-        return false;
-    }
-    return guest_window_set_access(window, guest_offset, size, access);
+  int prot = access == GuestWindowAccess::None   ? PROT_NONE
+             : access == GuestWindowAccess::Read ? PROT_READ
+                                                 : (PROT_READ | PROT_WRITE);
+  if (mprotect(window->base + guest_offset, (uz)size, prot) != 0) {
+    return false;
+  }
+  return guest_window_set_access(window, guest_offset, size, access);
 }
 
 bool file_map(Str path, FileMap* out) {
-    CHECK(out);
-    *out = {};
-    if (path.len <= 0 || path.len >= 4096) {
-        return false;
-    }
+  CHECK(out);
+  *out = {};
+  if (path.len <= 0 || path.len >= 4096) {
+    return false;
+  }
 
-    char buffer[4096];
-    mem_copy(buffer, path.data, path.len);
-    buffer[path.len] = 0;
+  char buffer[4096];
+  mem_copy(buffer, path.data, path.len);
+  buffer[path.len] = 0;
 
-    int fd = open(buffer, O_RDONLY);
-    if (fd < 0) {
-        return false;
-    }
-    bool keep = false;
-    DEFER({
-        if (!keep)
-            close(fd);
-    });
+  int fd = open(buffer, O_RDONLY);
+  if (fd < 0) {
+    return false;
+  }
+  bool keep = false;
+  DEFER({
+    if (!keep)
+      close(fd);
+  });
 
-    struct stat st;
-    if (fstat(fd, &st) != 0 || st.st_size <= 0) {
-        return false;
-    }
+  struct stat st;
+  if (fstat(fd, &st) != 0 || st.st_size <= 0) {
+    return false;
+  }
 
-    void* data = mmap(nullptr, (uz)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
-    if (data == MAP_FAILED) {
-        return false;
-    }
-    DEFER({
-        if (!keep)
-            munmap(data, (uz)st.st_size);
-    });
+  void* data = mmap(nullptr, (uz)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+  if (data == MAP_FAILED) {
+    return false;
+  }
+  DEFER({
+    if (!keep)
+      munmap(data, (uz)st.st_size);
+  });
 
-    out->mapping = (void*)(iz)fd;
-    out->data = (u8 const*)data;
-    out->size = (uz)st.st_size;
-    keep = true;
-    return true;
+  out->mapping = (void*)(iz)fd;
+  out->data = (u8 const*)data;
+  out->size = (uz)st.st_size;
+  keep = true;
+  return true;
 }
 
 void file_unmap(FileMap* map) {
-    if (!map) {
-        return;
-    }
-    if (map->data) {
-        munmap((void*)map->data, map->size);
-    }
-    if (map->mapping) {
-        close((int)(iz)map->mapping);
-    }
-    *map = {};
+  if (!map) {
+    return;
+  }
+  if (map->data) {
+    munmap((void*)map->data, map->size);
+  }
+  if (map->mapping) {
+    close((int)(iz)map->mapping);
+  }
+  *map = {};
 }
 
 static sockaddr_in socket_address(char const* host, u16 port) {
-    sockaddr_in address = {};
-    address.sin_family = AF_INET;
-    address.sin_port = htons(port);
-    char const* text = host && host[0] ? host : "127.0.0.1";
-    if (inet_pton(AF_INET, text, &address.sin_addr) != 1) {
-        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    }
-    return address;
+  sockaddr_in address = {};
+  address.sin_family = AF_INET;
+  address.sin_port = htons(port);
+  char const* text = host && host[0] ? host : "127.0.0.1";
+  if (inet_pton(AF_INET, text, &address.sin_addr) != 1) {
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  }
+  return address;
 }
 
 bool os_socket_init() { return true; }
 
 OsSocket os_socket_listen(char const* host, u16 port, u16* bound_port) {
-    int listener = socket(AF_INET, SOCK_STREAM, 0);
-    if (listener < 0) {
-        return OS_SOCKET_INVALID;
-    }
-    int reuse = 1;
-    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+  int listener = socket(AF_INET, SOCK_STREAM, 0);
+  if (listener < 0) {
+    return OS_SOCKET_INVALID;
+  }
+  int reuse = 1;
+  setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
 #ifdef SO_NOSIGPIPE
-    setsockopt(listener, SOL_SOCKET, SO_NOSIGPIPE, &reuse, sizeof(reuse));
+  setsockopt(listener, SOL_SOCKET, SO_NOSIGPIPE, &reuse, sizeof(reuse));
 #endif
 
-    sockaddr_in address = socket_address(host, port);
-    if (bind(listener, (sockaddr const*)&address, sizeof(address)) != 0 ||
-        listen(listener, 4) != 0) {
-        close(listener);
-        return OS_SOCKET_INVALID;
-    }
-    sockaddr_in actual = {};
-    socklen_t actual_len = sizeof(actual);
-    if (getsockname(listener, (sockaddr*)&actual, &actual_len) == 0 && bound_port) {
-        *bound_port = ntohs(actual.sin_port);
-    }
-    return (OsSocket)listener;
+  sockaddr_in address = socket_address(host, port);
+  if (bind(listener, (sockaddr const*)&address, sizeof(address)) != 0 ||
+      listen(listener, 4) != 0) {
+    close(listener);
+    return OS_SOCKET_INVALID;
+  }
+  sockaddr_in actual = {};
+  socklen_t actual_len = sizeof(actual);
+  if (getsockname(listener, (sockaddr*)&actual, &actual_len) == 0 &&
+      bound_port) {
+    *bound_port = ntohs(actual.sin_port);
+  }
+  return (OsSocket)listener;
 }
 
 OsSocket os_socket_connect(char const* host, u16 port) {
-    int socket_handle = socket(AF_INET, SOCK_STREAM, 0);
-    if (socket_handle < 0) {
-        return OS_SOCKET_INVALID;
-    }
-    sockaddr_in address = socket_address(host, port);
-    if (connect(socket_handle, (sockaddr const*)&address, sizeof(address)) != 0) {
-        close(socket_handle);
-        return OS_SOCKET_INVALID;
-    }
-    return (OsSocket)socket_handle;
+  int socket_handle = socket(AF_INET, SOCK_STREAM, 0);
+  if (socket_handle < 0) {
+    return OS_SOCKET_INVALID;
+  }
+  sockaddr_in address = socket_address(host, port);
+  if (connect(socket_handle, (sockaddr const*)&address, sizeof(address)) != 0) {
+    close(socket_handle);
+    return OS_SOCKET_INVALID;
+  }
+  return (OsSocket)socket_handle;
 }
 
 OsSocket os_socket_accept(OsSocket listener, u32 timeout_ms) {
-    if (listener == OS_SOCKET_INVALID) {
-        return OS_SOCKET_INVALID;
-    }
-    fd_set set;
-    FD_ZERO(&set);
-    FD_SET((int)listener, &set);
-    timeval timeout = {};
-    timeout.tv_sec = (time_t)(timeout_ms / 1000);
-    timeout.tv_usec = (suseconds_t)((timeout_ms % 1000) * 1000);
-    int ready = select((int)listener + 1, &set, nullptr, nullptr, &timeout);
-    if (ready <= 0) {
-        return OS_SOCKET_INVALID;
-    }
-    int client = accept((int)listener, nullptr, nullptr);
-    return client < 0 ? OS_SOCKET_INVALID : (OsSocket)client;
+  if (listener == OS_SOCKET_INVALID) {
+    return OS_SOCKET_INVALID;
+  }
+  fd_set set;
+  FD_ZERO(&set);
+  FD_SET((int)listener, &set);
+  timeval timeout = {};
+  timeout.tv_sec = (time_t)(timeout_ms / 1000);
+  timeout.tv_usec = (suseconds_t)((timeout_ms % 1000) * 1000);
+  int ready = select((int)listener + 1, &set, nullptr, nullptr, &timeout);
+  if (ready <= 0) {
+    return OS_SOCKET_INVALID;
+  }
+  int client = accept((int)listener, nullptr, nullptr);
+  return client < 0 ? OS_SOCKET_INVALID : (OsSocket)client;
 }
 
 bool os_socket_wait_readable(OsSocket socket_handle, u32 timeout_ms) {
-    if (socket_handle == OS_SOCKET_INVALID) {
-        return false;
-    }
-    fd_set set;
-    FD_ZERO(&set);
-    FD_SET((int)socket_handle, &set);
-    timeval timeout = {};
-    timeout.tv_sec = (time_t)(timeout_ms / 1000);
-    timeout.tv_usec = (suseconds_t)((timeout_ms % 1000) * 1000);
-    return select((int)socket_handle + 1, &set, nullptr, nullptr, &timeout) > 0;
+  if (socket_handle == OS_SOCKET_INVALID) {
+    return false;
+  }
+  fd_set set;
+  FD_ZERO(&set);
+  FD_SET((int)socket_handle, &set);
+  timeval timeout = {};
+  timeout.tv_sec = (time_t)(timeout_ms / 1000);
+  timeout.tv_usec = (suseconds_t)((timeout_ms % 1000) * 1000);
+  return select((int)socket_handle + 1, &set, nullptr, nullptr, &timeout) > 0;
 }
 
 iz os_socket_recv(OsSocket socket_handle, void* data, iz cap) {
-    if (socket_handle == OS_SOCKET_INVALID || cap <= 0) {
-        return -1;
-    }
-    ssize_t received = recv((int)socket_handle, data, (size_t)cap, 0);
-    return (iz)received;
+  if (socket_handle == OS_SOCKET_INVALID || cap <= 0) {
+    return -1;
+  }
+  ssize_t received = recv((int)socket_handle, data, (size_t)cap, 0);
+  return (iz)received;
 }
 
 iz os_socket_send(OsSocket socket_handle, void const* data, iz len) {
-    if (socket_handle == OS_SOCKET_INVALID || len <= 0) {
-        return 0;
-    }
-    int flags = 0;
+  if (socket_handle == OS_SOCKET_INVALID || len <= 0) {
+    return 0;
+  }
+  int flags = 0;
 #ifdef MSG_NOSIGNAL
-    flags = MSG_NOSIGNAL;
+  flags = MSG_NOSIGNAL;
 #endif
-    ssize_t sent = send((int)socket_handle, data, (size_t)len, flags);
-    return (iz)sent;
+  ssize_t sent = send((int)socket_handle, data, (size_t)len, flags);
+  return (iz)sent;
 }
 
 void os_socket_close(OsSocket socket_handle) {
-    if (socket_handle != OS_SOCKET_INVALID) {
-        close((int)socket_handle);
-    }
+  if (socket_handle != OS_SOCKET_INVALID) {
+    close((int)socket_handle);
+  }
 }
 
 // Settings live beside the executable, so the host needs its own directory.
 bool os_executable_dir(Arena* arena, Str* out) {
 #if defined(__linux__)
-    char buffer[4096];
-    ssize_t written = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
-    if (written <= 0) {
-        return false;
-    }
-    buffer[written] = '\0';
-    char* slash = strrchr(buffer, '/');
-    if (!slash) {
-        return false;
-    }
-    *slash = '\0';
-
-    iz len = (iz)strlen(buffer);
-    char* text = push_array(arena, char, len + 1);
-    mem_copy(text, buffer, len + 1);
-    out->data = text;
-    out->len = len;
-    return true;
-#else
-    (void)arena;
-    (void)out;
+  char buffer[4096];
+  ssize_t written = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
+  if (written <= 0) {
     return false;
+  }
+  buffer[written] = '\0';
+  char* slash = strrchr(buffer, '/');
+  if (!slash) {
+    return false;
+  }
+  *slash = '\0';
+
+  iz len = (iz)strlen(buffer);
+  char* text = push_array(arena, char, len + 1);
+  mem_copy(text, buffer, len + 1);
+  out->data = text;
+  out->len = len;
+  return true;
+#else
+  (void)arena;
+  (void)out;
+  return false;
 #endif
 }
 
 static bool posix_path(Str path, char* out, iz capacity) {
-    if (path.len <= 0 || path.len >= capacity) {
-        return false;
-    }
-    mem_copy(out, path.data, path.len);
-    out[path.len] = '\0';
-    return true;
+  if (path.len <= 0 || path.len >= capacity) {
+    return false;
+  }
+  mem_copy(out, path.data, path.len);
+  out[path.len] = '\0';
+  return true;
 }
 
 bool os_file_replace(Str from, Str to) {
-    char from_text[4096];
-    char to_text[4096];
-    if (!posix_path(from, from_text, 4096) || !posix_path(to, to_text, 4096)) {
-        return false;
-    }
-    return std::rename(from_text, to_text) == 0;
+  char from_text[4096];
+  char to_text[4096];
+  if (!posix_path(from, from_text, 4096) || !posix_path(to, to_text, 4096)) {
+    return false;
+  }
+  return std::rename(from_text, to_text) == 0;
 }
 
 bool os_file_size(Str path, u64* out) {
-    char text[4096];
-    if (!out || !posix_path(path, text, 4096)) {
-        return false;
-    }
-    struct stat info;
-    if (stat(text, &info) != 0 || S_ISDIR(info.st_mode)) {
-        return false;
-    }
-    *out = (u64)info.st_size;
-    return true;
+  char text[4096];
+  if (!out || !posix_path(path, text, 4096)) {
+    return false;
+  }
+  struct stat info;
+  if (stat(text, &info) != 0 || S_ISDIR(info.st_mode)) {
+    return false;
+  }
+  *out = (u64)info.st_size;
+  return true;
 }

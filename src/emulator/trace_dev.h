@@ -16,23 +16,23 @@ inline constexpr u32 TRACE_DEV_TOP_PCS = 16;
 inline constexpr u32 TRACE_DEV_MAX_LINES = 200000;
 
 struct TraceDevPcEntry {
-    u32 pc;
-    u32 count; // zero marks a free slot
+  u32 pc;
+  u32 count; // zero marks a free slot
 };
 
 struct TraceDev {
-    FILE* file;
-    u32 field;      // the one field to record
-    u32 lines;      // access lines written
-    u32 pc_entries; // occupied table slots
-    u32 pc_dropped; // samples lost to a full table
-    u64 samples;    // block/deadline boundary PC samples
-    bool cap_hit;
-    bool finished; // the field-end section is already written
-    TraceDevPcEntry pc_table[TRACE_DEV_PC_SLOTS];
-    u32 last_pc[TRACE_DEV_LAST_PCS];
-    u32 last_count;
-    u32 last_head; // next ring slot to write
+  FILE* file;
+  u32 field;      // the one field to record
+  u32 lines;      // access lines written
+  u32 pc_entries; // occupied table slots
+  u32 pc_dropped; // samples lost to a full table
+  u64 samples;    // block/deadline boundary PC samples
+  bool cap_hit;
+  bool finished; // the field-end section is already written
+  TraceDevPcEntry pc_table[TRACE_DEV_PC_SLOTS];
+  u32 last_pc[TRACE_DEV_LAST_PCS];
+  u32 last_count;
+  u32 last_head; // next ring slot to write
 };
 
 // Opens the trace file for `field`. Fails loudly when the path cannot be
@@ -42,8 +42,8 @@ bool trace_dev_open(TraceDev* trace, char const* path, u32 field);
 // One device register access. `region` is a short name (`cd`, `spu`, `mdec`,
 // `dma`, `sio`, `timer`, `irq`, `io`). Reads pass the returned value, writes
 // the written value. Ignored once the field ends or the line cap is reached.
-void trace_dev_access(TraceDev* trace, u32 field, u64 cycle, u32 pc, char const* region, u32 offset,
-                      bool write, u32 value);
+void trace_dev_access(TraceDev* trace, u32 field, u64 cycle, u32 pc,
+                      char const* region, u32 offset, bool write, u32 value);
 
 // One block/deadline boundary PC. Ignored once the field ends.
 void trace_dev_sample(TraceDev* trace, u32 field, u32 pc);

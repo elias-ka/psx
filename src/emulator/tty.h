@@ -7,9 +7,9 @@ struct Cpu;
 inline constexpr iz TTY_CAPACITY = 64 << 10;
 
 struct Tty {
-    char data[TTY_CAPACITY];
-    iz len;
-    bool overflow;
+  char data[TTY_CAPACITY];
+  iz len;
+  bool overflow;
 };
 
 void tty_reset(Tty* tty);

@@ -9,38 +9,40 @@
 #include <ws2tcpip.h>
 
 iz os_page_size() {
-    static iz page = []() -> iz {
-        SYSTEM_INFO info;
-        GetSystemInfo(&info);
-        return (iz)info.dwPageSize;
-    }();
-    return page;
+  static iz page = []() -> iz {
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    return (iz)info.dwPageSize;
+  }();
+  return page;
 }
 
 u64 os_time_ns() {
-    static u64 frequency = []() -> u64 {
-        LARGE_INTEGER value;
-        QueryPerformanceFrequency(&value);
-        return (u64)value.QuadPart;
-    }();
-    LARGE_INTEGER counter;
-    QueryPerformanceCounter(&counter);
-    u64 ticks = (u64)counter.QuadPart;
-    return ticks / frequency * 1'000'000'000ull + ticks % frequency * 1'000'000'000ull / frequency;
+  static u64 frequency = []() -> u64 {
+    LARGE_INTEGER value;
+    QueryPerformanceFrequency(&value);
+    return (u64)value.QuadPart;
+  }();
+  LARGE_INTEGER counter;
+  QueryPerformanceCounter(&counter);
+  u64 ticks = (u64)counter.QuadPart;
+  return ticks / frequency * 1'000'000'000ull +
+         ticks % frequency * 1'000'000'000ull / frequency;
 }
 
 void* os_reserve(iz cap) {
-    if (cap <= 0) {
-        return nullptr;
-    }
-    return VirtualAlloc(nullptr, (SIZE_T)cap, MEM_RESERVE, PAGE_NOACCESS);
+  if (cap <= 0) {
+    return nullptr;
+  }
+  return VirtualAlloc(nullptr, (SIZE_T)cap, MEM_RESERVE, PAGE_NOACCESS);
 }
 
 bool os_commit_range(void* start, iz len) {
-    if (len <= 0) {
-        return true;
-    }
-    return VirtualAlloc(start, (SIZE_T)len, MEM_COMMIT, PAGE_READWRITE) != nullptr;
+  if (len <= 0) {
+    return true;
+  }
+  return VirtualAlloc(start, (SIZE_T)len, MEM_COMMIT, PAGE_READWRITE) !=
+         nullptr;
 }
 
 void os_release(void* map, uz) { VirtualFree(map, 0, MEM_RELEASE); }
@@ -56,7 +58,8 @@ void os_release(void* map, uz) { VirtualFree(map, 0, MEM_RELEASE); }
 #endif
 
 using VirtualAlloc2Fn = void*(WINAPI*)(void*, void*, uz, u32, u32, void*, u32);
-using MapViewOfFile3Fn = void*(WINAPI*)(void*, void*, void*, u64, uz, u32, u32, void*, u32);
+using MapViewOfFile3Fn = void*(WINAPI*)(void*, void*, void*, u64, uz, u32, u32,
+                                        void*, u32);
 using UnmapViewOfFileExFn = BOOL(WINAPI*)(void*, u32);
 
 static VirtualAlloc2Fn g_virtual_alloc2;
@@ -65,416 +68,439 @@ static UnmapViewOfFileExFn g_unmap_view_ex;
 static u32 g_guest_window_count;
 
 static bool guest_window_load_api() {
-    // KernelBase exports the placeholder APIs; Kernel32 does not. Both DLLs are
-    // present on Windows 10, so prefer KernelBase and keep Kernel32 as a
-    // harmless fallback for older layouts.
-    HMODULE kernel = GetModuleHandleW(L"KernelBase.dll");
-    if (!kernel) {
-        kernel = GetModuleHandleW(L"kernel32.dll");
-    }
-    if (!kernel) {
-        return false;
-    }
+  // KernelBase exports the placeholder APIs; Kernel32 does not. Both DLLs are
+  // present on Windows 10, so prefer KernelBase and keep Kernel32 as a
+  // harmless fallback for older layouts.
+  HMODULE kernel = GetModuleHandleW(L"KernelBase.dll");
+  if (!kernel) {
+    kernel = GetModuleHandleW(L"kernel32.dll");
+  }
+  if (!kernel) {
+    return false;
+  }
 #pragma warning(push)
 #pragma warning(disable : 4191)
-    g_virtual_alloc2 = (VirtualAlloc2Fn)GetProcAddress(kernel, "VirtualAlloc2");
-    g_map_view3 = (MapViewOfFile3Fn)GetProcAddress(kernel, "MapViewOfFile3");
-    HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
-    if (kernel32 != nullptr) {
-        g_unmap_view_ex = (UnmapViewOfFileExFn)GetProcAddress(kernel32, "UnmapViewOfFileEx");
-    }
-    if (g_unmap_view_ex == nullptr) {
-        g_unmap_view_ex = (UnmapViewOfFileExFn)GetProcAddress(kernel, "UnmapViewOfFileEx");
-    }
+  g_virtual_alloc2 = (VirtualAlloc2Fn)GetProcAddress(kernel, "VirtualAlloc2");
+  g_map_view3 = (MapViewOfFile3Fn)GetProcAddress(kernel, "MapViewOfFile3");
+  HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+  if (kernel32 != nullptr) {
+    g_unmap_view_ex =
+        (UnmapViewOfFileExFn)GetProcAddress(kernel32, "UnmapViewOfFileEx");
+  }
+  if (g_unmap_view_ex == nullptr) {
+    g_unmap_view_ex =
+        (UnmapViewOfFileExFn)GetProcAddress(kernel, "UnmapViewOfFileEx");
+  }
 #pragma warning(pop)
-    // UnmapViewOfFileEx is required so destroy can restore placeholders and
-    // release every fragment of the reservation; without it the window
-    // would leak address space on teardown.
-    return g_virtual_alloc2 != nullptr && g_map_view3 != nullptr && g_unmap_view_ex != nullptr;
+  // UnmapViewOfFileEx is required so destroy can restore placeholders and
+  // release every fragment of the reservation; without it the window
+  // would leak address space on teardown.
+  return g_virtual_alloc2 != nullptr && g_map_view3 != nullptr &&
+         g_unmap_view_ex != nullptr;
 }
 
-GuestWindow* guest_window_create(Arena* arena, iz reserve_size, iz backing_size) {
-    CHECK(arena);
-    if (reserve_size <= 0 || backing_size <= 0) {
-        return nullptr;
-    }
-    if (os_page_size() != 4096) {
-        return nullptr;
-    }
-    if ((reserve_size & 0xFFFF) != 0 || (backing_size & (os_page_size() - 1)) != 0 ||
-        backing_size > (iz)0xFFFFFFFFu) {
-        return nullptr;
-    }
-    if (!guest_window_load_api()) {
-        return nullptr;
-    }
+GuestWindow* guest_window_create(Arena* arena, iz reserve_size,
+                                 iz backing_size) {
+  CHECK(arena);
+  if (reserve_size <= 0 || backing_size <= 0) {
+    return nullptr;
+  }
+  if (os_page_size() != 4096) {
+    return nullptr;
+  }
+  if ((reserve_size & 0xFFFF) != 0 ||
+      (backing_size & (os_page_size() - 1)) != 0 ||
+      backing_size > (iz)0xFFFFFFFFu) {
+    return nullptr;
+  }
+  if (!guest_window_load_api()) {
+    return nullptr;
+  }
 
-    void* base = g_virtual_alloc2(nullptr, nullptr, (uz)reserve_size,
-                                  MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0);
-    if (!base) {
-        return nullptr;
-    }
+  void* base = g_virtual_alloc2(nullptr, nullptr, (uz)reserve_size,
+                                MEM_RESERVE | MEM_RESERVE_PLACEHOLDER,
+                                PAGE_NOACCESS, nullptr, 0);
+  if (!base) {
+    return nullptr;
+  }
 
-    HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
-                                        (DWORD)backing_size, nullptr);
-    if (!section) {
-        VirtualFree(base, 0, MEM_RELEASE);
-        return nullptr;
-    }
+  HANDLE section =
+      CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                         (DWORD)backing_size, nullptr);
+  if (!section) {
+    VirtualFree(base, 0, MEM_RELEASE);
+    return nullptr;
+  }
 
-    GuestWindow* window = push_struct(arena, GuestWindow);
-    mem_zero(window, (iz)sizeof(*window));
-    window->base = (u8*)base;
-    window->size = reserve_size;
-    window->backing_size = backing_size;
-    window->backing = section;
-    g_guest_window_count++;
-    return window;
+  GuestWindow* window = push_struct(arena, GuestWindow);
+  mem_zero(window, (iz)sizeof(*window));
+  window->base = (u8*)base;
+  window->size = reserve_size;
+  window->backing_size = backing_size;
+  window->backing = section;
+  g_guest_window_count++;
+  return window;
 }
 
 u32 guest_window_live_count() { return g_guest_window_count; }
 
 void guest_window_destroy(GuestWindow* window) {
-    if (!window) {
-        return;
+  if (!window) {
+    return;
+  }
+  bool live = window->base != nullptr || window->backing != nullptr;
+  // Splitting placeholders leaves the reservation as many separate
+  // allocations. Restore each view's placeholder on unmap, then free every
+  // reserved fragment: a single VirtualFree(base, 0, MEM_RELEASE) only
+  // releases the allocation containing base and fails outright once the
+  // base piece has been unmapped, leaking all remaining fragments.
+  for (u32 i = 0; i < window->map_count; i++) {
+    void* view = window->base + window->maps[i].guest_offset;
+    if (g_unmap_view_ex != nullptr) {
+      g_unmap_view_ex(view, MEM_PRESERVE_PLACEHOLDER);
+    } else {
+      UnmapViewOfFile(view);
     }
-    bool live = window->base != nullptr || window->backing != nullptr;
-    // Splitting placeholders leaves the reservation as many separate
-    // allocations. Restore each view's placeholder on unmap, then free every
-    // reserved fragment: a single VirtualFree(base, 0, MEM_RELEASE) only
-    // releases the allocation containing base and fails outright once the
-    // base piece has been unmapped, leaking all remaining fragments.
-    for (u32 i = 0; i < window->map_count; i++) {
-        void* view = window->base + window->maps[i].guest_offset;
-        if (g_unmap_view_ex != nullptr) {
-            g_unmap_view_ex(view, MEM_PRESERVE_PLACEHOLDER);
-        } else {
-            UnmapViewOfFile(view);
-        }
+  }
+  window->map_count = 0;
+  window->view_count = 0;
+  if (window->base) {
+    u8* cursor = window->base;
+    u8* end = cursor + window->size;
+    while (cursor < end) {
+      MEMORY_BASIC_INFORMATION info = {};
+      if (VirtualQuery(cursor, &info, sizeof(info)) == 0 ||
+          info.RegionSize == 0) {
+        break;
+      }
+      if (info.State == MEM_RESERVE) {
+        VirtualFree(info.BaseAddress, 0, MEM_RELEASE);
+      }
+      cursor = (u8*)info.BaseAddress + info.RegionSize;
     }
-    window->map_count = 0;
-    window->view_count = 0;
-    if (window->base) {
-        u8* cursor = window->base;
-        u8* end = cursor + window->size;
-        while (cursor < end) {
-            MEMORY_BASIC_INFORMATION info = {};
-            if (VirtualQuery(cursor, &info, sizeof(info)) == 0 || info.RegionSize == 0) {
-                break;
-            }
-            if (info.State == MEM_RESERVE) {
-                VirtualFree(info.BaseAddress, 0, MEM_RELEASE);
-            }
-            cursor = (u8*)info.BaseAddress + info.RegionSize;
-        }
-        window->base = nullptr;
-    }
-    if (window->backing) {
-        CloseHandle((HANDLE)window->backing);
-        window->backing = nullptr;
-    }
-    if (live) {
-        g_guest_window_count--;
-    }
+    window->base = nullptr;
+  }
+  if (window->backing) {
+    CloseHandle((HANDLE)window->backing);
+    window->backing = nullptr;
+  }
+  if (live) {
+    g_guest_window_count--;
+  }
 }
 
-bool guest_window_map(GuestWindow* window, iz backing_offset, u32 guest_offset, iz size,
-                      bool writable) {
-    if (!window || !window->base || !g_map_view3 || window->map_count >= GUEST_WINDOW_MAX_MAPS ||
-        window->view_count >= GUEST_WINDOW_MAX_VIEWS) {
-        return false;
-    }
-    iz page = os_page_size();
-    if ((backing_offset % page) != 0 || (guest_offset % page) != 0 || (size % page) != 0) {
-        return false;
-    }
-    if ((iz)guest_offset + size > window->size || backing_offset + size > window->backing_size) {
-        return false;
-    }
+bool guest_window_map(GuestWindow* window, iz backing_offset, u32 guest_offset,
+                      iz size, bool writable) {
+  if (!window || !window->base || !g_map_view3 ||
+      window->map_count >= GUEST_WINDOW_MAX_MAPS ||
+      window->view_count >= GUEST_WINDOW_MAX_VIEWS) {
+    return false;
+  }
+  iz page = os_page_size();
+  if ((backing_offset % page) != 0 || (guest_offset % page) != 0 ||
+      (size % page) != 0) {
+    return false;
+  }
+  if ((iz)guest_offset + size > window->size ||
+      backing_offset + size > window->backing_size) {
+    return false;
+  }
 
-    // A view must replace a placeholder of its own size. Splitting only works
-    // at allocation granularity, so callers map 64 KiB or larger views.
-    void* address = window->base + guest_offset;
-    VirtualFree(address, (SIZE_T)size, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER);
-    void* result =
-        g_map_view3(window->backing, GetCurrentProcess(), address, (u64)backing_offset, (uz)size,
-                    MEM_REPLACE_PLACEHOLDER, writable ? PAGE_READWRITE : PAGE_READONLY, nullptr, 0);
-    if (!result) {
-        return false;
-    }
-    window->maps[window->map_count++] = {guest_offset, size};
-    window->views[window->view_count++] = {
-        guest_offset, size, writable ? GuestWindowAccess::ReadWrite : GuestWindowAccess::Read};
-    return true;
+  // A view must replace a placeholder of its own size. Splitting only works
+  // at allocation granularity, so callers map 64 KiB or larger views.
+  void* address = window->base + guest_offset;
+  VirtualFree(address, (SIZE_T)size, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER);
+  void* result =
+      g_map_view3(window->backing, GetCurrentProcess(), address,
+                  (u64)backing_offset, (uz)size, MEM_REPLACE_PLACEHOLDER,
+                  writable ? PAGE_READWRITE : PAGE_READONLY, nullptr, 0);
+  if (!result) {
+    return false;
+  }
+  window->maps[window->map_count++] = {guest_offset, size};
+  window->views[window->view_count++] = {guest_offset, size,
+                                         writable ? GuestWindowAccess::ReadWrite
+                                                  : GuestWindowAccess::Read};
+  return true;
 }
 
 bool guest_window_protect(GuestWindow* window, u32 guest_offset, iz size,
                           GuestWindowAccess access) {
-    if (!window || !window->base) {
-        return false;
-    }
-    iz page = os_page_size();
-    if ((guest_offset % page) != 0 || (size % page) != 0) {
-        return false;
-    }
-    if ((iz)guest_offset + size > window->size ||
-        !guest_window_is_mapped(window, guest_offset, size)) {
-        return false;
-    }
+  if (!window || !window->base) {
+    return false;
+  }
+  iz page = os_page_size();
+  if ((guest_offset % page) != 0 || (size % page) != 0) {
+    return false;
+  }
+  if ((iz)guest_offset + size > window->size ||
+      !guest_window_is_mapped(window, guest_offset, size)) {
+    return false;
+  }
 
-    DWORD protection = access == GuestWindowAccess::None   ? PAGE_NOACCESS
-                       : access == GuestWindowAccess::Read ? PAGE_READONLY
-                                                           : PAGE_READWRITE;
-    DWORD old = 0;
-    if (!VirtualProtect(window->base + guest_offset, (SIZE_T)size, protection, &old)) {
-        return false;
-    }
-    return guest_window_set_access(window, guest_offset, size, access);
+  DWORD protection = access == GuestWindowAccess::None   ? PAGE_NOACCESS
+                     : access == GuestWindowAccess::Read ? PAGE_READONLY
+                                                         : PAGE_READWRITE;
+  DWORD old = 0;
+  if (!VirtualProtect(window->base + guest_offset, (SIZE_T)size, protection,
+                      &old)) {
+    return false;
+  }
+  return guest_window_set_access(window, guest_offset, size, access);
 }
 
 bool file_map(Str path, FileMap* out) {
-    CHECK(out);
-    *out = {};
-    if (path.len <= 0 || path.len >= 4096) {
-        return false;
-    }
+  CHECK(out);
+  *out = {};
+  if (path.len <= 0 || path.len >= 4096) {
+    return false;
+  }
 
-    char buffer[4096];
-    mem_copy(buffer, path.data, path.len);
-    buffer[path.len] = 0;
+  char buffer[4096];
+  mem_copy(buffer, path.data, path.len);
+  buffer[path.len] = 0;
 
-    HANDLE file = CreateFileA(buffer, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        return false;
-    }
-    bool keep = false;
-    DEFER({
-        if (!keep)
-            CloseHandle(file);
-    });
+  HANDLE file = CreateFileA(buffer, GENERIC_READ, FILE_SHARE_READ, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  bool keep = false;
+  DEFER({
+    if (!keep)
+      CloseHandle(file);
+  });
 
-    LARGE_INTEGER size;
-    if (!GetFileSizeEx(file, &size) || size.QuadPart <= 0) {
-        return false;
-    }
+  LARGE_INTEGER size;
+  if (!GetFileSizeEx(file, &size) || size.QuadPart <= 0) {
+    return false;
+  }
 
-    HANDLE mapping = CreateFileMappingA(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
-    if (!mapping) {
-        return false;
-    }
-    DEFER({
-        if (!keep)
-            CloseHandle(mapping);
-    });
+  HANDLE mapping =
+      CreateFileMappingA(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+  if (!mapping) {
+    return false;
+  }
+  DEFER({
+    if (!keep)
+      CloseHandle(mapping);
+  });
 
-    void* data = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
-    if (!data) {
-        return false;
-    }
-    DEFER({
-        if (!keep)
-            UnmapViewOfFile(data);
-    });
+  void* data = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+  if (!data) {
+    return false;
+  }
+  DEFER({
+    if (!keep)
+      UnmapViewOfFile(data);
+  });
 
-    out->mapping = mapping;
-    out->file = file;
-    out->data = (u8 const*)data;
-    out->size = (uz)size.QuadPart;
-    keep = true;
-    return true;
+  out->mapping = mapping;
+  out->file = file;
+  out->data = (u8 const*)data;
+  out->size = (uz)size.QuadPart;
+  keep = true;
+  return true;
 }
 
 void file_unmap(FileMap* map) {
-    if (!map) {
-        return;
-    }
-    if (map->data) {
-        UnmapViewOfFile((void const*)map->data);
-    }
-    if (map->mapping) {
-        CloseHandle((HANDLE)map->mapping);
-    }
-    if (map->file) {
-        CloseHandle((HANDLE)map->file);
-    }
-    *map = {};
+  if (!map) {
+    return;
+  }
+  if (map->data) {
+    UnmapViewOfFile((void const*)map->data);
+  }
+  if (map->mapping) {
+    CloseHandle((HANDLE)map->mapping);
+  }
+  if (map->file) {
+    CloseHandle((HANDLE)map->file);
+  }
+  *map = {};
 }
 
 static sockaddr_in socket_address(char const* host, u16 port) {
-    sockaddr_in address = {};
-    address.sin_family = AF_INET;
-    address.sin_port = htons(port);
-    char const* text = host && host[0] ? host : "127.0.0.1";
-    if (InetPtonA(AF_INET, text, &address.sin_addr) != 1) {
-        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    }
-    return address;
+  sockaddr_in address = {};
+  address.sin_family = AF_INET;
+  address.sin_port = htons(port);
+  char const* text = host && host[0] ? host : "127.0.0.1";
+  if (InetPtonA(AF_INET, text, &address.sin_addr) != 1) {
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  }
+  return address;
 }
 
 bool os_socket_init() {
-    static bool initialized = []() -> bool {
-        WSADATA data;
-        return WSAStartup(MAKEWORD(2, 2), &data) == 0;
-    }();
-    return initialized;
+  static bool initialized = []() -> bool {
+    WSADATA data;
+    return WSAStartup(MAKEWORD(2, 2), &data) == 0;
+  }();
+  return initialized;
 }
 
 OsSocket os_socket_listen(char const* host, u16 port, u16* bound_port) {
-    if (!os_socket_init()) {
-        return OS_SOCKET_INVALID;
-    }
-    SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (listener == INVALID_SOCKET) {
-        return OS_SOCKET_INVALID;
-    }
-    BOOL reuse = TRUE;
-    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, (char const*)&reuse, sizeof(reuse));
+  if (!os_socket_init()) {
+    return OS_SOCKET_INVALID;
+  }
+  SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (listener == INVALID_SOCKET) {
+    return OS_SOCKET_INVALID;
+  }
+  BOOL reuse = TRUE;
+  setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, (char const*)&reuse,
+             sizeof(reuse));
 
-    sockaddr_in address = socket_address(host, port);
-    if (bind(listener, (sockaddr const*)&address, sizeof(address)) != 0 ||
-        listen(listener, 4) != 0) {
-        closesocket(listener);
-        return OS_SOCKET_INVALID;
-    }
+  sockaddr_in address = socket_address(host, port);
+  if (bind(listener, (sockaddr const*)&address, sizeof(address)) != 0 ||
+      listen(listener, 4) != 0) {
+    closesocket(listener);
+    return OS_SOCKET_INVALID;
+  }
 
-    sockaddr_in actual = {};
-    int actual_len = (int)sizeof(actual);
-    if (getsockname(listener, (sockaddr*)&actual, &actual_len) == 0 && bound_port) {
-        *bound_port = ntohs(actual.sin_port);
-    }
-    return (OsSocket)(uintptr_t)listener;
+  sockaddr_in actual = {};
+  int actual_len = (int)sizeof(actual);
+  if (getsockname(listener, (sockaddr*)&actual, &actual_len) == 0 &&
+      bound_port) {
+    *bound_port = ntohs(actual.sin_port);
+  }
+  return (OsSocket)(uintptr_t)listener;
 }
 
 OsSocket os_socket_connect(char const* host, u16 port) {
-    if (!os_socket_init()) {
-        return OS_SOCKET_INVALID;
-    }
-    SOCKET socket_handle = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (socket_handle == INVALID_SOCKET) {
-        return OS_SOCKET_INVALID;
-    }
-    sockaddr_in address = socket_address(host, port);
-    if (connect(socket_handle, (sockaddr const*)&address, sizeof(address)) != 0) {
-        closesocket(socket_handle);
-        return OS_SOCKET_INVALID;
-    }
-    return (OsSocket)(uintptr_t)socket_handle;
+  if (!os_socket_init()) {
+    return OS_SOCKET_INVALID;
+  }
+  SOCKET socket_handle = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (socket_handle == INVALID_SOCKET) {
+    return OS_SOCKET_INVALID;
+  }
+  sockaddr_in address = socket_address(host, port);
+  if (connect(socket_handle, (sockaddr const*)&address, sizeof(address)) != 0) {
+    closesocket(socket_handle);
+    return OS_SOCKET_INVALID;
+  }
+  return (OsSocket)(uintptr_t)socket_handle;
 }
 
 OsSocket os_socket_accept(OsSocket listener, u32 timeout_ms) {
-    if (listener == OS_SOCKET_INVALID) {
-        return OS_SOCKET_INVALID;
-    }
-    fd_set set;
-    FD_ZERO(&set);
-    FD_SET((SOCKET)listener, &set);
-    timeval timeout = {};
-    timeout.tv_sec = (long)(timeout_ms / 1000);
-    timeout.tv_usec = (long)((timeout_ms % 1000) * 1000);
-    int ready = select(0, &set, nullptr, nullptr, &timeout);
-    if (ready <= 0) {
-        return OS_SOCKET_INVALID;
-    }
-    SOCKET client = accept((SOCKET)listener, nullptr, nullptr);
-    return client == INVALID_SOCKET ? OS_SOCKET_INVALID : (OsSocket)(uintptr_t)client;
+  if (listener == OS_SOCKET_INVALID) {
+    return OS_SOCKET_INVALID;
+  }
+  fd_set set;
+  FD_ZERO(&set);
+  FD_SET((SOCKET)listener, &set);
+  timeval timeout = {};
+  timeout.tv_sec = (long)(timeout_ms / 1000);
+  timeout.tv_usec = (long)((timeout_ms % 1000) * 1000);
+  int ready = select(0, &set, nullptr, nullptr, &timeout);
+  if (ready <= 0) {
+    return OS_SOCKET_INVALID;
+  }
+  SOCKET client = accept((SOCKET)listener, nullptr, nullptr);
+  return client == INVALID_SOCKET ? OS_SOCKET_INVALID
+                                  : (OsSocket)(uintptr_t)client;
 }
 
 bool os_socket_wait_readable(OsSocket socket_handle, u32 timeout_ms) {
-    if (socket_handle == OS_SOCKET_INVALID) {
-        return false;
-    }
-    fd_set set;
-    FD_ZERO(&set);
-    FD_SET((SOCKET)socket_handle, &set);
-    timeval timeout = {};
-    timeout.tv_sec = (long)(timeout_ms / 1000);
-    timeout.tv_usec = (long)((timeout_ms % 1000) * 1000);
-    return select(0, &set, nullptr, nullptr, &timeout) > 0;
+  if (socket_handle == OS_SOCKET_INVALID) {
+    return false;
+  }
+  fd_set set;
+  FD_ZERO(&set);
+  FD_SET((SOCKET)socket_handle, &set);
+  timeval timeout = {};
+  timeout.tv_sec = (long)(timeout_ms / 1000);
+  timeout.tv_usec = (long)((timeout_ms % 1000) * 1000);
+  return select(0, &set, nullptr, nullptr, &timeout) > 0;
 }
 
 iz os_socket_recv(OsSocket socket_handle, void* data, iz cap) {
-    if (socket_handle == OS_SOCKET_INVALID || cap <= 0) {
-        return -1;
-    }
-    int received = recv((SOCKET)socket_handle, (char*)data, (int)cap, 0);
-    return (iz)received;
+  if (socket_handle == OS_SOCKET_INVALID || cap <= 0) {
+    return -1;
+  }
+  int received = recv((SOCKET)socket_handle, (char*)data, (int)cap, 0);
+  return (iz)received;
 }
 
 iz os_socket_send(OsSocket socket_handle, void const* data, iz len) {
-    if (socket_handle == OS_SOCKET_INVALID || len <= 0) {
-        return 0;
-    }
-    int sent = send((SOCKET)socket_handle, (char const*)data, (int)len, 0);
-    return (iz)sent;
+  if (socket_handle == OS_SOCKET_INVALID || len <= 0) {
+    return 0;
+  }
+  int sent = send((SOCKET)socket_handle, (char const*)data, (int)len, 0);
+  return (iz)sent;
 }
 
 void os_socket_close(OsSocket socket_handle) {
-    if (socket_handle != OS_SOCKET_INVALID) {
-        closesocket((SOCKET)socket_handle);
-    }
+  if (socket_handle != OS_SOCKET_INVALID) {
+    closesocket((SOCKET)socket_handle);
+  }
 }
 
 // Settings live beside the executable, so the host needs its own directory.
 bool os_executable_dir(Arena* arena, Str* out) {
-    wchar_t buffer[4096];
-    DWORD written =
-        GetModuleFileNameW(nullptr, buffer, (DWORD)(sizeof(buffer) / sizeof(buffer[0])));
-    if (written == 0 || written >= sizeof(buffer) / sizeof(buffer[0])) {
-        return false;
-    }
-    wchar_t* slash = wcsrchr(buffer, L'\\');
-    if (!slash) {
-        return false;
-    }
-    *slash = L'\0';
+  wchar_t buffer[4096];
+  DWORD written = GetModuleFileNameW(
+      nullptr, buffer, (DWORD)(sizeof(buffer) / sizeof(buffer[0])));
+  if (written == 0 || written >= sizeof(buffer) / sizeof(buffer[0])) {
+    return false;
+  }
+  wchar_t* slash = wcsrchr(buffer, L'\\');
+  if (!slash) {
+    return false;
+  }
+  *slash = L'\0';
 
-    int bytes = WideCharToMultiByte(CP_UTF8, 0, buffer, -1, nullptr, 0, nullptr, nullptr);
-    if (bytes <= 0) {
-        return false;
-    }
-    char* text = push_array(arena, char, (iz)bytes);
-    if (!WideCharToMultiByte(CP_UTF8, 0, buffer, -1, text, bytes, nullptr, nullptr)) {
-        return false;
-    }
-    out->data = text;
-    out->len = (iz)bytes - 1;
-    return true;
+  int bytes =
+      WideCharToMultiByte(CP_UTF8, 0, buffer, -1, nullptr, 0, nullptr, nullptr);
+  if (bytes <= 0) {
+    return false;
+  }
+  char* text = push_array(arena, char, (iz)bytes);
+  if (!WideCharToMultiByte(CP_UTF8, 0, buffer, -1, text, bytes, nullptr,
+                           nullptr)) {
+    return false;
+  }
+  out->data = text;
+  out->len = (iz)bytes - 1;
+  return true;
 }
 
 static bool win32_wide_path(Str path, wchar_t* out, iz capacity) {
-    if (path.len <= 0 || capacity <= 0) {
-        return false;
-    }
-    int written = MultiByteToWideChar(CP_UTF8, 0, path.data, (int)path.len, out, (int)capacity - 1);
-    if (written <= 0) {
-        return false;
-    }
-    out[written] = L'\0';
-    return true;
+  if (path.len <= 0 || capacity <= 0) {
+    return false;
+  }
+  int written = MultiByteToWideChar(CP_UTF8, 0, path.data, (int)path.len, out,
+                                    (int)capacity - 1);
+  if (written <= 0) {
+    return false;
+  }
+  out[written] = L'\0';
+  return true;
 }
 
 bool os_file_replace(Str from, Str to) {
-    wchar_t wide_from[4096];
-    wchar_t wide_to[4096];
-    if (!win32_wide_path(from, wide_from, 4096) || !win32_wide_path(to, wide_to, 4096)) {
-        return false;
-    }
-    return MoveFileExW(wide_from, wide_to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+  wchar_t wide_from[4096];
+  wchar_t wide_to[4096];
+  if (!win32_wide_path(from, wide_from, 4096) ||
+      !win32_wide_path(to, wide_to, 4096)) {
+    return false;
+  }
+  return MoveFileExW(wide_from, wide_to,
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 }
 
 bool os_file_size(Str path, u64* out) {
-    wchar_t wide[4096];
-    if (!out || !win32_wide_path(path, wide, 4096)) {
-        return false;
-    }
-    WIN32_FILE_ATTRIBUTE_DATA data;
-    if (!GetFileAttributesExW(wide, GetFileExInfoStandard, &data)) {
-        return false;
-    }
-    if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-        return false;
-    }
-    *out = ((u64)data.nFileSizeHigh << 32) | (u64)data.nFileSizeLow;
-    return true;
+  wchar_t wide[4096];
+  if (!out || !win32_wide_path(path, wide, 4096)) {
+    return false;
+  }
+  WIN32_FILE_ATTRIBUTE_DATA data;
+  if (!GetFileAttributesExW(wide, GetFileExInfoStandard, &data)) {
+    return false;
+  }
+  if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+    return false;
+  }
+  *out = ((u64)data.nFileSizeHigh << 32) | (u64)data.nFileSizeLow;
+  return true;
 }

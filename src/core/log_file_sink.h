@@ -21,27 +21,27 @@ namespace log {
 // the one place in the core that uses inheritance and virtual dispatch.
 class LogFileSink final : public spdlog::sinks::base_sink<std::mutex> {
 public:
-    explicit LogFileSink(std::string path, u64 max_bytes = 0);
-    ~LogFileSink() override;
+  explicit LogFileSink(std::string path, u64 max_bytes = 0);
+  ~LogFileSink() override;
 
-    LogFileSink(LogFileSink const&) = delete;
-    LogFileSink& operator=(LogFileSink const&) = delete;
+  LogFileSink(LogFileSink const&) = delete;
+  LogFileSink& operator=(LogFileSink const&) = delete;
 
-    // Opens the file in append mode. Returns false and leaves the sink inert
-    // when the path cannot be opened.
-    [[nodiscard]] bool open();
+  // Opens the file in append mode. Returns false and leaves the sink inert
+  // when the path cannot be opened.
+  [[nodiscard]] bool open();
 
 protected:
-    void sink_it_(spdlog::details::log_msg const& msg) override;
-    void flush_() override;
+  void sink_it_(spdlog::details::log_msg const& msg) override;
+  void flush_() override;
 
 private:
-    void truncate();
+  void truncate();
 
-    std::string path_;
-    std::FILE* file_;
-    u64 max_bytes_;
-    u64 size_;
+  std::string path_;
+  std::FILE* file_;
+  u64 max_bytes_;
+  u64 size_;
 };
 
 } // namespace log
