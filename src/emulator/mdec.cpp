@@ -10,6 +10,42 @@ constexpr u8 ZAGZIG[64] = {
     30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 };
 
+// Fast IDCT constants and pre-multiplication factors.
+// ps1_docs/cpu/mdec/macroblockdecodermdec.md, fast_idct_core, scalefactor,
+// zigzag and scalezag.
+constexpr u8 MDEC_ZIGZAG[64] = {
+    0,  1,  5,  6,  14, 15, 27, 28, 2,  4,  7,  13, 16, 26, 29, 42, 3,  8,  12, 17, 25, 30,
+    41, 43, 9,  11, 18, 24, 31, 40, 44, 53, 10, 19, 23, 32, 39, 45, 52, 54, 20, 22, 33, 38,
+    46, 51, 55, 60, 21, 34, 37, 47, 50, 56, 59, 61, 35, 36, 48, 49, 57, 58, 62, 63,
+};
+
+constexpr f64 MDEC_SCALE_FACTOR[8] = {
+    1.000000000, 1.387039845, 1.306562965, 1.175875602,
+    1.000000000, 0.785694958, 0.541196100, 0.275899379,
+};
+
+// scalezag[zigzag[x+y*8]] = scalefactor[x] * scalefactor[y] / 8, in Q12.
+struct MdecScaleZagTable {
+    s32 q12[64];
+    constexpr MdecScaleZagTable() : q12{} {
+        for (u32 y = 0; y < 8; y++) {
+            for (u32 x = 0; x < 8; x++) {
+                f64 const value = MDEC_SCALE_FACTOR[x] * MDEC_SCALE_FACTOR[y] / 8.0 * 4096.0;
+                q12[MDEC_ZIGZAG[x + y * 8]] = (s32)(value + 0.5);
+            }
+        }
+    }
+};
+constexpr MdecScaleZagTable MDEC_SCALEZAG{};
+
+// Q14 AAN constants: sqrt(2), sqrt(2)*scalefactor[2], scalefactor[2]*2,
+// sqrt(2)/scalefactor[2].
+constexpr s32 MDEC_C2 = 23170;
+constexpr s32 MDEC_C3 = 30274;
+constexpr s32 MDEC_C4 = 42813;
+constexpr s32 MDEC_C5 = 17734;
+constexpr s64 MDEC_FAST_ROUND = 1 << 13;
+
 s32 sign10(u32 value) { return (s32)(value << 22) >> 22; }
 
 s32 clamp_s32(s32 value, s32 low, s32 high) {
@@ -57,7 +93,7 @@ u32 mdec_status(Mdec const* mdec) {
     return status;
 }
 
-void idct(s16 const* scale, s16 const* input, s16* output) {
+void idct(s16 const* scale, s32 const* input, s32* output) {
     s32 temp[64];
     // Rows: transform each frequency row v into spatial x.
     for (s32 v = 0; v < 8; v++) {
@@ -76,12 +112,72 @@ void idct(s16 const* scale, s16 const* input, s16* output) {
             for (s32 v = 0; v < 8; v++) {
                 sum += (s64)temp[v * 8 + x] * (s64)scale[v * 8 + y];
             }
-            output[y * 8 + x] = (s16)clamp_s32((s32)((sum + 0x8000) / 0x10000), -0x8000, 0x7FFF);
+            output[y * 8 + x] = clamp_s32((s32)((sum + 0x8000) / 0x10000), -0x8000, 0x7FFF);
         }
     }
 }
 
-bool rl_decode_block(Mdec const* mdec, iz* cursor, iz half_count, s16* block, u16 const* quant) {
+// 80-multiply AAN transform. Input coefficients are pre-multiplied by
+// scalezag in Q12, so the result is Q12 and descales once at the end.
+// ps1_docs/cpu/mdec/macroblockdecodermdec.md, fast_idct_core.
+void idct_fast(s32 const* input, s32* output) {
+    s32 src[64];
+    s32 dst[64];
+    mem_copy(src, input, (iz)sizeof(src));
+
+    for (u32 pass = 0; pass < 2; pass++) {
+        for (u32 i = 0; i < 8; i++) {
+            s32 const s0 = src[0 * 8 + i];
+            s32 const s1 = src[1 * 8 + i];
+            s32 const s2 = src[2 * 8 + i];
+            s32 const s3 = src[3 * 8 + i];
+            s32 const s4 = src[4 * 8 + i];
+            s32 const s5 = src[5 * 8 + i];
+            s32 const s6 = src[6 * 8 + i];
+            s32 const s7 = src[7 * 8 + i];
+            if ((s1 | s2 | s3 | s4 | s5 | s6 | s7) == 0) {
+                for (u32 j = 0; j < 8; j++) {
+                    dst[i * 8 + j] = s0;
+                }
+                continue;
+            }
+
+            s64 z10 = (s64)s0 + s4;
+            s64 z11 = (s64)s0 - s4;
+            s64 z13 = (s64)s2 + s6;
+            s64 z12 = (s64)s2 - s6;
+            z12 = ((z12 * MDEC_C2 + MDEC_FAST_ROUND) >> 14) - z13;
+            s64 const tmp0 = z10 + z13;
+            s64 const tmp3 = z10 - z13;
+            s64 const tmp1 = z11 + z12;
+            s64 const tmp2 = z11 - z12;
+            z13 = (s64)s3 + s5;
+            z10 = (s64)s3 - s5;
+            z11 = (s64)s1 + s7;
+            z12 = (s64)s1 - s7;
+            s64 const z5 = ((z12 - z10) * MDEC_C3 + MDEC_FAST_ROUND) >> 14;
+            s64 const tmp7 = z11 + z13;
+            s64 const tmp6 = ((z10 * MDEC_C4 + MDEC_FAST_ROUND) >> 14) + z5 - tmp7;
+            s64 const tmp5 = (((z11 - z13) * MDEC_C2 + MDEC_FAST_ROUND) >> 14) - tmp6;
+            s64 const tmp4 = ((z12 * MDEC_C5 + MDEC_FAST_ROUND) >> 14) - z5 + tmp5;
+            dst[i * 8 + 0] = (s32)(tmp0 + tmp7);
+            dst[i * 8 + 7] = (s32)(tmp0 - tmp7);
+            dst[i * 8 + 1] = (s32)(tmp1 + tmp6);
+            dst[i * 8 + 6] = (s32)(tmp1 - tmp6);
+            dst[i * 8 + 2] = (s32)(tmp2 + tmp5);
+            dst[i * 8 + 5] = (s32)(tmp2 - tmp5);
+            dst[i * 8 + 4] = (s32)(tmp3 + tmp4);
+            dst[i * 8 + 3] = (s32)(tmp3 - tmp4);
+        }
+        mem_copy(src, dst, (iz)sizeof(src));
+    }
+
+    for (u32 i = 0; i < 64; i++) {
+        output[i] = clamp_s32((src[i] + 2048) >> 12, -0x8000, 0x7FFF);
+    }
+}
+
+bool rl_decode_block(Mdec const* mdec, iz* cursor, iz half_count, s32* block, u16 const* quant) {
     for (iz i = 0; i < 64; i++) {
         block[i] = 0;
     }
@@ -104,10 +200,14 @@ bool rl_decode_block(Mdec const* mdec, iz* cursor, iz half_count, s16* block, u1
             value = sign10(n & 0x3FFu) * 2;
         }
         value = clamp_s32(value, -0x400, 0x3FF);
+        // The fast IDCT expects coefficients pre-multiplied by scalezag.
+        if (mdec->scale_standard) {
+            value *= MDEC_SCALEZAG.q12[k];
+        }
         if (q_scale > 0) {
-            block[ZAGZIG[k]] = (s16)value;
+            block[ZAGZIG[k]] = value;
         } else {
-            block[k] = (s16)value;
+            block[k] = value;
         }
 
         if (*cursor >= half_count) {
@@ -124,7 +224,7 @@ bool rl_decode_block(Mdec const* mdec, iz* cursor, iz half_count, s16* block, u1
     return true;
 }
 
-void compose_macroblock(Mdec* mdec, s16 const blocks[6][64]) {
+void compose_macroblock(Mdec* mdec, s32 const blocks[6][64]) {
     if (mdec->depth < 2) {
         return;
     }
@@ -192,7 +292,7 @@ void decode_macroblocks(Mdec* mdec) {
         }
         cursor = probe;
 
-        s16 blocks[6][64];
+        s32 blocks[6][64];
         bool ok = true;
         for (u32 block = 0; block < 6 && ok; block++) {
             u16 const* quant = block < 2 ? mdec->quant_uv : mdec->quant_y;
@@ -202,9 +302,13 @@ void decode_macroblocks(Mdec* mdec) {
             break;
         }
 
-        s16 pixels[6][64];
+        s32 pixels[6][64];
         for (u32 block = 0; block < 6; block++) {
-            idct(mdec->scale, blocks[block], pixels[block]);
+            if (mdec->scale_standard) {
+                idct_fast(blocks[block], pixels[block]);
+            } else {
+                idct(mdec->scale, blocks[block], pixels[block]);
+            }
         }
         compose_macroblock(mdec, pixels);
         if (mdec->output_bytes + 512 > MDEC_OUTPUT_BYTES) {
@@ -227,9 +331,15 @@ void load_quant_tables(Mdec* mdec) {
 }
 
 void load_scale_table(Mdec* mdec) {
+    bool standard = true;
     for (iz i = 0; i < 64; i++) {
         mdec->scale[i] = (s16)((mdec->input[i >> 1] >> ((i & 1) * 16)) & 0xFFFFu);
+        if ((u16)mdec->scale[i] != MDEC_STANDARD_SCALE[i]) {
+            standard = false;
+        }
     }
+    // Only the standard basis allows the scalezag-folded fast IDCT.
+    mdec->scale_standard = standard;
 }
 
 void finish_command(Mdec* mdec) {

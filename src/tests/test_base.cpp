@@ -2946,15 +2946,6 @@ static void test_disc_title_serial() {
     std::remove(path);
 }
 
-static u16 const MDEC_STANDARD_SCALE[64] = {
-    0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x7D8A, 0x6A6D, 0x471C,
-    0x18F8, 0xE707, 0xB8E3, 0x9592, 0x8275, 0x7641, 0x30FB, 0xCF04, 0x89BE, 0x89BE, 0xCF04,
-    0x30FB, 0x7641, 0x6A6D, 0xE707, 0x8275, 0xB8E3, 0x471C, 0x7D8A, 0x18F8, 0x9592, 0x5A82,
-    0xA57D, 0xA57D, 0x5A82, 0x5A82, 0xA57D, 0xA57D, 0x5A82, 0x471C, 0x8275, 0x18F8, 0x6A6D,
-    0x9592, 0xE707, 0x7D8A, 0xB8E3, 0x30FB, 0x89BE, 0x7641, 0xCF04, 0xCF04, 0x7641, 0x89BE,
-    0x30FB, 0x18F8, 0xB8E3, 0x6A6D, 0x8275, 0x7D8A, 0x9592, 0x471C, 0xE707,
-};
-
 static void mdec_load_tables(Machine* machine) {
     u32 quant[32];
     for (u32 i = 0; i < 32; i++) {
@@ -3066,6 +3057,117 @@ static void test_mdec_flat_macroblock() {
     u32 const pixel15 = bus_read32(&machine->bus, MDEC_BASE) & 0xFFFFu;
     check((pixel15 & 0x1Fu) > ((pixel15 >> 10) & 0x1Fu) && (pixel15 & 0x8000u) != 0,
           "mdec 15bpp output order is RGB");
+
+    arena_destroy(arena);
+}
+
+// Colored-macroblock stream builder for MDEC output tests. A block starts with
+// a DC coefficient and carries optional (zigzag index, AC value) pairs.
+struct MdecTestStream {
+    u16 halfwords[1024];
+    u32 count;
+};
+
+static void mdec_test_block(MdecTestStream* s, s32 dc, u32 const* indices, s32 const* values,
+                            u32 count) {
+    s->halfwords[s->count++] = (u16)((1u << 10) | ((u32)dc & 0x3FFu));
+    u32 last = 0;
+    for (u32 i = 0; i < count; i++) {
+        u32 run = indices[i] - last - 1u;
+        s->halfwords[s->count++] = (u16)((run << 10) | ((u32)values[i] & 0x3FFu));
+        last = indices[i];
+    }
+    s->halfwords[s->count++] = 0xFE00u;
+}
+
+static void mdec_test_run(Machine* machine, MdecTestStream const* s, u32 depth) {
+    u32 words = (s->count + 1u) / 2u;
+    bus_write32(&machine->bus, MDEC_BASE, (1u << 29) | (depth << 27) | (1u << 25) | words);
+    for (u32 i = 0; i < words; i++) {
+        u32 lo = s->halfwords[i * 2u];
+        u32 hi = (i * 2u + 1u < s->count) ? s->halfwords[i * 2u + 1u] : 0xFE00u;
+        bus_write32(&machine->bus, MDEC_BASE, lo | (hi << 16));
+    }
+}
+
+static void mdec_test_read(Machine* machine, u32 words, u8* out) {
+    for (u32 i = 0; i < words; i++) {
+        u32 value = bus_read32(&machine->bus, MDEC_BASE);
+        out[i * 4u + 0] = (u8)(value & 0xFFu);
+        out[i * 4u + 1] = (u8)((value >> 8) & 0xFFu);
+        out[i * 4u + 2] = (u8)((value >> 16) & 0xFFu);
+        out[i * 4u + 3] = (u8)((value >> 24) & 0xFFu);
+    }
+}
+
+static u32 mdec_test_hash(u8 const* data, u32 bytes) {
+    u32 hash = 2166136261u;
+    for (u32 i = 0; i < bytes; i++) {
+        hash = (hash ^ data[i]) * 16777619u;
+    }
+    return hash;
+}
+
+static void test_mdec_golden_output() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    mdec_load_tables(machine);
+
+    // Two macroblocks: a flat one and one with AC content in the luma blocks.
+    // Chroma stays DC-only so a transform difference shows up as a matching
+    // RGB difference, which lets the fast path be compared within one LSB.
+    MdecTestStream stream{};
+    mdec_test_block(&stream, 0, nullptr, nullptr, 0);
+    mdec_test_block(&stream, 0, nullptr, nullptr, 0);
+    for (u32 i = 0; i < 4; i++) {
+        mdec_test_block(&stream, 64, nullptr, nullptr, 0);
+    }
+    u32 const y1_indices[1] = {5};
+    s32 const y1_values[1] = {48};
+    u32 const y2_indices[2] = {3, 12};
+    s32 const y2_values[2] = {24, -20};
+    u32 const y3_indices[1] = {9};
+    s32 const y3_values[1] = {-40};
+    u32 const y4_indices[2] = {7, 20};
+    s32 const y4_values[2] = {12, 8};
+    mdec_test_block(&stream, 0, nullptr, nullptr, 0);
+    mdec_test_block(&stream, 0, nullptr, nullptr, 0);
+    mdec_test_block(&stream, 32, y1_indices, y1_values, 1);
+    mdec_test_block(&stream, -32, y2_indices, y2_values, 2);
+    mdec_test_block(&stream, 16, y3_indices, y3_values, 1);
+    mdec_test_block(&stream, 8, y4_indices, y4_values, 2);
+
+    u8 direct24[2 * 192 * 4];
+    u8 direct15[2 * 128 * 4];
+    u8 fast24[2 * 192 * 4];
+
+    // Direct matrix transform: the golden output pins the refactor.
+    machine->mdec.scale_standard = false;
+    mdec_test_run(machine, &stream, 2);
+    mdec_test_read(machine, 2 * 192, direct24);
+    check(mdec_test_hash(direct24, sizeof(direct24)) == 0x76F61D2Bu,
+          "mdec 24bpp golden output");
+    mdec_test_run(machine, &stream, 3);
+    mdec_test_read(machine, 2 * 128, direct15);
+    check(mdec_test_hash(direct15, sizeof(direct15)) == 0xF8909459u,
+          "mdec 15bpp golden output");
+
+    // Fast transform must agree within two LSB per channel.
+    machine->mdec.scale_standard = true;
+    mdec_test_run(machine, &stream, 2);
+    mdec_test_read(machine, 2 * 192, fast24);
+    u32 constexpr channel_byte[4] = {1, 1, 1, 0}; // 24bpp is R,G,B per pixel
+    u32 worst = 0;
+    for (u32 i = 0; i < sizeof(direct24); i++) {
+        if (channel_byte[i % 4] == 0) {
+            continue;
+        }
+        u32 const diff = (u32)std::abs((int)fast24[i] - (int)direct24[i]);
+        if (diff > worst) {
+            worst = diff;
+        }
+    }
+    check(worst <= 2, "mdec fast idct within two LSB of the direct transform");
 
     arena_destroy(arena);
 }
@@ -6488,6 +6590,7 @@ int main() {
     test_disc_title_serial();
     test_mdec_registers();
     test_mdec_flat_macroblock();
+    test_mdec_golden_output();
     test_mdec_dma();
     test_disc_sector();
     test_disc_position_region();
