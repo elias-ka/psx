@@ -86,6 +86,40 @@ the host's file dialog restricted to the file kinds that command accepts.
 - **WHEN** the user confirms a disc in the dialog
 - **THEN** the launcher shows that disc's path and offers Boot
 
+### Requirement: Disc and executable are alternative boot sources in the launcher
+
+Selecting a disc SHALL clear any selected executable, and selecting an
+executable SHALL clear any selected disc. A host PS-EXE sideloads at the BIOS
+hook and overrides the disc boot (see `emulator/disc-boot`), so only one of
+the two can be the boot source the launcher starts; the combination remains
+available to the launch layer through `--cd` together with `--exe`.
+
+#### Scenario: Selecting a disc replaces the executable
+
+- **WHEN** an executable is selected and the user selects a disc
+- **THEN** the launcher shows the disc and the executable row is empty
+
+#### Scenario: Selecting an executable replaces the disc
+
+- **WHEN** a disc is selected and the user selects an executable
+- **THEN** the launcher shows the executable and the disc row is empty
+
+### Requirement: Attached media can be removed in the launcher
+
+Each launcher row showing a BIOS, disc, or executable path SHALL offer a
+command to remove it, returning the row to empty. A removal SHALL be stored
+like a selection, so the medium is still absent on the next run.
+
+#### Scenario: Removing the BIOS
+
+- **WHEN** a BIOS is selected and the user removes it from the launcher
+- **THEN** the BIOS row is empty, Boot is unavailable, and the next run still shows no BIOS
+
+#### Scenario: Removing the disc or executable
+
+- **WHEN** a disc or executable is selected and the user removes it from the launcher
+- **THEN** that row is empty and the other rows are unchanged
+
 ### Requirement: Settings persist beside the executable
 
 The application SHALL store its settings in `psx.ini` in the directory containing the executable, and a later run SHALL start with the stored paths, recent media, video, window geometry, audio, emulation, and memory-card settings.

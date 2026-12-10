@@ -7,6 +7,15 @@ Started with `--cd` or `--exe` it boots straight away and the menu bar drives
 the running game. `psx_cli` is the headless emulator; it never reads or writes
 the settings file.
 
+Disc and executable are alternative boot sources in the launcher: selecting
+one clears the other, because a host PS-EXE sideloads at the BIOS hook and
+overrides the disc boot, so only one of them can be what Boot starts. Each
+populated row also has a red X button that detaches the medium back to
+`(none)`; removals are remembered like selections. Giving both `--cd` and
+`--exe` on the command line still boots the executable with the disc mounted
+for its CD reads, and either can then be removed after returning to the
+launcher.
+
 ## Settings file
 
 The application stores its settings in `psx.ini` next to `psx.exe` (or the

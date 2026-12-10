@@ -256,6 +256,36 @@ static void app_set_media(App* app, MediaKind kind, Str path) {
     }
 }
 
+// Detaches one launcher medium, so a row can go back to "(none)" instead of
+// only ever being replaced. Only the launcher rows ask for this, and only
+// there is `media` the thing the next boot reads: mid-run it describes the
+// launch the worker is running, so a clear there would be silently undone by
+// the next boot's options.
+static void app_clear_media(App* app, MediaKind kind) {
+    if (app->state != AppState::Launcher) {
+        return;
+    }
+    switch (kind) {
+    case MediaKind::Bios:
+        app->media.bios = {};
+        app->saved_options.bios = {};
+        break;
+    case MediaKind::Disc:
+        app->media.disc = {};
+        app->saved_options.cd = {};
+        break;
+    case MediaKind::Executable:
+        app->media.exe = {};
+        app->saved_options.exe = {};
+        break;
+    case MediaKind::Card0:
+    case MediaKind::Card1:
+        return; // no launcher row offers this
+    }
+    app->media.status = {};
+    app->settings_dirty = true;
+}
+
 static void app_dialog_file(void* ctx, Str path) {
     DialogTarget* target = (DialogTarget*)ctx;
     target->app->dialog_pending = false;
@@ -431,6 +461,15 @@ static void app_apply_commands(App* app) {
     }
     if (command.open_exe) {
         app_open_dialog(app, MediaKind::Executable);
+    }
+    if (command.remove_bios) {
+        app_clear_media(app, MediaKind::Bios);
+    }
+    if (command.remove_disc) {
+        app_clear_media(app, MediaKind::Disc);
+    }
+    if (command.remove_exe) {
+        app_clear_media(app, MediaKind::Executable);
     }
     if (command.open_card0) {
         app_open_dialog(app, MediaKind::Card0);

@@ -160,9 +160,10 @@ static bool media_ready(UiMedia const& media) {
     return media.bios.len > 0 && (media.disc.len > 0 || media.exe.len > 0);
 }
 
-// One launcher row: label, current value, and a Select button. Each row pushes
-// its label as an ID so the three buttons do not share one widget ID.
-static void media_row(char const* label, Str value, bool* open) {
+// One launcher row: label, current value, and a Select button, plus a red
+// remove (X) button once a value is attached. Each row pushes its label as an
+// ID so the three rows do not share widget IDs.
+static void media_row(char const* label, Str value, bool* open, bool* remove) {
     ImGui::PushID(label);
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
@@ -172,6 +173,12 @@ static void media_row(char const* label, Str value, bool* open) {
     text(value, "(none)");
     ImGui::TableNextColumn();
     *open = ImGui::Button("Select...");
+    if (value.len > 0) {
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.93f, 0.38f, 0.38f, 1.0f));
+        *remove = ImGui::Button("x");
+        ImGui::PopStyleColor();
+    }
     ImGui::PopID();
 }
 
@@ -471,10 +478,10 @@ static void draw_launcher(Ui* ui, UiModel const& model, UiCommand* command) {
     if (ImGui::BeginTable("media", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
         ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed, 110.0f);
         ImGui::TableSetupColumn("Path", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 110.0f);
-        media_row("BIOS", media.bios, &command->open_bios);
-        media_row("Disc", media.disc, &command->open_disc);
-        media_row("Executable", media.exe, &command->open_exe);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 140.0f);
+        media_row("BIOS", media.bios, &command->open_bios, &command->remove_bios);
+        media_row("Disc", media.disc, &command->open_disc, &command->remove_disc);
+        media_row("Executable", media.exe, &command->open_exe, &command->remove_exe);
         ImGui::EndTable();
     }
 

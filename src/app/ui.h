@@ -41,6 +41,9 @@ struct UiCommand {
     bool open_bios = false;
     bool open_disc = false;
     bool open_exe = false;
+    bool remove_bios = false;
+    bool remove_disc = false;
+    bool remove_exe = false;
     bool open_card0 = false;
     bool open_card1 = false;
     s32 open_recent = -1;
