@@ -2,7 +2,7 @@
 // Regenerate with: python tools/gen_debug_state.py
 
 static constexpr u32 DEBUG_STATE_SCHEMA_VERSION = 1;
-static constexpr u32 DEBUG_STATE_BUILD_TAG = 0xD17085CE;
+static constexpr u32 DEBUG_STATE_BUILD_TAG = 0xEE3C0232;
 
 
 static DebugFieldDesc const debug_fields_Machine[] = {
@@ -36,6 +36,7 @@ static DebugFieldDesc const debug_fields_Machine[] = {
     {"slow_last_cycle", DebugValueType::U64, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Machine, slow_last_cycle), sizeof(((Machine *)0)->slow_last_cycle), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"dma_last_cycle", DebugValueType::U64, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Machine, dma_last_cycle), sizeof(((Machine *)0)->dma_last_cycle), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"spu_last_cycle", DebugValueType::U64, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Machine, spu_last_cycle), sizeof(((Machine *)0)->spu_last_cycle), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"mdec_last_cycle", DebugValueType::U64, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Machine, mdec_last_cycle), sizeof(((Machine *)0)->mdec_last_cycle), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"hblank_cursor", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Machine, hblank_cursor), sizeof(((Machine *)0)->hblank_cursor), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"vblank_cursor", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Machine, vblank_cursor), sizeof(((Machine *)0)->vblank_cursor), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"scheduler_started", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Emulator, DebugDecoder::None, nullptr, offsetof(Machine, scheduler_started), sizeof(((Machine *)0)->scheduler_started), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
@@ -335,6 +336,8 @@ static DebugFieldDesc const debug_fields_Dma[] = {
     {"delay_words", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Dma, delay_words), sizeof(((Dma *)0)->delay_words), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"delay_bus_error", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Dma, delay_bus_error), sizeof(((Dma *)0)->delay_bus_error), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"delay_active", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Dma, delay_active), sizeof(((Dma *)0)->delay_active), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"mdec_wait_active", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Dma, mdec_wait_active), sizeof(((Dma *)0)->mdec_wait_active), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"mdec_wait_cycles", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Dma, mdec_wait_cycles), sizeof(((Dma *)0)->mdec_wait_cycles), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
 };
 static DebugStructDesc const debug_struct_Dma = {"Dma", DebugSubsystem::Dma, debug_fields_Dma, (u32)countof(debug_fields_Dma), sizeof(Dma)};
 
@@ -545,6 +548,12 @@ static DebugFieldDesc const debug_fields_Mdec[] = {
     {"bit15", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Mdec, bit15), sizeof(((Mdec *)0)->bit15), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"busy", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Mdec, busy), sizeof(((Mdec *)0)->busy), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
     {"reset_state", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Mdec, reset_state), sizeof(((Mdec *)0)->reset_state), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"decode_cursor", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Mdec, decode_cursor), sizeof(((Mdec *)0)->decode_cursor), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"decode_cycles", DebugValueType::U32, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Mdec, decode_cycles), sizeof(((Mdec *)0)->decode_cycles), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"input_complete", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Mdec, input_complete), sizeof(((Mdec *)0)->input_complete), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"decoding", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Mdec, decoding), sizeof(((Mdec *)0)->decoding), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"drain_waiting", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Mdec, drain_waiting), sizeof(((Mdec *)0)->drain_waiting), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
+    {"scale_standard", DebugValueType::Bool, DebugFieldKind::Scalar, DebugFieldCategory::Guest, DebugDecoder::None, nullptr, offsetof(Mdec, scale_standard), sizeof(((Mdec *)0)->scale_standard), 1, 0, {0, 0}, nullptr, DebugSubsystem::Count},
 };
 static DebugStructDesc const debug_struct_Mdec = {"Mdec", DebugSubsystem::Mdec, debug_fields_Mdec, (u32)countof(debug_fields_Mdec), sizeof(Mdec)};
 
