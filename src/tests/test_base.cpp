@@ -3234,6 +3234,56 @@ static void test_mdec_incremental_decode() {
     arena_destroy(arena);
 }
 
+static void test_mdec_dma_out_waits() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    mdec_load_tables(machine);
+
+    // One flat macroblock whose first pixel is 128 (luma DC zero).
+    MdecTestStream stream{};
+    for (u32 block = 0; block < 6; block++) {
+        mdec_test_block(&stream, 0, nullptr, nullptr, 0);
+    }
+    u32 words = (stream.count + 1u) / 2u;
+    bus_write32(&machine->bus, MDEC_BASE, (1u << 29) | (2u << 27) | (1u << 25) | words);
+    for (u32 i = 0; i < words; i++) {
+        u32 lo = stream.halfwords[i * 2u];
+        u32 hi = (i * 2u + 1u < stream.count) ? stream.halfwords[i * 2u + 1u] : 0xFE00u;
+        bus_write32(&machine->bus, MDEC_BASE, lo | (hi << 16));
+    }
+
+    u32 const out_addr = 0x00100000;
+    for (u32 i = 0; i < 192; i++) {
+        bus_write32(&machine->bus, out_addr + i * 4u, 0xDEADBEEFu);
+    }
+
+    bus_write32(&machine->bus, DMA_BASE + DMA_DPCR_OFFSET, 0x7FFFFFFFu);
+    u32 const chcr_addr = DMA_BASE + DMA_CHANNEL_MDEC_OUT * DMA_CHANNEL_STRIDE + 8u;
+    bus_write32(&machine->bus, DMA_BASE + DMA_CHANNEL_MDEC_OUT * DMA_CHANNEL_STRIDE, out_addr);
+    bus_write32(&machine->bus, DMA_BASE + DMA_CHANNEL_MDEC_OUT * DMA_CHANNEL_STRIDE + 4u,
+                (1u << 16) | 192u);
+    bus_write32(&machine->bus, chcr_addr, (1u << 24) | (1u << 9));
+
+    // Nothing is decoded yet, so the transfer must wait rather than move zeros.
+    dma_run_pending(machine);
+    check(bus_read32(&machine->bus, out_addr) == 0xDEADBEEFu,
+          "mdec dma out waits for decoded output");
+    check((bus_read32(&machine->bus, chcr_addr) & (1u << 24)) != 0,
+          "mdec dma out stays started while waiting");
+
+    // Advance decode and the DMA retry until the transfer completes.
+    for (u32 i = 0; i < 64 && (machine->mdec.decoding || machine->dma.mdec_wait_active); i++) {
+        mdec_step(&machine->mdec, MDEC_MB_CYCLES);
+        dma_tick(machine, MDEC_MB_CYCLES);
+    }
+    check((bus_read32(&machine->bus, chcr_addr) & (1u << 24)) == 0,
+          "mdec dma out completes after decoding");
+    check((bus_read32(&machine->bus, out_addr) & 0xFFu) == 128u,
+          "mdec dma out transfers decoded pixels");
+
+    arena_destroy(arena);
+}
+
 static void test_mdec_dma() {
     Arena* arena = arena_create(64 << 20);
     Machine* machine = machine_create(arena, MachineConfig{});
@@ -6656,6 +6706,7 @@ int main() {
     test_mdec_golden_output();
     test_mdec_incremental_decode();
     test_mdec_dma();
+    test_mdec_dma_out_waits();
     test_disc_sector();
     test_disc_position_region();
     test_region_from_exe();

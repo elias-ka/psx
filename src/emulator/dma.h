@@ -60,6 +60,11 @@ struct Dma {
     u32 delay_words;
     bool delay_bus_error;
     bool delay_active;
+
+    // MDEC-out waits for decoded output rather than transferring zeros; the
+    // channel stays started and is retried on this short timer.
+    bool mdec_wait_active;
+    u32 mdec_wait_cycles;
 };
 
 void dma_reset(Dma* dma);

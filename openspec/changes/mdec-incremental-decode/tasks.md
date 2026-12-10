@@ -12,7 +12,7 @@
 
 ## 3. DMA-out gating
 
-- [ ] 3.1 Make MDEC-out DMA wait for decoded bytes: when the requested output is not yet decoded, defer channel completion through the DMA delay mechanism re-checking availability until the drain provides it, instead of transferring zeros. Verify with a DMA-out-started-while-busy test (completes only after decode, transfers the decoded pixels) and the existing `test_mdec_dma` checks.
+- [x] 3.1 Make MDEC-out DMA wait for decoded bytes: when the requested output is not yet decoded, defer channel completion through the DMA delay mechanism re-checking availability until the drain provides it, instead of transferring zeros. Verify with a DMA-out-started-while-busy test (completes only after decode, transfers the decoded pixels) and the existing `test_mdec_dma` checks.
 
 ## 4. Schema, full suite, manual verification
 
