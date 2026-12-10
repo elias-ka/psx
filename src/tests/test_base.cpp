@@ -2966,6 +2966,8 @@ static void mdec_load_tables(Machine* machine) {
     }
 }
 
+static void mdec_test_drain(Machine* machine);
+
 static void test_mdec_registers() {
     Arena* arena = arena_create(64 << 20);
     Machine* machine = machine_create(arena, MachineConfig{});
@@ -2981,8 +2983,12 @@ static void test_mdec_registers() {
     for (u32 i = 0; i < 6; i++) {
         bus_write32(&machine->bus, MDEC_BASE, 0);
     }
+    // The decode drains over guest cycles after the last parameter word.
+    check((bus_read32(&machine->bus, MDEC_BASE + 4) & (1u << 29)) != 0,
+          "mdec busy while draining");
+    mdec_test_drain(machine);
     status = bus_read32(&machine->bus, MDEC_BASE + 4);
-    check((status & (1u << 29)) == 0, "mdec not busy after parameters");
+    check((status & (1u << 29)) == 0, "mdec not busy after the drain");
 
     arena_destroy(arena);
 }
@@ -2999,6 +3005,7 @@ static void test_mdec_flat_macroblock() {
     for (u32 i = 0; i < 6; i++) {
         bus_write32(&machine->bus, MDEC_BASE, stream[i]);
     }
+    mdec_test_drain(machine);
 
     u32 status = bus_read32(&machine->bus, MDEC_BASE + 4);
     check((status & (1u << 31)) == 0, "mdec output available");
@@ -3022,6 +3029,7 @@ static void test_mdec_flat_macroblock() {
     for (u32 i = 0; i < 6; i++) {
         bus_write32(&machine->bus, MDEC_BASE, stream[i]);
     }
+    mdec_test_drain(machine);
     bool white15 = true;
     u32 first15 = bus_read32(&machine->bus, MDEC_BASE);
     if (first15 != 0xFFFFFFFFu) {
@@ -3044,6 +3052,7 @@ static void test_mdec_flat_macroblock() {
     for (u32 i = 0; i < 6; i++) {
         bus_write32(&machine->bus, MDEC_BASE, chroma_stream[i]);
     }
+    mdec_test_drain(machine);
     u32 const word24 = bus_read32(&machine->bus, MDEC_BASE);
     u32 const byte0 = word24 & 0xFFu;
     u32 const byte1 = (word24 >> 8) & 0xFFu;
@@ -3054,6 +3063,7 @@ static void test_mdec_flat_macroblock() {
     for (u32 i = 0; i < 6; i++) {
         bus_write32(&machine->bus, MDEC_BASE, chroma_stream[i]);
     }
+    mdec_test_drain(machine);
     u32 const pixel15 = bus_read32(&machine->bus, MDEC_BASE) & 0xFFFFu;
     check((pixel15 & 0x1Fu) > ((pixel15 >> 10) & 0x1Fu) && (pixel15 & 0x8000u) != 0,
           "mdec 15bpp output order is RGB");
@@ -3080,6 +3090,12 @@ static void mdec_test_block(MdecTestStream* s, s32 dc, u32 const* indices, s32 c
     s->halfwords[s->count++] = 0xFE00u;
 }
 
+static void mdec_test_drain(Machine* machine) {
+    for (u32 i = 0; i < 4096 && machine->mdec.decoding; i++) {
+        mdec_step(&machine->mdec, MDEC_MB_CYCLES);
+    }
+}
+
 static void mdec_test_run(Machine* machine, MdecTestStream const* s, u32 depth) {
     u32 words = (s->count + 1u) / 2u;
     bus_write32(&machine->bus, MDEC_BASE, (1u << 29) | (depth << 27) | (1u << 25) | words);
@@ -3088,6 +3104,7 @@ static void mdec_test_run(Machine* machine, MdecTestStream const* s, u32 depth) 
         u32 hi = (i * 2u + 1u < s->count) ? s->halfwords[i * 2u + 1u] : 0xFE00u;
         bus_write32(&machine->bus, MDEC_BASE, lo | (hi << 16));
     }
+    mdec_test_drain(machine);
 }
 
 static void mdec_test_read(Machine* machine, u32 words, u8* out) {
@@ -3172,6 +3189,51 @@ static void test_mdec_golden_output() {
     arena_destroy(arena);
 }
 
+static void test_mdec_incremental_decode() {
+    Arena* arena = arena_create(64 << 20);
+    Machine* machine = machine_create(arena, MachineConfig{});
+    mdec_load_tables(machine);
+
+    // Two flat macroblocks: distinct luma makes partial output observable.
+    MdecTestStream stream{};
+    for (u32 mb = 0; mb < 2; mb++) {
+        mdec_test_block(&stream, 0, nullptr, nullptr, 0);
+        mdec_test_block(&stream, 0, nullptr, nullptr, 0);
+        for (u32 y = 0; y < 4; y++) {
+            mdec_test_block(&stream, mb == 0 ? 0 : 16, nullptr, nullptr, 0);
+        }
+    }
+
+    u32 words = (stream.count + 1u) / 2u;
+    bus_write32(&machine->bus, MDEC_BASE, (1u << 29) | (2u << 27) | (1u << 25) | words);
+    for (u32 i = 0; i < words; i++) {
+        u32 lo = stream.halfwords[i * 2u];
+        u32 hi = (i * 2u + 1u < stream.count) ? stream.halfwords[i * 2u + 1u] : 0xFE00u;
+        bus_write32(&machine->bus, MDEC_BASE, lo | (hi << 16));
+    }
+
+    // The stream is complete, but no macroblock has decoded yet.
+    u32 status = bus_read32(&machine->bus, MDEC_BASE + 4);
+    check((status & (1u << 29)) != 0, "mdec busy after the last input word");
+    check((status & (1u << 31)) != 0, "mdec output empty before decode cycles");
+    check(machine->mdec.decoding, "mdec decode is draining");
+
+    // One macroblock's worth of cycles produces the first macroblock only.
+    mdec_step(&machine->mdec, MDEC_MB_CYCLES);
+    status = bus_read32(&machine->bus, MDEC_BASE + 4);
+    check((status & (1u << 31)) == 0, "mdec output available while still busy");
+    check((status & (1u << 29)) != 0, "mdec still busy after one macroblock");
+    u32 const first_pixel = bus_read32(&machine->bus, MDEC_BASE);
+    check((first_pixel & 0xFFu) == 128u, "first macroblock pixel decodes immediately");
+
+    // Draining the rest clears busy.
+    mdec_test_drain(machine);
+    check((bus_read32(&machine->bus, MDEC_BASE + 4) & (1u << 29)) == 0,
+          "mdec not busy after the full drain");
+
+    arena_destroy(arena);
+}
+
 static void test_mdec_dma() {
     Arena* arena = arena_create(64 << 20);
     Machine* machine = machine_create(arena, MachineConfig{});
@@ -3198,6 +3260,7 @@ static void test_mdec_dma() {
     bus_write32(&machine->bus, DMA_BASE + DMA_CHANNEL_MDEC_IN * DMA_CHANNEL_STRIDE + 8,
                 (1u << 24) | (1u << 9) | 1u);
     dma_run_pending(machine);
+    mdec_test_drain(machine);
 
     check((bus_read32(&machine->bus, MDEC_BASE + 4) & (1u << 31)) == 0,
           "mdec dma in produced output");
@@ -6591,6 +6654,7 @@ int main() {
     test_mdec_registers();
     test_mdec_flat_macroblock();
     test_mdec_golden_output();
+    test_mdec_incremental_decode();
     test_mdec_dma();
     test_disc_sector();
     test_disc_position_region();

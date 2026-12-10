@@ -10,6 +10,11 @@ enum : u32 {
     MDEC_INPUT_WORDS = 65536,
     MDEC_INPUT_FIFO_WORDS = 32,
     MDEC_OUTPUT_BYTES = 1024 * 1024,
+    // Decode cost per 16x16 macroblock. The documented hardware rate is not
+    // known; this drains a full 320x240 frame in about half a field, well
+    // ahead of the 15 fps FMV input rate, while keeping each scheduler slice
+    // to a few macroblocks of host work.
+    MDEC_MB_CYCLES = 1024,
 };
 
 // Standard IDCT scale table. ps1_docs/cpu/mdec/macroblockdecodermdec.md,
@@ -51,6 +56,13 @@ struct Mdec {
     bool bit15;
     bool busy;
     bool reset_state;
+    // Incremental decode: macroblocks drain over guest cycles after the last
+    // parameter word arrives, instead of all at once in the write callback.
+    u32 decode_cursor;  // halfword index into the input buffer
+    u32 decode_cycles;  // cycles accumulated toward the next macroblock
+    bool input_complete;
+    bool decoding;
+    bool drain_waiting; // blocked on input; wait for the next parameter word
     // The uploaded scale table is the standard one, so the fast IDCT path
     // (with scalezag pre-multiplication) reproduces the direct transform.
     bool scale_standard;
@@ -58,6 +70,13 @@ struct Mdec {
 
 void mdec_init(Mdec* mdec, u32* input, u8* output);
 void mdec_reset(Mdec* mdec);
+
+// Advances an in-progress decode by `cycles`, producing macroblocks as the
+// per-macroblock budget allows. `mdec_next_event_cycles` reports the cycles
+// until the next macroblock can start, or 0xFFFFFFFFu when idle or blocked on
+// input.
+void mdec_step(Mdec* mdec, u32 cycles);
+u32 mdec_next_event_cycles(Mdec const* mdec);
 
 // Offsets are relative to MDEC_BASE; offset 0 is the command/data port and
 // offset 4 is the status/control port.

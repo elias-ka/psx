@@ -582,6 +582,7 @@ void machine_reset(Machine* machine) {
     machine->slow_last_cycle = 0;
     machine->dma_last_cycle = 0;
     machine->spu_last_cycle = 0;
+    machine->mdec_last_cycle = 0;
     machine->hblank_cursor = 0;
     machine->vblank_cursor = 0;
     machine->scheduler_started = false;
@@ -797,6 +798,7 @@ u32 machine_step(Machine* machine) {
         interrupts_raise(&machine->interrupts, INTERRUPTS_IRQ_SIO);
     }
     dma_tick(machine, cycles);
+    mdec_step(&machine->mdec, cycles);
     if (machine->spu_clock == SpuClock::Cycle) {
         spu_step(&machine->spu, cycles);
     }
@@ -823,6 +825,7 @@ struct MachineDeadlines {
     u64 slow;
     u64 dma;
     u64 spu;
+    u64 mdec;
 };
 
 inline constexpr u64 MACHINE_NO_DEADLINE = ~(u64)0;
@@ -840,6 +843,10 @@ static MachineDeadlines machine_deadlines(Machine* machine) {
     u32 dma_delta = dma_next_event_cycles(&machine->dma);
     u64 dma = dma_delta == 0xFFFFFFFFu ? MACHINE_NO_DEADLINE : machine->dma_last_cycle + dma_delta;
 
+    u32 mdec_delta = mdec_next_event_cycles(&machine->mdec);
+    u64 mdec =
+        mdec_delta == 0xFFFFFFFFu ? MACHINE_NO_DEADLINE : machine->mdec_last_cycle + mdec_delta;
+
     if (gpu < now) {
         gpu = now;
     }
@@ -852,7 +859,10 @@ static MachineDeadlines machine_deadlines(Machine* machine) {
     if (dma < now) {
         dma = now;
     }
-    return {gpu, slow, dma, spu};
+    if (mdec < now) {
+        mdec = now;
+    }
+    return {gpu, slow, dma, spu, mdec};
 }
 
 static void machine_service_gpu(Machine* machine) {
@@ -903,6 +913,12 @@ static void machine_service_dma(Machine* machine) {
     machine->dma_last_cycle = now;
 }
 
+static void machine_service_mdec(Machine* machine) {
+    u64 now = machine->cpu.cycles_total;
+    mdec_step(&machine->mdec, (u32)(now - machine->mdec_last_cycle));
+    machine->mdec_last_cycle = now;
+}
+
 static void machine_service_spu(Machine* machine) {
     u64 now = machine->cpu.cycles_total;
     spu_step(&machine->spu, (u32)(now - machine->spu_last_cycle));
@@ -942,6 +958,10 @@ static void machine_service_due(Machine* machine, MachineDeadlines deadlines) {
         if (profile) {
             profile->timer_ns += machine_profile_now_ns() - t0;
         }
+    }
+    // MDEC before DMA so a DMA deadline at the same cycle sees fresh output.
+    if (deadlines.mdec <= now) {
+        machine_service_mdec(machine);
     }
     if (deadlines.dma <= now) {
         u64 t0 = profile ? machine_profile_now_ns() : 0;
@@ -993,6 +1013,7 @@ u64 machine_run(Machine* machine, u64 cycle_limit, bool stop_on_frame) {
         machine->slow_last_cycle = now;
         machine->dma_last_cycle = now;
         machine->spu_last_cycle = now;
+        machine->mdec_last_cycle = now;
         machine->hblank_cursor = machine->gpu.hblank_count;
         machine->vblank_cursor = machine->gpu.vblank_count;
         machine->scheduler_started = true;
@@ -1031,6 +1052,9 @@ u64 machine_run(Machine* machine, u64 cycle_limit, bool stop_on_frame) {
         }
         if (deadlines.spu < target) {
             target = deadlines.spu;
+        }
+        if (deadlines.mdec < target) {
+            target = deadlines.mdec;
         }
         if (end < target) {
             target = end;

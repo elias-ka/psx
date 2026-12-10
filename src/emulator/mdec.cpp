@@ -272,49 +272,65 @@ void compose_macroblock(Mdec* mdec, s32 const blocks[6][64]) {
     }
 }
 
-void decode_macroblocks(Mdec* mdec) {
-    mdec->output_bytes = 0;
-    mdec->output_read = 0;
-    if (mdec->depth < 2) {
-        return;
-    }
+enum class MdecDrain {
+    Progress,
+    Blocked,
+    Finished,
+};
 
+// Decodes the macroblock at the drain cursor. On `Blocked` the cursor is left
+// untouched so the macroblock is retried once more input arrives.
+MdecDrain mdec_drain_macroblock(Mdec* mdec) {
     iz half_count = mdec->input_words * 2;
-    iz cursor = 0;
-    while (cursor < half_count) {
-        // Trailing FE00 padding is not part of a macroblock.
-        iz probe = cursor;
-        while (probe < half_count && half_at(mdec, probe) == 0xFE00) {
-            probe++;
-        }
-        if (probe >= half_count) {
-            break;
-        }
-        cursor = probe;
+    iz cursor = mdec->decode_cursor;
 
-        s32 blocks[6][64];
-        bool ok = true;
-        for (u32 block = 0; block < 6 && ok; block++) {
-            u16 const* quant = block < 2 ? mdec->quant_uv : mdec->quant_y;
-            ok = rl_decode_block(mdec, &cursor, half_count, blocks[block], quant);
-        }
-        if (!ok) {
-            break;
-        }
+    // Trailing FE00 padding is not part of a macroblock.
+    iz probe = cursor;
+    while (probe < half_count && half_at(mdec, probe) == 0xFE00) {
+        probe++;
+    }
+    if (probe >= half_count) {
+        return mdec->input_complete ? MdecDrain::Finished : MdecDrain::Blocked;
+    }
+    cursor = probe;
 
-        s32 pixels[6][64];
-        for (u32 block = 0; block < 6; block++) {
-            if (mdec->scale_standard) {
-                idct_fast(blocks[block], pixels[block]);
-            } else {
-                idct(mdec->scale, blocks[block], pixels[block]);
-            }
-        }
-        compose_macroblock(mdec, pixels);
-        if (mdec->output_bytes + 512 > MDEC_OUTPUT_BYTES) {
-            break;
+    s32 blocks[6][64];
+    for (u32 block = 0; block < 6; block++) {
+        u16 const* quant = block < 2 ? mdec->quant_uv : mdec->quant_y;
+        if (!rl_decode_block(mdec, &cursor, half_count, blocks[block], quant)) {
+            // A stream that ends mid-macroblock with input complete drops the
+            // partial macroblock, as the whole-command decoder did.
+            return mdec->input_complete ? MdecDrain::Finished : MdecDrain::Blocked;
         }
     }
+
+    s32 pixels[6][64];
+    for (u32 block = 0; block < 6; block++) {
+        if (mdec->scale_standard) {
+            idct_fast(blocks[block], pixels[block]);
+        } else {
+            idct(mdec->scale, blocks[block], pixels[block]);
+        }
+    }
+    compose_macroblock(mdec, pixels);
+    mdec->decode_cursor = (u32)cursor;
+    if (mdec->output_bytes + 512 > MDEC_OUTPUT_BYTES) {
+        return MdecDrain::Finished;
+    }
+    return MdecDrain::Progress;
+}
+
+void mdec_finish_decode(Mdec* mdec) {
+    mdec->busy = false;
+    mdec->reset_state = false;
+    mdec->remaining = 0;
+    mdec->status_low = 0xFFFF;
+    mdec->input_words = 0;
+    mdec->input_capacity = 0;
+    mdec->decoding = false;
+    mdec->input_complete = false;
+    mdec->drain_waiting = false;
+    mdec->decode_cycles = 0;
 }
 
 void load_quant_tables(Mdec* mdec) {
@@ -345,8 +361,21 @@ void load_scale_table(Mdec* mdec) {
 void finish_command(Mdec* mdec) {
     u32 command = mdec->command >> 29;
     if (command == 1) {
-        decode_macroblocks(mdec);
-    } else if (command == 2) {
+        if (mdec->depth < 2) {
+            // Monochrome output is not decoded; the command still completes.
+            mdec_finish_decode(mdec);
+            return;
+        }
+        // The parameter stream is complete; macroblocks now drain over guest
+        // cycles and busy clears when the last one is decoded.
+        mdec->input_complete = true;
+        mdec->decoding = true;
+        mdec->decode_cursor = 0;
+        mdec->decode_cycles = 0;
+        mdec->drain_waiting = false;
+        return;
+    }
+    if (command == 2) {
         load_quant_tables(mdec);
     } else if (command == 3) {
         load_scale_table(mdec);
@@ -382,6 +411,49 @@ void mdec_reset(Mdec* mdec) {
     mdec->bit15 = false;
     mdec->busy = false;
     mdec->reset_state = true;
+    mdec->decode_cursor = 0;
+    mdec->decode_cycles = 0;
+    mdec->input_complete = false;
+    mdec->decoding = false;
+    mdec->drain_waiting = false;
+}
+
+void mdec_step(Mdec* mdec, u32 cycles) {
+    DCHECK(mdec);
+    if (!mdec->decoding) {
+        return;
+    }
+    if (mdec->drain_waiting) {
+        // Nothing can advance until more input arrives; hold one macroblock's
+        // worth of budget so decoding resumes immediately after it does.
+        mdec->decode_cycles = MDEC_MB_CYCLES;
+        return;
+    }
+    mdec->decode_cycles += cycles;
+    while (mdec->decode_cycles >= MDEC_MB_CYCLES) {
+        MdecDrain const result = mdec_drain_macroblock(mdec);
+        if (result == MdecDrain::Blocked) {
+            mdec->drain_waiting = true;
+            mdec->decode_cycles = MDEC_MB_CYCLES;
+            return;
+        }
+        mdec->decode_cycles -= MDEC_MB_CYCLES;
+        if (result == MdecDrain::Finished) {
+            mdec_finish_decode(mdec);
+            return;
+        }
+    }
+}
+
+u32 mdec_next_event_cycles(Mdec const* mdec) {
+    DCHECK(mdec);
+    if (!mdec->decoding || mdec->drain_waiting) {
+        return 0xFFFFFFFFu;
+    }
+    if (mdec->decode_cycles >= MDEC_MB_CYCLES) {
+        return 0;
+    }
+    return MDEC_MB_CYCLES - mdec->decode_cycles;
 }
 
 u32 mdec_read(Mdec* mdec, u32 offset) {
@@ -427,6 +499,8 @@ void mdec_write(Mdec* mdec, u32 offset, u32 value) {
         if (index < mdec->input_capacity && index < (iz)MDEC_INPUT_WORDS) {
             mdec->input[index] = value;
             mdec->input_words = index + 1;
+            // A blocked drain can retry the macroblock that was waiting.
+            mdec->drain_waiting = false;
         }
         if (mdec->remaining > 0) {
             mdec->remaining--;

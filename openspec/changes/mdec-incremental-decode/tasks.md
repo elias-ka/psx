@@ -7,8 +7,8 @@
 
 ## 2. Incremental, cycle-charged decode
 
-- [ ] 2.1 Rework command-1 completion into a cursor-based drain (`decode_cursor`, `input_complete`, cycle accumulator, `mdec_step` spending `MDEC_MB_CYCLES` per macroblock; macroblock attempts are all-or-nothing with cursor restore on insufficient data; busy clears and `status_low` settles only when the drain reaches end-of-input). Verify new tests: busy remains set after the last input word until enough cycles elapse, output becomes available incrementally while busy, and the final output bytes equal the golden whole-command decode.
-- [ ] 2.2 Wire the drain into both execution paths: an MDEC next-event deadline in the scheduled path (serviced before DMA at equal deadlines) and `mdec_step` per step in the precise path. Verify with `psx_test` (deadline/service behavior) and a headless run reaching the SotN title screen unchanged.
+- [x] 2.1 Rework command-1 completion into a cursor-based drain (`decode_cursor`, `input_complete`, cycle accumulator, `mdec_step` spending `MDEC_MB_CYCLES` per macroblock; macroblock attempts are all-or-nothing with cursor restore on insufficient data; busy clears and `status_low` settles only when the drain reaches end-of-input). Verify new tests: busy remains set after the last input word until enough cycles elapse, output becomes available incrementally while busy, and the final output bytes equal the golden whole-command decode.
+- [x] 2.2 Wire the drain into both execution paths: an MDEC next-event deadline in the scheduled path (serviced before DMA at equal deadlines) and `mdec_step` per step in the precise path. Verify with `psx_test` (deadline/service behavior) and a headless run reaching the SotN title screen unchanged.
 
 ## 3. DMA-out gating
 

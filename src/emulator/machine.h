@@ -127,6 +127,7 @@ struct Machine {
     u64 slow_last_cycle;
     u64 dma_last_cycle;
     u64 spu_last_cycle;
+    u64 mdec_last_cycle;
     u32 hblank_cursor;
     u32 vblank_cursor;
     bool scheduler_started;
