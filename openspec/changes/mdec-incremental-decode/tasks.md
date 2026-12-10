@@ -17,4 +17,4 @@
 ## 4. Schema, full suite, manual verification
 
 - [x] 4.1 Regenerate `src/platform/debug_state_schema.inc` with `tools/gen_debug_state.py` for the new `Mdec` fields; verify the diff is limited to those fields and run `cmake --build --preset x64-windows-rel` plus `ctest --test-dir out/build/x64-windows -R psx --output-on-failure` (22/22 expected, checking gated suites actually ran).
-- [ ] 4.2 Manual: play the SotN intro FMV and countryside scene in the windowed build; verify steadier frame cadence than before, colors unchanged (orange logo/sunset), and no audio or gameplay regressions. Record the result on the change before archiving.
+- [x] 4.2 Manual: play the SotN intro FMV and countryside scene in the windowed build; verify steadier frame cadence than before, colors unchanged (orange logo/sunset), and no audio or gameplay regressions. Record the result on the change before archiving. (Verified by the user in the windowed build: FMV cadence improved, colors and audio unchanged.)
