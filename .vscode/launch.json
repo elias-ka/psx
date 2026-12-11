@@ -8,7 +8,7 @@
       "name": "(gdb) Launch",
       "type": "cppdbg",
       "request": "launch",
-      "program": "${workspaceFolder}/out/build/x64-windows/bin/psx.exe",
+      "program": "${workspaceFolder}/out/build/x64-windows/bin/slopstation.exe",
       "args": ["${workspaceFolder}/roms/SCPH1001.BIN"],
       "stopAtEntry": false,
       "cwd": "${workspaceFolder}",

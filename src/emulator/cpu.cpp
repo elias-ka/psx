@@ -1472,7 +1472,7 @@ struct BlockState {
   bool branch_taken;
 };
 
-static PSX_FORCEINLINE void block_state_load(BlockState* state,
+static SLOP_FORCEINLINE void block_state_load(BlockState* state,
                                              Cpu const* cpu) {
   state->pc = cpu->pc;
   state->next_pc = cpu->next_pc;
@@ -1488,7 +1488,7 @@ static PSX_FORCEINLINE void block_state_load(BlockState* state,
   state->branch_taken = cpu->branch_taken;
 }
 
-static PSX_FORCEINLINE void block_state_store(Cpu* cpu,
+static SLOP_FORCEINLINE void block_state_store(Cpu* cpu,
                                               BlockState const* state) {
   cpu->pc = state->pc;
   cpu->next_pc = state->next_pc;
@@ -1504,7 +1504,7 @@ static PSX_FORCEINLINE void block_state_store(Cpu* cpu,
   cpu->branch_taken = state->branch_taken;
 }
 
-static PSX_FORCEINLINE void state_set_gpr(Cpu* cpu, BlockState* state,
+static SLOP_FORCEINLINE void state_set_gpr(Cpu* cpu, BlockState* state,
                                           u32 index, u32 value) {
   if (index != 0) {
     cpu->gpr[index] = value;
@@ -1512,7 +1512,7 @@ static PSX_FORCEINLINE void state_set_gpr(Cpu* cpu, BlockState* state,
   }
 }
 
-static PSX_FORCEINLINE void state_branch(BlockState* state, u32 target,
+static SLOP_FORCEINLINE void state_branch(BlockState* state, u32 target,
                                          bool take) {
   state->delay_next = true;
   state->branch_taken = take;
@@ -1521,7 +1521,7 @@ static PSX_FORCEINLINE void state_branch(BlockState* state, u32 target,
   }
 }
 
-static PSX_FORCEINLINE bool block_execute_local(Cpu* cpu, CachedOp const* op,
+static SLOP_FORCEINLINE bool block_execute_local(Cpu* cpu, CachedOp const* op,
                                                 BlockState* state, u32 pc) {
   switch ((BlockOp)op->id) {
   case BlockOp::Nop:
@@ -1699,7 +1699,7 @@ bool cpu_jit_step_op(Cpu* cpu, Bus* bus, CachedBlock const* block, u32 index) {
 
 // The local non-memory ops cannot take an exception or queue a load, so the
 // only cross-op state they need is the previous load's deferred commit.
-static PSX_FORCEINLINE void block_finish_local(Cpu* cpu, BlockState* state,
+static SLOP_FORCEINLINE void block_finish_local(Cpu* cpu, BlockState* state,
                                                PendingLoad previous) {
   if (previous.valid && (state->written_mask & (1u << previous.reg)) == 0) {
     state_set_gpr(cpu, state, previous.reg, previous.value);

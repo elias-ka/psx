@@ -82,7 +82,7 @@ static u32 voice_sub_offset(u32 offset) {
 // gives the -8000h..+7FFEh range the mixer uses. ps1_docs/spu/…, VOLL.
 static s16 direct_volume(u16 value) { return (s16)(value << 1); }
 
-static PSX_FORCEINLINE s16 clamp_s16(s32 value) {
+static SLOP_FORCEINLINE s16 clamp_s16(s32 value) {
   if (value > 32767) {
     return 32767;
   }
@@ -189,7 +189,7 @@ static s32 clamp_env_level(s32 level, bool decreasing) {
   return level < 0 ? 0 : level;
 }
 
-static PSX_FORCEINLINE void voice_env_tick(SpuVoice* voice) {
+static SLOP_FORCEINLINE void voice_env_tick(SpuVoice* voice) {
   if (voice->env_phase == SpuEnvPhase::Off) {
     return;
   }
@@ -402,7 +402,7 @@ static void voice_end_block(SpuVoice* voice) {
   voice->block_loaded = false;
 }
 
-static PSX_FORCEINLINE s16 voice_next_sample(Spu* spu, SpuVoice* voice) {
+static SLOP_FORCEINLINE s16 voice_next_sample(Spu* spu, SpuVoice* voice) {
   if (!voice->block_loaded) {
     voice_fetch_block(spu, voice);
   }
@@ -413,7 +413,7 @@ static PSX_FORCEINLINE s16 voice_next_sample(Spu* spu, SpuVoice* voice) {
   return sample;
 }
 
-static PSX_FORCEINLINE s16 gauss_interpolate(s16 const* history, u32 index) {
+static SLOP_FORCEINLINE s16 gauss_interpolate(s16 const* history, u32 index) {
   s16 const* c = SPU_GAUSS4.rows[index];
   s32 out = 0;
   out += ((s32)c[0] * (s32)history[0]) >> 15;
@@ -443,7 +443,7 @@ static void voice_key_on(SpuVoice* voice) {
 
 // Advances a sweep volume by one 44.1 kHz frame. ps1_docs/spu/…, Sweep Volume
 // Mode: the step and counter follow the same rules as an ADSR phase.
-static PSX_FORCEINLINE void voice_sweep_tick(SpuSweep* sweep, s16* level) {
+static SLOP_FORCEINLINE void voice_sweep_tick(SpuSweep* sweep, s16* level) {
   if (!sweep->active) {
     return;
   }
@@ -482,7 +482,7 @@ static PSX_FORCEINLINE void voice_sweep_tick(SpuSweep* sweep, s16* level) {
 
 // Advances one voice by one 44.1 kHz frame and returns its envelope-scaled
 // sample. ps1_docs/spu/soundprocessingunitspu.md, ADPCM Pitch.
-static PSX_FORCEINLINE s16 voice_tick(Spu* spu, SpuVoice* voice, u32 index,
+static SLOP_FORCEINLINE s16 voice_tick(Spu* spu, SpuVoice* voice, u32 index,
                                       bool noise) {
   voice_env_tick(voice);
   if (!voice->playing) {

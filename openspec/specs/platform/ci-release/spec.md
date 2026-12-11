@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines how psx turns a version tag into published release artifacts on GitHub
+Defines how slopstation turns a version tag into published release artifacts on GitHub
 Actions: the runner matrix, the build and test gate, dependency caching, and
 what a published release contains.
 
@@ -68,13 +68,13 @@ distribution with an equal or newer glibc.
 
 ### Requirement: Publishing is gated on the emulator test suite
 
-The workflow SHALL build the test targets and run the project's `psx` test
+The workflow SHALL build the test targets and run the project's `slopstation` test
 suite on both platforms before any archive is published, and a failing test
 SHALL fail the run and leave no new release.
 
 #### Scenario: A failing test blocks the release
 
-- **WHEN** a test in the `ctest -R psx` suite fails
+- **WHEN** a test in the `ctest -R slopstation` suite fails
 - **THEN** the workflow fails and no archive is published for that tag
 
 #### Scenario: BIOS-dependent tests skip cleanly

@@ -8,7 +8,7 @@
 #include "session.h"
 #include "str_format.h"
 
-#if PSX_ENABLE_JIT
+#if SLOP_ENABLE_JIT
 #include "jit.h"
 #endif
 
@@ -115,7 +115,7 @@ bool launch_prepare(Options const& options, LaunchHost const& host,
   machine->cache.enabled = !options.no_cache;
   machine->cache.paranoid = options.paranoid;
 
-#if PSX_ENABLE_JIT
+#if SLOP_ENABLE_JIT
   bool jit_supported = jit_host_supported();
   if (options.jit == JitMode::On && !jit_supported) {
     LOG_WARNING(Host,
@@ -128,7 +128,7 @@ bool launch_prepare(Options const& options, LaunchHost const& host,
 #else
   if (options.jit == JitMode::On) {
     return launch_fail(
-        launch, "this build has no JIT backend; rebuild with PSX_BUILD_JIT=ON");
+        launch, "this build has no JIT backend; rebuild with SLOPSTATION_BUILD_JIT=ON");
   }
 #endif
 

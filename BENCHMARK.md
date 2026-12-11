@@ -1,6 +1,6 @@
 # Benchmark
 
-`psx_bench` is the documented headless workload for the interpreter throughput
+`slopstation_bench` is the documented headless workload for the interpreter throughput
 contract in `openspec/specs/platform/build-config/spec.md`. It loads a
 self-contained PS-EXE, runs a fixed emulated-cycle budget, and reports the rate.
 
@@ -10,8 +10,8 @@ Workload: `roms/tests/PeterLemon-PSX/CPUTest/CPU/ADDU/CPUADDU.exe`
 Budget: 8,000,000 emulated cycles
 
 ```sh
-cmake --build --preset x64-windows-rel --target psx_bench
-./out/build/x64-windows/bin/psx_bench.exe --cycles 8000000
+cmake --build --preset x64-windows-rel --target slopstation_bench
+./out/build/x64-windows/bin/slopstation_bench.exe --cycles 8000000
 ```
 
 Reference machine (AMD Ryzen 7 4800U):
@@ -24,7 +24,7 @@ throughput is not comparable to the plain run. It is for the share breakdown
 only:
 
 ```sh
-./out/build/x64-windows/bin/psx_bench.exe --cycles 8000000 --profile
+./out/build/x64-windows/bin/slopstation_bench.exe --cycles 8000000 --profile
 ```
 
 - cpu: 22.1%
@@ -42,7 +42,7 @@ The scheduled path still calls `cpu_step` for every instruction; it only
 services devices at their deadlines. This isolates the device fan-out gain.
 
 ```sh
-./out/build/x64-windows/bin/psx_bench.exe --cycles 8000000 --path both
+./out/build/x64-windows/bin/slopstation_bench.exe --cycles 8000000 --path both
 ```
 
 Reference machine:
@@ -60,7 +60,7 @@ The scheduled path now executes cached RAM blocks and specializes loads whose
 delay slot does not read the destination.
 
 ```sh
-./out/build/x64-windows/bin/psx_bench.exe --cycles 8000000 --path both
+./out/build/x64-windows/bin/slopstation_bench.exe --cycles 8000000 --path both
 ```
 
 Reference machine (representative run; the ratio varies with host load):
@@ -73,7 +73,7 @@ The block cache's incremental gain over the same scheduler with the
 single-step CPU (`--path nocache`) is:
 
 ```sh
-./out/build/x64-windows/bin/psx_bench.exe --cycles 8000000 --path nocache
+./out/build/x64-windows/bin/slopstation_bench.exe --cycles 8000000 --path nocache
 ```
 
 - nocache: 0.176 s, 45,493,991 cycles/s
@@ -87,9 +87,9 @@ the ratio is the meaningful number.
 ## Reproducing
 
 ```sh
-cmake --build --preset x64-windows-rel --target psx_bench
-./out/build/x64-windows/bin/psx_bench.exe --cycles 8000000 --path both
-./out/build/x64-windows/bin/psx_bench.exe --cycles 8000000 --path nocache
+cmake --build --preset x64-windows-rel --target slopstation_bench
+./out/build/x64-windows/bin/slopstation_bench.exe --cycles 8000000 --path both
+./out/build/x64-windows/bin/slopstation_bench.exe --cycles 8000000 --path nocache
 ```
 
 Workload: `roms/tests/PeterLemon-PSX/CPUTest/CPU/ADDU/CPUADDU.exe`. It is a
@@ -103,15 +103,15 @@ the same session. Save the pre-change binary before rebuilding:
 
 ```sh
 mkdir -p out/bench-baseline
-cp out/build/x64-windows/bin/psx_bench.exe out/bench-baseline/psx_bench.exe
+cp out/build/x64-windows/bin/slopstation_bench.exe out/bench-baseline/slopstation_bench.exe
 ```
 
 After rebuilding the candidate, run at least five alternating pairs:
 
 ```sh
 python tools/bench_interpreter_pairs.py \
-  --baseline out/bench-baseline/psx_bench.exe \
-  --candidate out/build/x64-windows/bin/psx_bench.exe \
+  --baseline out/bench-baseline/slopstation_bench.exe \
+  --candidate out/build/x64-windows/bin/slopstation_bench.exe \
   --pairs 5
 ```
 
@@ -129,11 +129,11 @@ interpreter gain is inside game-host noise because the block tier is only about
 
 ## Clean build timing
 
-Compile-time measurements use a clean Release build of the `psx` target from a
+Compile-time measurements use a clean Release build of the `slopstation` target from a
 developer prompt:
 
 ```sh
-cmake --build --preset x64-windows-rel --target psx --clean-first
+cmake --build --preset x64-windows-rel --target slopstation --clean-first
 ```
 
 Run it three times before and three times after the change and compare the
@@ -141,16 +141,16 @@ medians; the change budget is at most 1.10x the pre-change median.
 
 ## Compiler flag exploration
 
-Release flags were compared with paired, alternating-order `psx_bench` runs
+Release flags were compared with paired, alternating-order `slopstation_bench` runs
 (the `tools/bench_interpreter_pairs.py` method, extended to also parse the
 precise/JIT lines and the raster workload). Host: AMD64 development
 machine, MSVC 19.52 and clang-cl 23.1.7 (ThinLTO; the Linux preset's Clang on
-ELF was not measured). Each variant was a clean `psx_bench` build differing
+ELF was not measured). Each variant was a clean `slopstation_bench` build differing
 only in `CMAKE_*_FLAGS_RELEASE`; build times stayed 22-40 s for every variant.
 
 Kept, unchanged from before: MSVC `/O2 /Ob2`, Clang/GCC `-O2`, `NDEBUG`, and
 LTO on the emulator's own targets. The flags now live in
-`psx_set_compile_options` (`src/CMakeLists.txt`) instead of the presets'
+`slopstation_set_compile_options` (`src/CMakeLists.txt`) instead of the presets'
 cache variables; no architecture, OS, or fast-math flags are used.
 
 Rejected:

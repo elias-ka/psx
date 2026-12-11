@@ -1,4 +1,4 @@
-// POSIX implementation of the psx v2 OS layer.
+// POSIX implementation of the SlopStation OS layer.
 #include "base.h"
 #include "guest_window.h"
 
@@ -71,7 +71,7 @@ GuestWindow* guest_window_create(Arena* arena, iz reserve_size,
   }
 
 #if defined(SYS_memfd_create)
-  int fd = (int)syscall(SYS_memfd_create, "psx-guest", MFD_CLOEXEC);
+  int fd = (int)syscall(SYS_memfd_create, "slopstation-guest", MFD_CLOEXEC);
 #else
   int fd = -1;
 #endif

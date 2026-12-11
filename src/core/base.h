@@ -1,4 +1,4 @@
-// Foundation for psx v2: types, memory arenas, and strings.
+// Foundation for SlopStation: types, memory arenas, and strings.
 //
 // Arena design is derived from skeeto/prospero (UNLICENSE) and
 // EpicGames/raddebugger (MIT); see THIRD_PARTY_NOTICES.md. This file is
@@ -35,9 +35,9 @@ using uz = std::size_t;    // unsigned size
 // Force inlining for hot per-instruction helpers. MSVC and GCC/Clang spell it
 // differently; keep the attribute in one place.
 #if defined(_MSC_VER)
-#define PSX_FORCEINLINE __forceinline
+#define SLOP_FORCEINLINE __forceinline
 #else
-#define PSX_FORCEINLINE inline __attribute__((always_inline))
+#define SLOP_FORCEINLINE inline __attribute__((always_inline))
 #endif
 
 // Diagnostics
@@ -307,11 +307,11 @@ struct ScopedDefer {
 
 } // namespace defer_detail
 
-#define PSX_DEFER_CAT_(a, b) a##b
-#define PSX_DEFER_CAT(a, b) PSX_DEFER_CAT_(a, b)
+#define SLOP_DEFER_CAT_(a, b) a##b
+#define SLOP_DEFER_CAT(a, b) SLOP_DEFER_CAT_(a, b)
 
 #define DEFER(...)                                                             \
-  [[maybe_unused]] const auto PSX_DEFER_CAT(defer_, __LINE__) =                \
+  [[maybe_unused]] const auto SLOP_DEFER_CAT(defer_, __LINE__) =                \
       ::defer_detail::ScopedDefer {                                            \
     [&]() __VA_ARGS__                                                          \
   }

@@ -12,7 +12,7 @@ inline constexpr u32 SIDELOAD_HOOK_PC = 0x80030000;
 // Emulated-cycle budget for the BIOS boot to reach the sideload hook.
 inline constexpr u32 SIDELOAD_BOOT_BUDGET = 200'000'000;
 
-struct PsxExe {
+struct SlopExe {
   u32 entry;
   u32 gp;
   u32 load_address;
@@ -26,4 +26,4 @@ struct PsxExe {
 bool sideload_at_hook(u32 pc);
 
 // Copies the guest payload into RAM and points the CPU at its entry point.
-[[nodiscard]] bool psx_exe_load(Machine* machine, Str exe_data, PsxExe* out);
+[[nodiscard]] bool slop_exe_load(Machine* machine, Str exe_data, SlopExe* out);

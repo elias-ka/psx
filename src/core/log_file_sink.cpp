@@ -2,7 +2,7 @@
 
 #include <utility>
 
-namespace psx {
+namespace slop {
 namespace log {
 
 LogFileSink::LogFileSink(std::string path, u64 max_bytes)
@@ -64,4 +64,4 @@ void LogFileSink::flush_() {
 }
 
 } // namespace log
-} // namespace psx
+} // namespace slop

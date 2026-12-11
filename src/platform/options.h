@@ -19,7 +19,7 @@ struct Options {
       2; // 2 = base image x2; 0 = largest whole multiple that fits the desktop
   bool scale_set = false; // --scale was given: sizes this run's window,
                           // overriding saved geometry
-  // Saved windowed geometry from psx.ini. Only meaningful when
+  // Saved windowed geometry from slopstation.ini. Only meaningful when
   // window_geometry_set.
   s32 window_x = 0;
   s32 window_y = 0;

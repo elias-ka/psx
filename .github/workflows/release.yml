@@ -42,7 +42,7 @@ jobs:
             build: x64-linux-rel
     steps:
       - name: Record the start time
-        run: echo "PSX_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+        run: echo "SLOPSTATION_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Check out the sources
         uses: actions/checkout@v5
@@ -56,7 +56,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             version="${GITHUB_REF_NAME#v}"
           fi
-          echo "PSX_VERSION=${version}" >> "$GITHUB_ENV"
+          echo "SLOPSTATION_VERSION=${version}" >> "$GITHUB_ENV"
 
       - name: Cache the package sources
         uses: actions/cache@v5
@@ -92,7 +92,7 @@ jobs:
 
       - name: Configure
         run: |
-          cmake --preset "${{ matrix.configure }}" -DPSX_VERSION="$PSX_VERSION"
+          cmake --preset "${{ matrix.configure }}" -DSLOPSTATION_VERSION="$SLOPSTATION_VERSION"
           cmake --version
           clang++ --version 2>/dev/null | head -n 1 || true
           clang --version 2>/dev/null | head -n 1 || true
@@ -100,15 +100,15 @@ jobs:
       - name: Build the emulator and the tests
         run: >
           cmake --build --preset "${{ matrix.build }}"
-          --target psx_cli psx psx_test psx_test_cpu psx_test_peterlemon psx_test_gpu psx_test_spu
+          --target slopstation_cli slopstation slopstation_test slopstation_test_cpu slopstation_test_peterlemon slopstation_test_gpu slopstation_test_spu
 
       - name: Run the test suite
-        run: ctest --test-dir "out/build/${{ matrix.configure }}" -R psx --output-on-failure
+        run: ctest --test-dir "out/build/${{ matrix.configure }}" -R slopstation --output-on-failure
 
       - name: Stage and compress the archive
         run: |
-          stage="psx-${PSX_VERSION}-${{ matrix.platform }}-x64"
-          cmake --install "out/build/${{ matrix.configure }}" --prefix "$stage" --component psx-release
+          stage="slopstation-${SLOPSTATION_VERSION}-${{ matrix.platform }}-x64"
+          cmake --install "out/build/${{ matrix.configure }}" --prefix "$stage" --component slopstation-release
           if [[ "${RUNNER_OS}" == "Windows" ]]; then
             archive="${stage}.zip"
             cmake -E tar cf "$archive" --format=zip "$stage"
@@ -116,7 +116,7 @@ jobs:
             archive="${stage}.tar.gz"
             cmake -E tar czf "$archive" --format=gnutar "$stage"
           fi
-          echo "PSX_ARCHIVE=${archive}" >> "$GITHUB_ENV"
+          echo "SLOPSTATION_ARCHIVE=${archive}" >> "$GITHUB_ENV"
 
       - name: Upload the archive
         uses: actions/upload-artifact@v7
@@ -124,23 +124,23 @@ jobs:
           # Upload the package as-is. The default would wrap it in a second
           # zip, so a run download would be a zip inside a zip. With
           # `archive: false` the artifact name is the file name.
-          path: ${{ env.PSX_ARCHIVE }}
+          path: ${{ env.SLOPSTATION_ARCHIVE }}
           archive: false
           if-no-files-found: error
           retention-days: 7
 
       - name: Summarize the build
         run: |
-          elapsed=$(( $(date +%s) - PSX_START_EPOCH ))
+          elapsed=$(( $(date +%s) - SLOPSTATION_START_EPOCH ))
           {
             echo "### ${{ matrix.name }}"
             echo ""
-            echo "- version: \`${PSX_VERSION}\`"
+            echo "- version: \`${SLOPSTATION_VERSION}\`"
             echo "- elapsed: ${elapsed}s"
-            echo "- archive: \`${PSX_ARCHIVE}\`"
+            echo "- archive: \`${SLOPSTATION_ARCHIVE}\`"
             echo ""
             echo '```'
-            ls -l "$PSX_ARCHIVE"
+            ls -l "$SLOPSTATION_ARCHIVE"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

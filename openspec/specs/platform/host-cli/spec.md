@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines how the v2 command-line entry points (the emulator, the benchmark, and
+Defines how the command-line entry points (the emulator, the benchmark, and
 the test runners) parse options, so malformed input fails with a diagnostic
 instead of being silently coerced into a value.
 
@@ -112,20 +112,20 @@ source.
 
 ### Requirement: The binaries report their version
 
-`psx` and `psx_cli` SHALL accept `--version`, print the version they were built
+`slopstation` and `slopstation_cli` SHALL accept `--version`, print the version they were built
 from on one line, and exit zero without opening a window, loading media, or
 reading the settings file. A build with no release version assigned SHALL print
 a value that identifies it as a development build.
 
 #### Scenario: The windowed application reports its version
 
-- **WHEN** `psx --version` runs
+- **WHEN** `slopstation --version` runs
 - **THEN** it prints one version line and exits zero without opening a window
 
 #### Scenario: The headless emulator reports its version
 
-- **WHEN** `psx_cli --version` runs
-- **THEN** it prints the same version as `psx --version` and exits zero without loading a BIOS or disc
+- **WHEN** `slopstation_cli --version` runs
+- **THEN** it prints the same version as `slopstation --version` and exits zero without loading a BIOS or disc
 
 #### Scenario: A packaged build reports its tag
 
@@ -144,5 +144,5 @@ a value that identifies it as a development build.
 
 #### Scenario: Version does not disturb the settings file
 
-- **WHEN** `psx --version` runs in a directory containing `psx.ini`
+- **WHEN** `slopstation --version` runs in a directory containing `slopstation.ini`
 - **THEN** the file is left unchanged

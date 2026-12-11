@@ -163,7 +163,7 @@ is stale. A CMake developer target is available when Python and `clang++` are
 on `PATH`:
 
 ```text
-cmake --build --preset x64-windows-rel --target psx_debug_state_check
+cmake --build --preset x64-windows-rel --target slopstation_debug_state_check
 ```
 
 The normal build never runs the generator. Offsets describe the current build;
@@ -172,11 +172,11 @@ paths are intended to stay stable across builds.
 ## Verification
 
 ```text
-cmake --build --preset x64-windows-rel --target psx_cli psx psx_test
-ctest --test-dir out/build/x64-windows -R psx --output-on-failure
+cmake --build --preset x64-windows-rel --target slopstation_cli slopstation slopstation_test
+ctest --test-dir out/build/x64-windows -R slopstation --output-on-failure
 ```
 
-`psx_test` covers the region map, sanitized mirrors, register/array/nested
+`slopstation_test` covers the region map, sanitized mirrors, register/array/nested
 paths, categories, exclusions, decoders, snapshots, diffs, and passive reads.
 The schema check covers generator completeness. Hardware behavior remains
 validated by the existing BIOS/game/test ROM suites.

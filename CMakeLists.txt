@@ -1,21 +1,21 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(psx VERSION 0.1.0 LANGUAGES C CXX)
+project(slopstation VERSION 0.1.0 LANGUAGES C CXX)
 
 # The version a binary reports. A release build passes the tag in as
-# PSX_VERSION ("v0.1.0" or "0.1.0"); a plain tree reports the development
+# SLOPSTATION_VERSION ("v0.1.0" or "0.1.0"); a plain tree reports the development
 # version and never claims a release it is not.
-set(PSX_VERSION "" CACHE STRING "Release version; empty builds report a development version")
-if(PSX_VERSION STREQUAL "")
-  set(PSX_VERSION_STRING "${PROJECT_VERSION}-dev")
+set(SLOPSTATION_VERSION "" CACHE STRING "Release version; empty builds report a development version")
+if(SLOPSTATION_VERSION STREQUAL "")
+  set(SLOPSTATION_VERSION_STRING "${PROJECT_VERSION}-dev")
 else()
-  string(REGEX REPLACE "^v" "" PSX_VERSION_STRING "${PSX_VERSION}")
-  if(NOT PSX_VERSION_STRING MATCHES "^[0-9A-Za-z.+-]+$")
-    message(FATAL_ERROR "PSX_VERSION '${PSX_VERSION}' has unsupported characters")
+  string(REGEX REPLACE "^v" "" SLOPSTATION_VERSION_STRING "${SLOPSTATION_VERSION}")
+  if(NOT SLOPSTATION_VERSION_STRING MATCHES "^[0-9A-Za-z.+-]+$")
+    message(FATAL_ERROR "SLOPSTATION_VERSION '${SLOPSTATION_VERSION}' has unsupported characters")
   endif()
 endif()
-file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/generated/psx")
-configure_file(src/version.h.in "${CMAKE_BINARY_DIR}/generated/psx/version.h" @ONLY)
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/generated/slopstation")
+configure_file(src/version.h.in "${CMAKE_BINARY_DIR}/generated/slopstation/version.h" @ONLY)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
   message(
@@ -33,9 +33,9 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 include(CTest)
 
-option(PSX_BUILD_SDL "Build the SDL windowed application" ON)
-option(PSX_BUILD_JIT "Build the x86-64 R3000 JIT backend" ON)
-option(PSX_BUILD_FASTMEM "Build the guest fastmem window" ON)
+option(SLOPSTATION_BUILD_SDL "Build the SDL windowed application" ON)
+option(SLOPSTATION_BUILD_JIT "Build the x86-64 R3000 JIT backend" ON)
+option(SLOPSTATION_BUILD_FASTMEM "Build the guest fastmem window" ON)
 
 include(cmake/CompilerWarnings.cmake)
 # CPM and externals are always needed: logging is part of the core library, so

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare `psx_bench --path raster` throughput between two builds.
+"""Compare `slopstation_bench --path raster` throughput between two builds.
 
 Alternates baseline and candidate runs so host frequency and background load
 affect both sides. Reports the median Mpx/s per workload and checks the

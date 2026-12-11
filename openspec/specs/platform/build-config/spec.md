@@ -137,24 +137,24 @@ Every executable SHALL be written to the documented runtime output directory.
 
 ### Requirement: The emulator executables are named for their role
 
-The windowed application SHALL be built as `psx` and the headless command-line
-emulator SHALL be built as `psx_cli`. Auxiliary executables (tests, benchmark,
-debug client) SHALL keep the `psx_` prefix.
+The windowed application SHALL be built as `slopstation` and the headless command-line
+emulator SHALL be built as `slopstation_cli`. Auxiliary executables (tests, benchmark,
+debug client) SHALL keep the `slopstation_` prefix.
 
 #### Scenario: The windowed binary is the plain name
 
 - **WHEN** the project is configured with the SDL application enabled and built
-- **THEN** the runtime output contains the windowed application as `psx` and no binary named `psx_sdl`
+- **THEN** the runtime output contains the windowed application as `slopstation` and no binary named `slopstation_sdl`
 
 #### Scenario: The headless binary says what it is
 
 - **WHEN** the project is built
-- **THEN** the headless emulator is available as `psx_cli` and still runs without a window
+- **THEN** the headless emulator is available as `slopstation_cli` and still runs without a window
 
 #### Scenario: Auxiliary executables keep their names
 
 - **WHEN** the test, benchmark, and debug-client targets are built
-- **THEN** they are still named `psx_test`, `psx_test_cpu`, `psx_test_peterlemon`, `psx_bench`, and `psx_dbg`
+- **THEN** they are still named `slopstation_test`, `slopstation_test_cpu`, `slopstation_test_peterlemon`, `slopstation_bench`, and `slopstation_dbg`
 
 #### Scenario: Help names the running program
 
@@ -164,7 +164,7 @@ debug client) SHALL keep the `psx_` prefix.
 #### Scenario: The build presets use the new names
 
 - **WHEN** the project is built through the configured presets
-- **THEN** the preset target list names `psx` and `psx_cli` and no longer names `psx_sdl`
+- **THEN** the preset target list names `slopstation` and `slopstation_cli` and no longer names `slopstation_sdl`
 
 ### Requirement: The build fetches the third-party packages it uses
 

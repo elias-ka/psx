@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines how a mounted disc image starts a game on `psx2`: the real BIOS runs
+Defines how a mounted disc image starts a game on `SlopStation`: the real BIOS runs
 through its normal boot sequence and loads the disc's boot executable through
 the emulated CD-ROM.
 

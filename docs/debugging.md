@@ -1,13 +1,13 @@
-# Debugging psx with LLDB
+# Debugging slopstation with LLDB
 
-psx can expose a GDB Remote Serial Protocol server. LLDB connects with
+slopstation can expose a GDB Remote Serial Protocol server. LLDB connects with
 `gdb-remote`; GDB can use the same endpoint. The server is opt-in, binds to
 localhost by default, and accepts one client at a time.
 
 ## Start a session
 
 ```text
-psx_cli --exe roms/tests/bin/cpu/cop.exe --debug-server 12345 --debug-wait
+slopstation_cli --exe roms/tests/bin/cpu/cop.exe --debug-server 12345 --debug-wait
 ```
 
 Output:
@@ -23,7 +23,7 @@ halts it before the next instruction. `--break-at-entry` stops at the loaded
 PS-EXE entry. A disc boot instead stops at the first instruction executed in
 main RAM after the BIOS shell hands over.
 
-The CLI is headless. For a windowed run, start `psx` with the same debug
+The CLI is headless. For a windowed run, start `slopstation` with the same debug
 options; the debug loop runs on the emulation worker, so the window still pumps
 events while the target is halted.
 
@@ -142,7 +142,7 @@ It defaults to the current PC and accepts `disas ADDR COUNT` (at most 64
 instructions). LLDB's own MIPS disassembler is not required.
 
 Agents that want the same state as versioned JSON instead of console text can
-use the `psx_dbg` client; see [agent-debugging.md](agent-debugging.md).
+use the `slopstation_dbg` client; see [agent-debugging.md](agent-debugging.md).
 
 Every monitor query reads plain state. It never consumes a CD/SPU FIFO, clears
 a flag, or advances a timer.
@@ -150,7 +150,7 @@ a flag, or advances a timer.
 ## Example session
 
 ```text
-psx_cli --exe roms/tests/bin/cpu/cop.exe --debug-server 12345 --debug-wait
+slopstation_cli --exe roms/tests/bin/cpu/cop.exe --debug-server 12345 --debug-wait
 lldb --no-lldbinit
 (lldb) gdb-remote 127.0.0.1:12345
 (lldb) register read pc

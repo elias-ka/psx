@@ -3,7 +3,7 @@
 ## Purpose
 
 Lets a GDB Remote Serial Protocol client such as LLDB inspect and control a
-running psx2 machine, including CPU registers, guest memory, breakpoints, and
+running SlopStation machine, including CPU registers, guest memory, breakpoints, and
 decoded device state, without changing emulated behavior.
 
 ## Requirements
@@ -16,12 +16,12 @@ defaulting to `127.0.0.1`, and SHALL serve at most one client at a time.
 
 #### Scenario: A normal run opens no debug socket
 
-- **WHEN** psx runs without a debug-server option
+- **WHEN** slopstation runs without a debug-server option
 - **THEN** no debug TCP port is opened
 
 #### Scenario: An enabled server accepts a client
 
-- **WHEN** psx runs with the debug server enabled on a port
+- **WHEN** slopstation runs with the debug server enabled on a port
 - **THEN** an LLDB or GDB client can connect to that port
 
 #### Scenario: A second client does not disturb the first
@@ -215,7 +215,7 @@ PS-EXE or disc boot entry after sideload.
 
 #### Scenario: Wait mode starts at power-on
 
-- **WHEN** psx starts with the wait option and no client has connected
+- **WHEN** slopstation starts with the wait option and no client has connected
 - **THEN** no guest instruction has executed
 
 #### Scenario: Entry mode stops at the loaded program

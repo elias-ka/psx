@@ -321,7 +321,7 @@ static void machine_dma_write(void* ctx, u32 offset, u32 value, u32 width) {
   }
 }
 
-#if PSX_ENABLE_FASTMEM
+#if SLOP_ENABLE_FASTMEM
 namespace {
 constexpr iz GUEST_WINDOW_RESERVE = (iz)4 << 30;
 constexpr iz GUEST_BACKING_BIOS = BUS_RAM_SIZE;
@@ -409,7 +409,7 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
   machine->region = config.region;
 
   GuestWindow* window = nullptr;
-#if PSX_ENABLE_FASTMEM
+#if SLOP_ENABLE_FASTMEM
   if (config.fastmem) {
     window = guest_window_create(persistent, GUEST_WINDOW_RESERVE,
                                  GUEST_BACKING_SIZE);
@@ -507,7 +507,7 @@ Machine* machine_create(Arena* persistent, MachineConfig const& config) {
   machine->cdrom.trace = config.trace_cd;
   if (config.trace_cd) {
     // The trace bool gates the call sites; this makes the log show them.
-    psx::log::set_level(psx::log::Channel::Cdrom, psx::log::Level::Debug);
+    slop::log::set_level(slop::log::Channel::Cdrom, slop::log::Level::Debug);
   }
   spu_init(&machine->spu, spu_ram, config.audio_sink);
   machine->spu.cd_source.frame = machine_cd_audio;

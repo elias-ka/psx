@@ -12,7 +12,7 @@
 #include "str_format.h"
 #include "tty.h"
 
-#if PSX_ENABLE_JIT
+#if SLOP_ENABLE_JIT
 #include "jit.h"
 #endif
 
@@ -271,8 +271,8 @@ static bool load_workload(Str rom, bool fastmem, Machine** out_machine,
     return false;
   }
 
-  PsxExe exe{};
-  if (!psx_exe_load(machine, data, &exe)) {
+  SlopExe exe{};
+  if (!slop_exe_load(machine, data, &exe)) {
     std::println(stderr, "invalid PS-EXE: {}", rom);
     return false;
   }
@@ -342,7 +342,7 @@ static bool run_scheduled(Str rom, u64 budget, bool use_cache, bool use_jit,
     return false;
   }
   if (use_jit) {
-#if PSX_ENABLE_JIT
+#if SLOP_ENABLE_JIT
     if (!jit_host_supported()) {
       std::println(stderr, "JIT is not available on this host");
       return false;
@@ -375,7 +375,7 @@ static bool run_scheduled(Str rom, u64 budget, bool use_cache, bool use_jit,
   out->seconds = (f64)(end_ns - start_ns) / 1'000'000'000.0;
   out->compiles = 0;
   out->patches = 0;
-#if PSX_ENABLE_JIT
+#if SLOP_ENABLE_JIT
   if (use_jit && machine->cache.jit != nullptr) {
     out->compiles = jit_compile_count(machine->cache.jit);
     out->patches = jit_patch_count(machine->cache.jit);
@@ -555,7 +555,7 @@ static bool run_game(Options const& options, RunResult* out) {
   }
 
   if (options.jit == JitMode::On || options.jit == JitMode::Auto) {
-#if PSX_ENABLE_JIT
+#if SLOP_ENABLE_JIT
     if (!jit_host_supported()) {
       std::println(stderr, "JIT is not available on this host");
       return false;
@@ -570,8 +570,8 @@ static bool run_game(Options const& options, RunResult* out) {
 
   bool sideload_pending = exe_data.len > 0 && bios_data.len > 0;
   if (exe_data.len > 0 && !sideload_pending) {
-    PsxExe exe{};
-    if (!psx_exe_load(machine, exe_data, &exe)) {
+    SlopExe exe{};
+    if (!slop_exe_load(machine, exe_data, &exe)) {
       std::println(stderr, "invalid PS-EXE: {}", options.rom);
       return false;
     }
@@ -602,8 +602,8 @@ static bool run_game(Options const& options, RunResult* out) {
 
     if (machine_watch_contains(machine, machine->cpu.pc)) {
       if (at_hook && sideload_pending) {
-        PsxExe exe{};
-        if (!psx_exe_load(machine, exe_data, &exe)) {
+        SlopExe exe{};
+        if (!slop_exe_load(machine, exe_data, &exe)) {
           std::println(stderr, "invalid PS-EXE: {}", options.rom);
           return false;
         }
@@ -651,7 +651,7 @@ static bool run_game(Options const& options, RunResult* out) {
   out->seconds = (f64)(end_ns - start_ns) / 1'000'000'000.0;
   out->compiles = 0;
   out->patches = 0;
-#if PSX_ENABLE_JIT
+#if SLOP_ENABLE_JIT
   if (machine->cache.jit != nullptr) {
     out->compiles = jit_compile_count(machine->cache.jit);
     out->patches = jit_patch_count(machine->cache.jit);
@@ -1148,8 +1148,8 @@ static f64 rate(RunResult const& result) {
 int main(int argc, char** argv) {
   // The report below stays plain println (scripts parse it); the log only
   // carries core diagnostics such as the CD-ROM trace.
-  psx::log::init(psx::log::Level::Info);
-  DEFER({ psx::log::shutdown(); });
+  slop::log::init(slop::log::Level::Info);
+  DEFER({ slop::log::shutdown(); });
 
   Options options;
   if (!parse_options(argc, argv, &options)) {

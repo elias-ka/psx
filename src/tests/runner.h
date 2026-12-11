@@ -2,7 +2,7 @@
 
 #include "base.h"
 
-// Shared command-line and manifest helpers for the v2 runners.
+// Shared command-line and manifest helpers for the runners.
 
 inline constexpr iz RUNNER_MAX_NAMES = 32;
 

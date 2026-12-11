@@ -13,7 +13,7 @@
 // The level check happens before formatting, so a filtered record costs one
 // table lookup and formats nothing.
 
-namespace psx {
+namespace slop {
 namespace log {
 
 enum class Level : u8 {
@@ -91,13 +91,13 @@ void write(Channel channel, Level level, SourceLoc loc,
 }
 
 } // namespace log
-} // namespace psx
+} // namespace slop
 
 // `channel` is the bare enumerator name: LOG_ERROR(Cpu, "...") writes to
-// psx::log::Channel::Cpu.
+// slop::log::Channel::Cpu.
 #define LOG_GENERIC(level, channel, ...)                                       \
-  ::psx::log::write(::psx::log::Channel::channel, ::psx::log::Level::level,    \
-                    ::psx::log::SourceLoc{__FILE__, __LINE__, __func__},       \
+  ::slop::log::write(::slop::log::Channel::channel, ::slop::log::Level::level,    \
+                    ::slop::log::SourceLoc{__FILE__, __LINE__, __func__},       \
                     __VA_ARGS__)
 #define LOG_TRACE(channel, ...) LOG_GENERIC(Trace, channel, __VA_ARGS__)
 #define LOG_DEBUG(channel, ...) LOG_GENERIC(Debug, channel, __VA_ARGS__)

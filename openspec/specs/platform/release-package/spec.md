@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines what a psx release archive is: the files a user receives, what they can
+Defines what a slopstation release archive is: the files a user receives, what they can
 run after unpacking it without installing anything, and the notices that must
 travel with the binaries.
 
@@ -19,21 +19,21 @@ emulator, and the bundled `fonts/` directory the shell looks for.
 #### Scenario: The Windows archive starts on a clean machine
 
 - **WHEN** the Windows archive is unpacked on a 64-bit Windows machine that has no Visual C++ redistributable installed
-- **THEN** `psx.exe` starts and opens the launcher window
+- **THEN** `slopstation.exe` starts and opens the launcher window
 
 #### Scenario: The Linux archive starts after unpacking
 
 - **WHEN** the Linux archive is unpacked on a 64-bit Linux desktop
-- **THEN** `./psx` opens the launcher window
+- **THEN** `./slopstation` opens the launcher window
 
 #### Scenario: The Linux archive runs under Wayland
 
-- **WHEN** the unpacked `psx` is started in a Wayland session with `SDL_VIDEO_DRIVER=wayland`
+- **WHEN** the unpacked `slopstation` is started in a Wayland session with `SDL_VIDEO_DRIVER=wayland`
 - **THEN** the window opens through the Wayland backend instead of requiring an X11 server
 
 #### Scenario: The headless emulator starts from the same directory
 
-- **WHEN** the unpacked `psx_cli` is given `--help`
+- **WHEN** the unpacked `slopstation_cli` is given `--help`
 - **THEN** it prints usage and exits zero without needing a display
 
 #### Scenario: The bundled fonts are present
@@ -44,12 +44,12 @@ emulator, and the bundled `fonts/` directory the shell looks for.
 #### Scenario: The user's settings file is not shipped
 
 - **WHEN** the archive is unpacked
-- **THEN** it contains no `psx.ini`, log, or memory-card file from the build machine
+- **THEN** it contains no `slopstation.ini`, log, or memory-card file from the build machine
 
 ### Requirement: The archive documents the BIOS requirement
 
 The archive SHALL include a README that states a PlayStation BIOS image is not
-distributed with psx, names the expected image size, and explains how to supply
+distributed with slopstation, names the expected image size, and explains how to supply
 it before booting a disc.
 
 #### Scenario: A new user reads how to start
@@ -84,18 +84,18 @@ from the third-party notices.
 
 ### Requirement: Release archives are named for their version and platform
 
-A release archive SHALL be named `psx-<version>-<platform>-<arch>` with the
+A release archive SHALL be named `slopstation-<version>-<platform>-<arch>` with the
 platform's usual compression suffix, and the binaries it contains SHALL report
 the same version.
 
 #### Scenario: Tag name becomes the archive version
 
 - **WHEN** the release workflow runs for tag `v0.1.0`
-- **THEN** the Windows artifact is `psx-0.1.0-windows-x64.zip` and the Linux artifact is `psx-0.1.0-linux-x64.tar.gz`
+- **THEN** the Windows artifact is `slopstation-0.1.0-windows-x64.zip` and the Linux artifact is `slopstation-0.1.0-linux-x64.tar.gz`
 
 #### Scenario: The packaged binary reports the archive version
 
-- **WHEN** `psx --version` runs from an unpacked `psx-0.1.0` archive
+- **WHEN** `slopstation --version` runs from an unpacked `slopstation-0.1.0` archive
 - **THEN** it prints `0.1.0`
 
 ### Requirement: The archive contains only release files
@@ -108,7 +108,7 @@ artifacts from earlier build configurations.
 #### Scenario: Developer tools are absent
 
 - **WHEN** the archive contents are listed
-- **THEN** no test runner, `psx_bench`, or `psx_dbg` binary is present
+- **THEN** no test runner, `slopstation_bench`, or `slopstation_dbg` binary is present
 
 #### Scenario: Stale build outputs are absent
 

@@ -4,7 +4,7 @@
 #include "spu.h"
 
 // Host window and presenter. SDL is confined to frontend_sdl.cpp; this header
-// includes only core headers so no psx_base source can depend on the platform
+// includes only core headers so no slopstation_base source can depend on the platform
 // layer.
 struct Frontend;
 struct Gpu;
@@ -25,7 +25,7 @@ struct FrontendWindowPlacement {
 // geometry and `scale_requested` is false it is reused (validated against the
 // connected displays); otherwise the window opens at `scale` whole multiples
 // of the base image (0 = the largest multiple that fits, reduced to fit).
-// `title` is the game title shown after the `psx | ` prefix (or no suffix
+// `title` is the game title shown after the `SlopStation | ` prefix (or no suffix
 // when empty). When `sink` is supplied it is filled in with a 44.1 kHz stereo
 // audio destination once the window exists. Everything the frontend owns is
 // allocated from `arena`, which must outlive the frontend value.
@@ -89,7 +89,7 @@ u16 frontend_pad_state(Frontend* frontend);
 // next call; the frontend only reads it, from the worker thread.
 void frontend_set_gpu(Frontend* frontend, Gpu const* gpu);
 
-// Sets the window title to `psx` or `psx | <title>`.
+// Sets the window title to `SlopStation` or `SlopStation | <title>`.
 void frontend_set_title(Frontend* frontend, Str title);
 
 // Stops or resumes the audio device without closing it. Pausing keeps the

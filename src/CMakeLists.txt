@@ -5,27 +5,27 @@ if(MSVC)
 endif()
 
 if(WIN32)
-    set(PSX_PLATFORM_SOURCE "core/win32_base.cpp")
+    set(SLOPSTATION_PLATFORM_SOURCE "core/win32_base.cpp")
 elseif(UNIX)
-    set(PSX_PLATFORM_SOURCE "core/posix_base.cpp")
+    set(SLOPSTATION_PLATFORM_SOURCE "core/posix_base.cpp")
 else()
-    message(FATAL_ERROR "psx: unsupported platform")
+    message(FATAL_ERROR "slopstation: unsupported platform")
 endif()
 
 # The emulator is deliberately C-style; C-style casts are part of the convention.
-set(PSX_WARNINGS_CXX ${PSX_WARNINGS_CXX})
-list(REMOVE_ITEM PSX_WARNINGS_CXX -Wold-style-cast)
+set(SLOPSTATION_WARNINGS_CXX ${SLOPSTATION_WARNINGS_CXX})
+list(REMOVE_ITEM SLOPSTATION_WARNINGS_CXX -Wold-style-cast)
 
-function(psx_set_compile_options target)
+function(slopstation_set_compile_options target)
     # Release optimization is a target property, not a preset or cache one, so
     # an emptied CMAKE_*_FLAGS_RELEASE cannot silently build /Od. Each compiler
     # gets its speed level and nothing architecture- or OS-specific: no
-    # -march/-mtune, /arch, or fast-math. Paired psx_bench runs (BENCHMARK.md,
+    # -march/-mtune, /arch, or fast-math. Paired slopstation_bench runs (BENCHMARK.md,
     # "Compiler flag exploration") kept -O2: MSVC /Ox /Ob3 did not reproducibly
     # beat it on the scheduled/JIT/raster paths, /fp:fast and -ffast-math have
     # no hot float code to speed up, and Clang -O3 was several times slower.
     target_compile_options(${target} PRIVATE
-        $<$<COMPILE_LANGUAGE:CXX>:${PSX_WARNINGS_CXX}>
+        $<$<COMPILE_LANGUAGE:CXX>:${SLOPSTATION_WARNINGS_CXX}>
         $<$<CXX_COMPILER_ID:MSVC>:/EHs-c->
         $<$<CXX_COMPILER_ID:MSVC>:/GR->
         $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-exceptions>
@@ -43,7 +43,7 @@ function(psx_set_compile_options target)
 endfunction()
 
 # Foundation and emulated hardware. No SDL3, no window, no debug endpoint.
-add_library(psx_core STATIC
+add_library(slopstation_core STATIC
     "core/base.h"
     "core/base.cpp"
     "core/guest_window.h"
@@ -54,7 +54,7 @@ add_library(psx_core STATIC
     "core/parse.h"
     "core/pch.h"
     "core/str_format.h"
-    ${PSX_PLATFORM_SOURCE}
+    ${SLOPSTATION_PLATFORM_SOURCE}
     "emulator/block_cache.h"
     "emulator/block_cache.cpp"
     "emulator/bus.h"
@@ -105,43 +105,43 @@ add_library(psx_core STATIC
     "emulator/tty.cpp"
 )
 
-target_compile_features(psx_core PUBLIC cxx_std_23)
-target_link_libraries(psx_core PUBLIC spdlog::spdlog)
-if(PSX_BUILD_FASTMEM)
-    target_compile_definitions(psx_core PUBLIC PSX_ENABLE_FASTMEM=1)
+target_compile_features(slopstation_core PUBLIC cxx_std_23)
+target_link_libraries(slopstation_core PUBLIC spdlog::spdlog)
+if(SLOPSTATION_BUILD_FASTMEM)
+    target_compile_definitions(slopstation_core PUBLIC SLOP_ENABLE_FASTMEM=1)
 else()
-    target_compile_definitions(psx_core PUBLIC PSX_ENABLE_FASTMEM=0)
+    target_compile_definitions(slopstation_core PUBLIC SLOP_ENABLE_FASTMEM=0)
 endif()
-target_include_directories(psx_core PUBLIC
+target_include_directories(slopstation_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/core"
     "${CMAKE_CURRENT_SOURCE_DIR}/emulator"
 )
 if(MSVC)
-    target_compile_definitions(psx_core PUBLIC _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(slopstation_core PUBLIC _CRT_SECURE_NO_WARNINGS)
 endif()
 if(WIN32)
-    target_link_libraries(psx_core PUBLIC ws2_32)
+    target_link_libraries(slopstation_core PUBLIC ws2_32)
 endif()
-psx_set_compile_options(psx_core)
+slopstation_set_compile_options(slopstation_core)
 
 # Standard-library precompiled header. pch.h is intentionally free of project
 # and platform headers so editing a device header does not rebuild every TU.
-target_precompile_headers(psx_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core/pch.h")
+target_precompile_headers(slopstation_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core/pch.h")
 
-# Optional host-code backend. Kept separate so psx_core and the unit tests do
+# Optional host-code backend. Kept separate so slopstation_core and the unit tests do
 # not include asmjit headers or inherit its build flags.
-if(PSX_BUILD_JIT)
-    add_library(psx_jit STATIC
+if(SLOPSTATION_BUILD_JIT)
+    add_library(slopstation_jit STATIC
         "emulator/jit.h"
         "emulator/jit_x64.cpp"
     )
-    target_link_libraries(psx_jit PUBLIC psx_core asmjit::asmjit)
-    psx_set_compile_options(psx_jit)
+    target_link_libraries(slopstation_jit PUBLIC slopstation_core asmjit::asmjit)
+    slopstation_set_compile_options(slopstation_jit)
 endif()
 
 # Host layer: shared options and session, debug server and state, agent
 # protocol. No window; the frontends own SDL.
-add_library(psx_host STATIC
+add_library(slopstation_host STATIC
     "platform/agent_protocol.h"
     "platform/agent_protocol.cpp"
     "platform/debug_server.h"
@@ -162,250 +162,250 @@ add_library(psx_host STATIC
     "platform/rsp.cpp"
     "platform/stb_image_write_impl.cpp"
 )
-target_include_directories(psx_host PUBLIC
+target_include_directories(slopstation_host PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/platform"
     "${CMAKE_BINARY_DIR}/generated"
 )
-target_include_directories(psx_host PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
-target_link_libraries(psx_host PUBLIC psx_core)
-psx_set_compile_options(psx_host)
-if(PSX_BUILD_JIT)
-    target_link_libraries(psx_host PUBLIC psx_jit)
-    target_compile_definitions(psx_host PUBLIC PSX_ENABLE_JIT=1)
+target_include_directories(slopstation_host PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
+target_link_libraries(slopstation_host PUBLIC slopstation_core)
+slopstation_set_compile_options(slopstation_host)
+if(SLOPSTATION_BUILD_JIT)
+    target_link_libraries(slopstation_host PUBLIC slopstation_jit)
+    target_compile_definitions(slopstation_host PUBLIC SLOP_ENABLE_JIT=1)
 endif()
 
 # Manifest parsing and the PS-EXE test boot loop used by the ROM runners.
-add_library(psx_testing STATIC
+add_library(slopstation_testing STATIC
     "tests/runner.h"
     "tests/runner.cpp"
     "tests/test_harness.h"
     "tests/test_harness.cpp"
 )
-target_include_directories(psx_testing PUBLIC
+target_include_directories(slopstation_testing PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/tests"
 )
-target_link_libraries(psx_testing PUBLIC psx_core)
-psx_set_compile_options(psx_testing)
+target_link_libraries(slopstation_testing PUBLIC slopstation_core)
+slopstation_set_compile_options(slopstation_testing)
 
 # Developer check, not part of the default build: regenerate the debug state
 # schema into a temporary file and compare it with the committed output.
-find_program(PSX_DEBUG_PYTHON NAMES python python3)
-find_program(PSX_DEBUG_CLANGXX NAMES clang++)
-if(PSX_DEBUG_PYTHON AND PSX_DEBUG_CLANGXX)
-    add_custom_target(psx_debug_state_check
-        COMMAND "${PSX_DEBUG_PYTHON}" "${CMAKE_SOURCE_DIR}/tools/gen_debug_state.py"
-                --check --clang "${PSX_DEBUG_CLANGXX}"
+find_program(SLOPSTATION_DEBUG_PYTHON NAMES python python3)
+find_program(SLOPSTATION_DEBUG_CLANGXX NAMES clang++)
+if(SLOPSTATION_DEBUG_PYTHON AND SLOPSTATION_DEBUG_CLANGXX)
+    add_custom_target(slopstation_debug_state_check
+        COMMAND "${SLOPSTATION_DEBUG_PYTHON}" "${CMAKE_SOURCE_DIR}/tools/gen_debug_state.py"
+                --check --clang "${SLOPSTATION_DEBUG_CLANGXX}"
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         COMMENT "Checking generated debug state schema"
     )
 endif()
 
-add_executable(psx_cli
+add_executable(slopstation_cli
     "cli/main.cpp"
 )
-target_link_libraries(psx_cli PRIVATE psx_host)
-psx_set_compile_options(psx_cli)
+target_link_libraries(slopstation_cli PRIVATE slopstation_host)
+slopstation_set_compile_options(slopstation_cli)
 
-if(PSX_BUILD_SDL)
-    add_executable(psx
+if(SLOPSTATION_BUILD_SDL)
+    add_executable(slopstation
         "app/main.cpp"
         "app/frontend_sdl.h"
         "app/frontend_sdl.cpp"
         "app/ui.h"
         "app/ui.cpp"
     )
-    target_link_libraries(psx PRIVATE psx_host SDL3::SDL3 imgui)
-    psx_set_compile_options(psx)
+    target_link_libraries(slopstation PRIVATE slopstation_host SDL3::SDL3 imgui)
+    slopstation_set_compile_options(slopstation)
 
     # The shell font travels with the binary so the interface looks the same on
     # every machine. See externals/fonts/OFL.txt.
-    add_custom_command(TARGET psx POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:psx>/fonts"
+    add_custom_command(TARGET slopstation POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:slopstation>/fonts"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_SOURCE_DIR}/externals/fonts/Inter-Regular.ttf"
-                "$<TARGET_FILE_DIR:psx>/fonts/Inter-Regular.ttf"
+                "$<TARGET_FILE_DIR:slopstation>/fonts/Inter-Regular.ttf"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_SOURCE_DIR}/externals/fonts/Inter-SemiBold.ttf"
-                "$<TARGET_FILE_DIR:psx>/fonts/Inter-SemiBold.ttf"
+                "$<TARGET_FILE_DIR:slopstation>/fonts/Inter-SemiBold.ttf"
         COMMENT "Copying the shell fonts"
     )
 endif()
 
-add_executable(psx_dbg
+add_executable(slopstation_dbg
     "tools/debug_client.cpp"
 )
-target_link_libraries(psx_dbg PRIVATE psx_host)
-psx_set_compile_options(psx_dbg)
+target_link_libraries(slopstation_dbg PRIVATE slopstation_host)
+slopstation_set_compile_options(slopstation_dbg)
 
 if(BUILD_TESTING)
-    add_executable(psx_test
+    add_executable(slopstation_test
         "tests/test_base.cpp"
     )
 
-    target_link_libraries(psx_test PRIVATE psx_host psx_testing)
-    psx_set_compile_options(psx_test)
+    target_link_libraries(slopstation_test PRIVATE slopstation_host slopstation_testing)
+    slopstation_set_compile_options(slopstation_test)
 
-    add_test(NAME psx_base COMMAND psx_test)
-    add_test(NAME psx_cli_budget_trailing COMMAND psx_test_cpu --budget 1000x)
-    add_test(NAME psx_cli_budget_negative COMMAND psx_test_cpu --budget -1)
-    add_test(NAME psx_cli_manifest_missing COMMAND psx_test_cpu --manifest)
-    add_test(NAME psx_cli_unknown COMMAND psx_test_cpu --bogus)
-    add_test(NAME psx_cli_help COMMAND psx_cli --help)
-    add_test(NAME psx_cli_version COMMAND psx_cli --version)
-    add_test(NAME psx_cli_rejects_window_option COMMAND psx_cli --scale 2)
-    add_test(NAME psx_cli_rejects_vsync COMMAND psx_cli --no-vsync)
-    if(PSX_BUILD_SDL)
-        add_test(NAME psx_app_scale_range COMMAND psx --scale 9)
-        add_test(NAME psx_app_help COMMAND psx --help)
-        add_test(NAME psx_app_version COMMAND psx --version)
-        add_test(NAME psx_app_vsync_flag COMMAND psx --no-vsync --version)
-        set_tests_properties(psx_app_scale_range PROPERTIES WILL_FAIL TRUE)
+    add_test(NAME slopstation_base COMMAND slopstation_test)
+    add_test(NAME slopstation_cli_budget_trailing COMMAND slopstation_test_cpu --budget 1000x)
+    add_test(NAME slopstation_cli_budget_negative COMMAND slopstation_test_cpu --budget -1)
+    add_test(NAME slopstation_cli_manifest_missing COMMAND slopstation_test_cpu --manifest)
+    add_test(NAME slopstation_cli_unknown COMMAND slopstation_test_cpu --bogus)
+    add_test(NAME slopstation_cli_help COMMAND slopstation_cli --help)
+    add_test(NAME slopstation_cli_version COMMAND slopstation_cli --version)
+    add_test(NAME slopstation_cli_rejects_window_option COMMAND slopstation_cli --scale 2)
+    add_test(NAME slopstation_cli_rejects_vsync COMMAND slopstation_cli --no-vsync)
+    if(SLOPSTATION_BUILD_SDL)
+        add_test(NAME slopstation_app_scale_range COMMAND slopstation --scale 9)
+        add_test(NAME slopstation_app_help COMMAND slopstation --help)
+        add_test(NAME slopstation_app_version COMMAND slopstation --version)
+        add_test(NAME slopstation_app_vsync_flag COMMAND slopstation --no-vsync --version)
+        set_tests_properties(slopstation_app_scale_range PROPERTIES WILL_FAIL TRUE)
     endif()
-    set_tests_properties(psx_cli_budget_trailing psx_cli_budget_negative
-                         psx_cli_manifest_missing psx_cli_unknown
-                         psx_cli_rejects_window_option psx_cli_rejects_vsync
+    set_tests_properties(slopstation_cli_budget_trailing slopstation_cli_budget_negative
+                         slopstation_cli_manifest_missing slopstation_cli_unknown
+                         slopstation_cli_rejects_window_option slopstation_cli_rejects_vsync
                          PROPERTIES WILL_FAIL TRUE)
 endif()
 
-add_executable(psx_test_cpu
+add_executable(slopstation_test_cpu
     "tests/cpu_test_runner.cpp"
 )
 
-target_link_libraries(psx_test_cpu PRIVATE psx_testing)
-psx_set_compile_options(psx_test_cpu)
-if(PSX_BUILD_JIT)
-    target_link_libraries(psx_test_cpu PRIVATE psx_jit)
-    target_compile_definitions(psx_test_cpu PRIVATE PSX_ENABLE_JIT=1)
+target_link_libraries(slopstation_test_cpu PRIVATE slopstation_testing)
+slopstation_set_compile_options(slopstation_test_cpu)
+if(SLOPSTATION_BUILD_JIT)
+    target_link_libraries(slopstation_test_cpu PRIVATE slopstation_jit)
+    target_compile_definitions(slopstation_test_cpu PRIVATE SLOP_ENABLE_JIT=1)
 endif()
 
-add_executable(psx_test_peterlemon
+add_executable(slopstation_test_peterlemon
     "tests/peterlemon_runner.cpp"
 )
 
-target_link_libraries(psx_test_peterlemon PRIVATE psx_testing)
-psx_set_compile_options(psx_test_peterlemon)
-if(PSX_BUILD_JIT)
-    target_link_libraries(psx_test_peterlemon PRIVATE psx_jit)
-    target_compile_definitions(psx_test_peterlemon PRIVATE PSX_ENABLE_JIT=1)
+target_link_libraries(slopstation_test_peterlemon PRIVATE slopstation_testing)
+slopstation_set_compile_options(slopstation_test_peterlemon)
+if(SLOPSTATION_BUILD_JIT)
+    target_link_libraries(slopstation_test_peterlemon PRIVATE slopstation_jit)
+    target_compile_definitions(slopstation_test_peterlemon PRIVATE SLOP_ENABLE_JIT=1)
 endif()
 
-add_executable(psx_bench
+add_executable(slopstation_bench
     "tools/benchmark.cpp"
 )
 
-target_link_libraries(psx_bench PRIVATE psx_core)
-psx_set_compile_options(psx_bench)
-if(PSX_BUILD_JIT)
-    target_link_libraries(psx_bench PRIVATE psx_jit)
-    target_compile_definitions(psx_bench PRIVATE PSX_ENABLE_JIT=1)
+target_link_libraries(slopstation_bench PRIVATE slopstation_core)
+slopstation_set_compile_options(slopstation_bench)
+if(SLOPSTATION_BUILD_JIT)
+    target_link_libraries(slopstation_bench PRIVATE slopstation_jit)
+    target_compile_definitions(slopstation_bench PRIVATE SLOP_ENABLE_JIT=1)
 endif()
 
-add_executable(psx_test_gpu
+add_executable(slopstation_test_gpu
     "tests/gpu_test_runner.cpp"
     "platform/stb_image_write_impl.cpp"
 )
 
-target_link_libraries(psx_test_gpu PRIVATE psx_testing)
-target_include_directories(psx_test_gpu SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
-psx_set_compile_options(psx_test_gpu)
-if(PSX_BUILD_JIT)
-    target_link_libraries(psx_test_gpu PRIVATE psx_jit)
-    target_compile_definitions(psx_test_gpu PRIVATE PSX_ENABLE_JIT=1)
+target_link_libraries(slopstation_test_gpu PRIVATE slopstation_testing)
+target_include_directories(slopstation_test_gpu SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/externals/stb")
+slopstation_set_compile_options(slopstation_test_gpu)
+if(SLOPSTATION_BUILD_JIT)
+    target_link_libraries(slopstation_test_gpu PRIVATE slopstation_jit)
+    target_compile_definitions(slopstation_test_gpu PRIVATE SLOP_ENABLE_JIT=1)
 endif()
 
-add_executable(psx_test_spu
+add_executable(slopstation_test_spu
     "tests/spu_test_runner.cpp"
 )
 
-target_link_libraries(psx_test_spu PRIVATE psx_testing)
-psx_set_compile_options(psx_test_spu)
-if(PSX_BUILD_JIT)
-    target_link_libraries(psx_test_spu PRIVATE psx_jit)
-    target_compile_definitions(psx_test_spu PRIVATE PSX_ENABLE_JIT=1)
+target_link_libraries(slopstation_test_spu PRIVATE slopstation_testing)
+slopstation_set_compile_options(slopstation_test_spu)
+if(SLOPSTATION_BUILD_JIT)
+    target_link_libraries(slopstation_test_spu PRIVATE slopstation_jit)
+    target_compile_definitions(slopstation_test_spu PRIVATE SLOP_ENABLE_JIT=1)
 endif()
 
 if(BUILD_TESTING)
-    add_test(NAME psx_test_cpu_help COMMAND psx_test_cpu --help)
+    add_test(NAME slopstation_test_cpu_help COMMAND slopstation_test_cpu --help)
     if(EXISTS "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN" AND
        EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/bin/cpu/cop.exe" AND
        EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/JaCzekanski-ps1-tests/gte/test-all/test-all.exe")
-        add_test(NAME psx_jaczekanski_cpu COMMAND psx_test_cpu
+        add_test(NAME slopstation_jaczekanski_cpu COMMAND slopstation_test_cpu
             --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/cpu_tests.txt")
     endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/peterlemon_cpu_tests.txt")
-        add_test(NAME psx_peterlemon_cpu COMMAND psx_test_peterlemon
+        add_test(NAME slopstation_peterlemon_cpu COMMAND slopstation_test_peterlemon
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/peterlemon_cpu_tests.txt")
     endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/gpu_tests.txt")
-        add_test(NAME psx_gpu COMMAND psx_test_gpu
+        add_test(NAME slopstation_gpu COMMAND slopstation_test_gpu
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/gpu_tests.txt")
     endif()
     # BIOS-dependent conformance ROMs boot the kernel before the PS-EXE starts.
     if(EXISTS "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN" AND
        EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/amidog/psxtest_cpu/psxtest_cpu.exe" AND
        EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/amidog_cpu_tests.txt")
-        add_test(NAME psx_amidog_cpu COMMAND psx_test_cpu
+        add_test(NAME slopstation_amidog_cpu COMMAND slopstation_test_cpu
             --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/amidog_cpu_tests.txt"
             --budget 200000000)
     endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN" AND
        EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/spu_tests.txt")
-        add_test(NAME psx_spu_registers COMMAND psx_test_cpu
+        add_test(NAME slopstation_spu_registers COMMAND slopstation_test_cpu
             --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/spu_tests.txt"
             --budget 200000000)
     endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN" AND
        EXISTS "${CMAKE_SOURCE_DIR}/roms/tests/spu_audio_tests.txt")
-        add_test(NAME psx_spu_audio COMMAND psx_test_spu
+        add_test(NAME slopstation_spu_audio COMMAND slopstation_test_spu
             --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/spu_audio_tests.txt"
             --budget 400000000)
-        add_test(NAME psx_spu_host_clock COMMAND psx_test_spu
+        add_test(NAME slopstation_spu_host_clock COMMAND slopstation_test_spu
             --bios "${CMAKE_SOURCE_DIR}/roms/SCPH1001.BIN"
             --manifest "${CMAKE_SOURCE_DIR}/roms/tests/spu_audio_tests.txt"
             --budget 400000000
             --host-clock)
     endif()
-    add_test(NAME psx_test_spu_help COMMAND psx_test_spu --help)
+    add_test(NAME slopstation_test_spu_help COMMAND slopstation_test_spu --help)
 endif()
 
-# Every target shares psx_set_compile_options, so the psx_core PCH artifact is
+# Every target shares slopstation_set_compile_options, so the slopstation_core PCH artifact is
 # reusable. If a future target adds a definition, give it its own PCH instead
 # of reusing this one.
-foreach(psx_target
-        psx_host
-        psx_testing
-        psx_cli
-        psx
-        psx_dbg
-        psx_test
-        psx_test_cpu
-        psx_test_peterlemon
-        psx_bench
-        psx_test_gpu
-        psx_test_spu)
-    if(TARGET ${psx_target})
-        target_precompile_headers(${psx_target} REUSE_FROM psx_core)
+foreach(slopstation_target
+        slopstation_host
+        slopstation_testing
+        slopstation_cli
+        slopstation
+        slopstation_dbg
+        slopstation_test
+        slopstation_test_cpu
+        slopstation_test_peterlemon
+        slopstation_bench
+        slopstation_test_gpu
+        slopstation_test_spu)
+    if(TARGET ${slopstation_target})
+        target_precompile_headers(${slopstation_target} REUSE_FROM slopstation_core)
     endif()
 endforeach()
 
 # Release packaging. Everything the portable archive contains is installed
 # under one component; test runners, the benchmark, the debug client, and
 # third-party install rules are deliberately outside it, so `cmake --install
-# --component psx-release` produces exactly the release file set.
-install(TARGETS psx_cli RUNTIME DESTINATION . COMPONENT psx-release)
-if(PSX_BUILD_SDL)
-    install(TARGETS psx RUNTIME DESTINATION . COMPONENT psx-release)
+# --component slopstation-release` produces exactly the release file set.
+install(TARGETS slopstation_cli RUNTIME DESTINATION . COMPONENT slopstation-release)
+if(SLOPSTATION_BUILD_SDL)
+    install(TARGETS slopstation RUNTIME DESTINATION . COMPONENT slopstation-release)
 endif()
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/externals/fonts/"
-        DESTINATION fonts COMPONENT psx-release
+        DESTINATION fonts COMPONENT slopstation-release
         FILES_MATCHING PATTERN "*.ttf")
 install(FILES "${CMAKE_SOURCE_DIR}/README.md"
-        DESTINATION . COMPONENT psx-release)
+        DESTINATION . COMPONENT slopstation-release)
 install(FILES "${CMAKE_SOURCE_DIR}/UNLICENSE"
-        DESTINATION . COMPONENT psx-release)
+        DESTINATION . COMPONENT slopstation-release)
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/LICENSES/"
-        DESTINATION LICENSES COMPONENT psx-release)
+        DESTINATION LICENSES COMPONENT slopstation-release)

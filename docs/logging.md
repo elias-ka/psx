@@ -1,20 +1,20 @@
 # Logging
 
-Every target logs through `psx::log` from `src/core/log.h`. The header includes
+Every target logs through `slop::log` from `src/core/log.h`. The header includes
 no spdlog header; only `log.cpp` and `log_file_sink.*` see the library.
 
 ```cpp
 #include "log.h"
 
-psx::log::init(psx::log::Level::Info);
-DEFER({ psx::log::shutdown(); });
+slop::log::init(slop::log::Level::Info);
+DEFER({ slop::log::shutdown(); });
 
 LOG_INFO(Cdrom, "mounted disc: {}", path);
 LOG_DEBUG(Gpu, "draw {}", tag);
 ```
 
 The first macro argument is the bare channel enumerator; `LOG_GENERIC(level,
-channel, ...)` expands it to `psx::log::Channel::<channel>`.
+channel, ...)` expands it to `slop::log::Channel::<channel>`.
 
 Each record carries the level, the channel, the source file, line, and function,
 and the message:
@@ -32,9 +32,9 @@ order. `set_level` sets the default for every channel; `set_level(channel,
 level)` overrides one:
 
 ```cpp
-psx::log::set_level(psx::log::Level::Warning);
-psx::log::set_level(psx::log::Channel::Cdrom, psx::log::Level::Trace); // dig into CD-ROM
-psx::log::set_level(psx::log::Channel::Gpu, psx::log::Level::Off);     // silence the GPU
+slop::log::set_level(slop::log::Level::Warning);
+slop::log::set_level(slop::log::Channel::Cdrom, slop::log::Level::Trace); // dig into CD-ROM
+slop::log::set_level(slop::log::Channel::Gpu, slop::log::Level::Off);     // silence the GPU
 ```
 
 A record below the channel's level is dropped before its arguments are
@@ -56,5 +56,5 @@ file and flushes every record. `max_bytes` of 0 means unlimited; when a record
 would take the file past the cap, the file is emptied and keeps the newest
 records.
 
-The windowed application installs `psx.log` beside the executable, capped at
+The windowed application installs `slopstation.log` beside the executable, capped at
 1 MiB. The CLI logs to the console only.

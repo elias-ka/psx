@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Runs prebuilt, bare-metal GPU test PS-EXE programs against psx2, derives the image
+Runs prebuilt, bare-metal GPU test PS-EXE programs against SlopStation, derives the image
 that would appear on the emulated display, and reports pass or fail by comparing it
 with the test's reference PNG in exact-color or coverage mode.
 

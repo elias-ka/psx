@@ -32,7 +32,7 @@
 //     reliable.
 //   - An 8-bit write to an even address stores the byte in both halves. The
 //     documented behaviour (the low halfword of the source register) needs
-//     information the v2 bus interface does not carry.
+//     information the bus interface does not carry.
 //   - Key-on is serviced at the next sample tick instead of the documented
 //     two-sample grid, and the four silent samples after key-on are skipped.
 //   - The noise generator clocks at the documented average rate for a given

@@ -28,28 +28,28 @@ show the BIOS, disc, and executable it would boot.
 #### Scenario: Launcher window title
 
 - **WHEN** the application is in the launcher state
-- **THEN** the window title is `psx <version>`
+- **THEN** the window title is `SlopStation <version>`
 
 ### Requirement: The running window title carries the version
 
-While a game runs, the window title SHALL be `psx <version> | <game title>`,
+While a game runs, the window title SHALL be `SlopStation <version> | <game title>`,
 and the optional frame-rate readout SHALL follow the title instead of replacing
-it. Returning to the launcher SHALL restore the title `psx <version>`.
+it. Returning to the launcher SHALL restore the title `SlopStation <version>`.
 
 #### Scenario: A running game shows the version first
 
 - **WHEN** a disc boots
-- **THEN** the window title starts with `psx <version>` followed by the game title
+- **THEN** the window title starts with `SlopStation <version>` followed by the game title
 
 #### Scenario: The frame readout keeps the title intact
 
 - **WHEN** the frame-rate readout is enabled while a game runs
-- **THEN** the title still begins with `psx <version> | <game title>` and appends the frame and audio numbers
+- **THEN** the title still begins with `SlopStation <version> | <game title>` and appends the frame and audio numbers
 
 #### Scenario: Returning to the launcher drops the game title
 
 - **WHEN** the user returns to the launcher
-- **THEN** the window title is `psx <version>` again
+- **THEN** the window title is `SlopStation <version>` again
 
 ### Requirement: Booting requires a BIOS and a bootable source
 
@@ -122,7 +122,7 @@ like a selection, so the medium is still absent on the next run.
 
 ### Requirement: Settings persist beside the executable
 
-The application SHALL store its settings in `psx.ini` in the directory containing the executable, and a later run SHALL start with the stored paths, recent media, video, window geometry, audio, emulation, and memory-card settings.
+The application SHALL store its settings in `slopstation.ini` in the directory containing the executable, and a later run SHALL start with the stored paths, recent media, video, window geometry, audio, emulation, and memory-card settings.
 
 #### Scenario: A path survives a restart
 
@@ -136,7 +136,7 @@ The application SHALL store its settings in `psx.ini` in the directory containin
 
 #### Scenario: A damaged file keeps the run usable
 
-- **WHEN** `psx.ini` contains a key with an unparseable value
+- **WHEN** `slopstation.ini` contains a key with an unparseable value
 - **THEN** the default is used for that key, the run continues, and the problem is reported
 
 #### Scenario: A window geometry survives a restart
@@ -151,21 +151,21 @@ The application SHALL store its settings in `psx.ini` in the directory containin
 
 ### Requirement: Command-line options override the settings file
 
-Defaults SHALL be overridden by `psx.ini`, and `psx.ini` SHALL be overridden by explicit command-line options. An explicit `--scale` SHALL override saved window geometry for that run.
+Defaults SHALL be overridden by `slopstation.ini`, and `slopstation.ini` SHALL be overridden by explicit command-line options. An explicit `--scale` SHALL override saved window geometry for that run.
 
 #### Scenario: Scale from both sources
 
-- **WHEN** `psx.ini` sets a window scale of 3 and the application is given `--scale 2`
+- **WHEN** `slopstation.ini` sets a window scale of 3 and the application is given `--scale 2`
 - **THEN** the window uses scale 2
 
 #### Scenario: Settings file only
 
-- **WHEN** `psx.ini` sets a window scale of 3, has no saved window geometry, and no scale option is given
+- **WHEN** `slopstation.ini` sets a window scale of 3, has no saved window geometry, and no scale option is given
 - **THEN** the window opens at scale 3
 
 #### Scenario: Command-line scale overrides saved geometry
 
-- **WHEN** `psx.ini` holds saved window geometry and the application is given `--scale 2`
+- **WHEN** `slopstation.ini` holds saved window geometry and the application is given `--scale 2`
 - **THEN** the window opens at two times the base image instead of the saved size
 
 ### Requirement: Settings apply live or at the next boot
@@ -284,26 +284,26 @@ launcher instead of exiting or leaving the window without explanation.
 
 ### Requirement: The menu bar reflects the application state
 
-The window SHALL show the `PSX`, `Settings`, and `Help` menus in every state,
+The window SHALL show the `SlopStation`, `Settings`, and `Help` menus in every state,
 and each menu SHALL offer only the commands that apply to that state.
 
 #### Scenario: Launcher menus
 
 - **WHEN** no game is running
-- **THEN** the `PSX` menu offers media selection and Boot, and no pause or reset command
+- **THEN** the `SlopStation` menu offers media selection and Boot, and no pause or reset command
 
 #### Scenario: Running menus
 
 - **WHEN** a game is running
-- **THEN** the `PSX` menu offers Pause, Reset, media selection, and Return to Launcher
+- **THEN** the `SlopStation` menu offers Pause, Reset, media selection, and Return to Launcher
 
 ### Requirement: Only the windowed application reads the settings file
 
-The headless command-line emulator SHALL NOT read or write `psx.ini`, so
+The headless command-line emulator SHALL NOT read or write `slopstation.ini`, so
 headless runs stay identical to a run with no settings file present.
 
 #### Scenario: CLI ignores the file
 
-- **WHEN** `psx.ini` exists and the headless emulator is run
+- **WHEN** `slopstation.ini` exists and the headless emulator is run
 - **THEN** it uses only its command-line options and leaves the file untouched
 \r\n\r\n

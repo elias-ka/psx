@@ -2,7 +2,7 @@
 
 #include "base.h"
 
-// Optional execution-tier attribution for `psx_bench --stats`. The counters are
+// Optional execution-tier attribution for `slopstation_bench --stats`. The counters are
 // null on normal runs, so the hot path pays only a pointer test at a block or
 // raster boundary. Time is collected as raw counter ticks and converted once at
 // report time. `now_ticks` and `ticks_per_second` are supplied by the

@@ -18,7 +18,7 @@
       "name": "x64-windows",
       "inherits": "defaults",
       "displayName": "Windows x64 Release",
-      "description": "Release optimization flags live on the targets in src/CMakeLists.txt (psx_set_compile_options), not here or in the cache. A build tree whose cached compiler or linker paths point at a removed toolset must have CMakeCache.txt deleted instead.",
+      "description": "Release optimization flags live on the targets in src/CMakeLists.txt (slopstation_set_compile_options), not here or in the cache. A build tree whose cached compiler or linker paths point at a removed toolset must have CMakeCache.txt deleted instead.",
       "architecture": {
         "value": "x64",
         "strategy": "external"
@@ -54,7 +54,7 @@
     {
       "name": "targets",
       "hidden": true,
-      "targets": ["psx_cli", "psx", "psx_dbg", "psx_test", "psx_test_cpu", "psx_test_peterlemon", "psx_test_gpu", "psx_test_spu", "psx_bench"]
+      "targets": ["slopstation_cli", "slopstation", "slopstation_dbg", "slopstation_test", "slopstation_test_cpu", "slopstation_test_peterlemon", "slopstation_test_gpu", "slopstation_test_spu", "slopstation_bench"]
     },
     {
       "name": "x64-windows-rel",

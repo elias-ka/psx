@@ -1,8 +1,8 @@
-// Standard-library precompiled header for psx v2.
+// Standard-library precompiled header for SlopStation.
 //
 // Keep this file standard-library-only. Project headers, SDL, and platform
-// headers stay out so that editing them does not rebuild every v2 translation
-// unit. See openspec/changes/harden-v2-foundation/design.md.
+// headers stay out so that editing them does not rebuild every translation
+// unit.
 #pragma once
 
 #include <array>

@@ -1,4 +1,4 @@
-// Win32 implementation of the psx v2 OS layer.
+// Win32 implementation of the SlopStation OS layer.
 #include "base.h"
 #include "guest_window.h"
 

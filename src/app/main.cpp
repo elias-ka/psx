@@ -42,7 +42,7 @@ struct App {
   Frontend* frontend = nullptr;
   Ui* ui = nullptr;
   Options options{};
-  Options saved_options{}; // what psx.ini holds, without argv overrides
+  Options saved_options{}; // what slopstation.ini holds, without argv overrides
   int exit_code{};
 
   Launch launch{};
@@ -382,14 +382,14 @@ static void app_apply_live_settings(App* app) {
   frontend_stats_enable(app->frontend, app->options.stats);
 }
 
-// Copies the settings the menus can edit into the snapshot that psx.ini
+// Copies the settings the menus can edit into the snapshot that slopstation.ini
 // stores, so a one-off command-line flag is not written back as the new
 // default.
 static void app_sync_saved_options(App* app) {
   Options& to = app->saved_options;
   Options const& from = app->options;
   // `scale` is not synced: it only sizes a window on request and is not
-  // written to psx.ini any more. The geometry below is what persists.
+  // written to slopstation.ini any more. The geometry below is what persists.
   to.window_x = from.window_x;
   to.window_y = from.window_y;
   to.window_width = from.window_width;
@@ -556,17 +556,17 @@ int main(int argc, char** argv) {
   DEFER({ arena_destroy(arena); });
 
   // Diagnostics go to the console and, so a double-click launch leaves a
-  // record, to psx.log beside the binary. The file is capped at 1 MiB.
-  psx::log::init(psx::log::Level::Info);
-  DEFER({ psx::log::shutdown(); });
+  // record, to slopstation.log beside the binary. The file is capped at 1 MiB.
+  slop::log::init(slop::log::Level::Info);
+  DEFER({ slop::log::shutdown(); });
   Str log_directory;
   if (os_executable_dir(arena, &log_directory)) {
-    Str log_path = str_join(arena, log_directory, str_from_cstr("psx.log"));
-    (void)psx::log::add_file_sink(log_path, 1 << 20);
+    Str log_path = str_join(arena, log_directory, str_from_cstr("slopstation.log"));
+    (void)slop::log::add_file_sink(log_path, 1 << 20);
   }
-  LOG_INFO(Shell, "psx started");
+  LOG_INFO(Shell, "slopstation started");
 
-  // Settings are the base layer: defaults, then psx.ini, then argv. The
+  // Settings are the base layer: defaults, then slopstation.ini, then argv. The
   // parser only writes the options it sees, so explicit flags win.
   Options options{};
   Str warnings;
@@ -575,7 +575,7 @@ int main(int argc, char** argv) {
   settings_load(arena, settings_path, &options, &recent, &warnings);
   Options saved_options = options;
 
-  // Only the command line may start a game. Paths remembered in psx.ini fill
+  // Only the command line may start a game. Paths remembered in slopstation.ini fill
   // the launcher, but they never boot on their own.
   bool args_disc = false;
   bool args_exe = false;

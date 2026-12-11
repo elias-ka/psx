@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-namespace psx {
+namespace slop {
 namespace log {
 namespace {
 
@@ -162,4 +162,4 @@ void write(Channel channel, Level level, SourceLoc loc, Str message) {
 }
 
 } // namespace log
-} // namespace psx
+} // namespace slop

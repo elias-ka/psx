@@ -10,7 +10,7 @@
 #include "settings.h"
 #include "sideload.h"
 
-#if PSX_ENABLE_JIT
+#if SLOP_ENABLE_JIT
 #include "jit.h"
 #endif
 #include "log.h"
@@ -382,14 +382,14 @@ static void test_sideload_mirror_window() {
     }
 
     bus_set_ram_mirror_size(&machine->bus, BUS_RAM_MIRROR_MIN);
-    PsxExe exe = {};
-    check(!psx_exe_load(machine, {(char const*)image, image_size}, &exe),
+    SlopExe exe = {};
+    check(!slop_exe_load(machine, {(char const*)image, image_size}, &exe),
           "load past the mirror window is rejected");
     check(bus_read32(&machine->bus, 0x000F0000) == 0,
           "rejected load left RAM unchanged");
 
     bus_set_ram_mirror_size(&machine->bus, BUS_RAM_MIRROR_SIZE);
-    check(psx_exe_load(machine, {(char const*)image, image_size}, &exe),
+    check(slop_exe_load(machine, {(char const*)image, image_size}, &exe),
           "load inside the mirror window succeeds");
     check(bus_read32(&machine->bus, 0x000F0000) == 0xAAAAAAAA,
           "sideload copy landed");
@@ -399,7 +399,7 @@ static void test_sideload_mirror_window() {
 
 static void test_settings_vsync() {
   Arena* arena = arena_create(64 << 20);
-  Str path = "psx_test_vsync.ini";
+  Str path = "slopstation_test_vsync.ini";
 
   Options saved{};
   check(saved.vsync, "vsync defaults on");
@@ -1670,7 +1670,7 @@ static void test_block_opcode_differential() {
   arena_destroy(arena);
 }
 
-#if PSX_ENABLE_JIT
+#if SLOP_ENABLE_JIT
 static void check_jit_block(Machine* machine, CachedBlock* block, u32 pc,
                             char const* label) {
   CodeCache* cache = &machine->cache;
@@ -2936,11 +2936,11 @@ static bool make_sized_file(char const* path, u32 size) {
 }
 
 static void test_disc_cue() {
-  char const* one_path = "psx_cue_one.bin";
-  char const* a_path = "psx_cue_a.bin";
-  char const* b_path = "psx_cue_b.bin";
-  char const* cue_path = "psx_cue_test.cue";
-  char const* iso_path = "psx_cue_test.iso";
+  char const* one_path = "slopstation_cue_one.bin";
+  char const* a_path = "slopstation_cue_a.bin";
+  char const* b_path = "slopstation_cue_b.bin";
+  char const* cue_path = "slopstation_cue_test.cue";
+  char const* iso_path = "slopstation_cue_test.iso";
   check(make_sized_file(one_path, 80 * DISC_SECTOR_SIZE), "cue file one");
   check(make_sized_file(a_path, 50 * DISC_SECTOR_SIZE), "cue file a");
   check(make_sized_file(b_path, 200 * DISC_SECTOR_SIZE), "cue file b");
@@ -2999,13 +2999,13 @@ static void test_disc_cue() {
 
   // One file per track, the layout of common PAL per-track rips: each audio
   // file starts with a two-second INDEX 00 pregap.
-  char const* per_track_path = "psx_cue_per_track.cue";
+  char const* per_track_path = "slopstation_cue_per_track.cue";
   char per_track[4096];
   iz per_track_pos =
       std::snprintf(per_track, sizeof(per_track), "TITLE \"Per Track\"\n");
   for (u32 i = 0; i < 14; i++) {
     char name[64];
-    std::snprintf(name, sizeof(name), "psx_cue_track_%02u.bin", i + 1);
+    std::snprintf(name, sizeof(name), "slopstation_cue_track_%02u.bin", i + 1);
     u32 sectors = i == 0 ? 80 : 200 + i;
     check(make_sized_file(name, sectors * DISC_SECTOR_SIZE), "per-track file");
     if (i == 0) {
@@ -3060,11 +3060,11 @@ static void test_disc_cue() {
 
   // A declared PREGAP carries no bytes, so it is not part of the track before
   // it and the preceding track ends at its own last sector.
-  Str pregap = "FILE \"psx_cue_a.bin\" BINARY\n"
+  Str pregap = "FILE \"slopstation_cue_a.bin\" BINARY\n"
                "  TRACK 01 MODE2/2352\n"
                "    INDEX 01 00:00:00\n"
                "PREGAP 00:02:00\n"
-               "FILE \"psx_cue_b.bin\" BINARY\n"
+               "FILE \"slopstation_cue_b.bin\" BINARY\n"
                "  TRACK 02 AUDIO\n"
                "    INDEX 01 00:00:00\n";
   check(disc_parse_cue(&disc, pregap, Str{}, DiscRegion::America, &error),
@@ -3080,7 +3080,7 @@ static void test_disc_cue() {
   disc_unload(&disc);
 
   // A 2336-byte Mode 2 dump omits the sync bytes; the loader restores them.
-  char const* c2336_path = "psx_cue_2336.bin";
+  char const* c2336_path = "slopstation_cue_2336.bin";
   std::FILE* c2336 = std::fopen(c2336_path, "wb");
   check(c2336 != nullptr, "2336 fixture create");
   u8 c2336_sector[2336] = {};
@@ -3091,7 +3091,7 @@ static void test_disc_cue() {
           "2336 fixture write");
   }
   std::fclose(c2336);
-  Str c2336_cue = "FILE \"psx_cue_2336.bin\" BINARY\n  TRACK 01 MODE2/2336\n   "
+  Str c2336_cue = "FILE \"slopstation_cue_2336.bin\" BINARY\n  TRACK 01 MODE2/2336\n   "
                   " INDEX 01 00:00:00\n";
   check(disc_parse_cue(&disc, c2336_cue, Str{}, DiscRegion::America, &error),
         "2336 cue parses");
@@ -3103,7 +3103,7 @@ static void test_disc_cue() {
   std::remove(c2336_path);
 
   // Unsupported track modes are rejected.
-  Str bad = "FILE \"psx_cue_one.bin\" BINARY\n  TRACK 01 MODE1/1024\n    INDEX "
+  Str bad = "FILE \"slopstation_cue_one.bin\" BINARY\n  TRACK 01 MODE1/1024\n    INDEX "
             "01 00:00:00\n";
   check(!disc_parse_cue(&disc, bad, Str{}, DiscRegion::America, &error),
         "bad mode rejected");
@@ -3127,7 +3127,7 @@ static void test_disc_cue() {
   std::remove(per_track_path);
   for (u32 i = 0; i < 14; i++) {
     char name[64];
-    std::snprintf(name, sizeof(name), "psx_cue_track_%02u.bin", i + 1);
+    std::snprintf(name, sizeof(name), "slopstation_cue_track_%02u.bin", i + 1);
     std::remove(name);
   }
 }
@@ -5625,7 +5625,7 @@ static void test_spu_cd_audio() {
 
 static void test_file_map() {
   // Map a small temporary file read-only and release it.
-  char const* path = "psx_file_map_test.tmp";
+  char const* path = "slopstation_file_map_test.tmp";
   u8 const content[5] = {1, 2, 3, 4, 5};
   std::FILE* file = std::fopen(path, "wb");
   check(file != nullptr, "file_map temp create");
@@ -5641,7 +5641,7 @@ static void test_file_map() {
   file_unmap(&map);
   check(map.data == nullptr && map.size == 0, "file_unmap clears");
   check(std::remove(path) == 0, "file_map temp remove");
-  check(!file_map("psx_missing_file.tmp", &map), "file_map rejects missing");
+  check(!file_map("slopstation_missing_file.tmp", &map), "file_map rejects missing");
 }
 
 static void test_sio0_registers() {
@@ -5709,7 +5709,7 @@ static void test_sio0_registers() {
 static void test_memory_card_image() {
   char path[512];
   char const* temp = std::getenv("TEMP");
-  std::snprintf(path, sizeof(path), "%s/psx_card_image_test.mcd",
+  std::snprintf(path, sizeof(path), "%s/slopstation_card_image_test.mcd",
                 temp ? temp : ".");
   std::remove(path);
 
@@ -5899,7 +5899,7 @@ static void test_memory_card_protocol() {
 }
 
 static void test_trace_dev() {
-  char const* path = "psx_trace_dev_test.txt";
+  char const* path = "slopstation_trace_dev_test.txt";
   TraceDev trace{};
   check(trace_dev_open(&trace, path, 7), "trace opens");
 
@@ -6173,8 +6173,8 @@ static void test_debug_server_layout() {
         "target xml architecture");
   check(str_contains(xml_text, "org.gnu.gdb.mips.cpu"),
         "target xml cpu feature");
-  check(str_contains(xml_text, "psx.cop0"), "target xml cop0 feature");
-  check(str_contains(xml_text, "psx.gte"), "target xml gte feature");
+  check(str_contains(xml_text, "slopstation.cop0"), "target xml cop0 feature");
+  check(str_contains(xml_text, "slopstation.gte"), "target xml gte feature");
   check(str_contains(xml_text,
                      "reg name=\"pc\" bitsize=\"32\" type=\"code_ptr\" "
                      "regnum=\"34\" generic=\"pc\""),
@@ -6986,7 +6986,7 @@ static void test_debug_state() {
   arena_destroy(arena);
 }
 
-static char const* TEST_LOG_PATH = "psx_test_log.txt";
+static char const* TEST_LOG_PATH = "slopstation_test_log.txt";
 
 static Str read_test_log(Arena* arena) {
   Str data;
@@ -7003,24 +7003,24 @@ static void test_log() {
   std::remove(TEST_LOG_PATH);
 
   // Filtering, including a per-channel override.
-  psx::log::init(psx::log::Level::Info);
-  check(!psx::log::enabled(psx::log::Channel::Gpu, psx::log::Level::Debug),
+  slop::log::init(slop::log::Level::Info);
+  check(!slop::log::enabled(slop::log::Channel::Gpu, slop::log::Level::Debug),
         "debug filtered at info");
-  check(psx::log::enabled(psx::log::Channel::Gpu, psx::log::Level::Info),
+  check(slop::log::enabled(slop::log::Channel::Gpu, slop::log::Level::Info),
         "info passes at info");
-  psx::log::set_level(psx::log::Channel::Gpu, psx::log::Level::Off);
-  check(!psx::log::enabled(psx::log::Channel::Gpu, psx::log::Level::Critical),
+  slop::log::set_level(slop::log::Channel::Gpu, slop::log::Level::Off);
+  check(!slop::log::enabled(slop::log::Channel::Gpu, slop::log::Level::Critical),
         "off silences a channel");
-  psx::log::set_level(psx::log::Channel::Gpu, psx::log::Level::Info);
+  slop::log::set_level(slop::log::Channel::Gpu, slop::log::Level::Info);
 
-  check(psx::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 0),
+  check(slop::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 0),
         "file sink opens");
 
   u32 line = (u32)__LINE__ + 1;
   LOG_INFO(Gpu, "source check {}", 7);
   LOG_DEBUG(Gpu, "filtered debug");
   LOG_TRACE(Cpu, "filtered trace");
-  psx::log::shutdown();
+  slop::log::shutdown();
 
   Str text = read_test_log(arena);
   check(text.len > 0, "log file has content");
@@ -7034,41 +7034,41 @@ static void test_log() {
   check(str_contains(text, "gpu"), "channel recorded");
 
   // One channel raised above the default.
-  psx::log::init(psx::log::Level::Warning);
-  psx::log::set_level(psx::log::Channel::Cdrom, psx::log::Level::Trace);
-  check(psx::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 0),
+  slop::log::init(slop::log::Level::Warning);
+  slop::log::set_level(slop::log::Channel::Cdrom, slop::log::Level::Trace);
+  check(slop::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 0),
         "file sink reopens");
   LOG_TRACE(Cdrom, "cdrom raised");
   LOG_TRACE(Gpu, "gpu stays quiet");
-  psx::log::shutdown();
+  slop::log::shutdown();
   text = read_test_log(arena);
   check(str_contains(text, "cdrom raised"), "raised channel writes");
   check(!str_contains(text, "gpu stays quiet"), "other channels stay filtered");
 
   // Size cap: the file keeps the newest records and never holds the first.
   std::remove(TEST_LOG_PATH);
-  psx::log::init(psx::log::Level::Info);
-  check(psx::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 400),
+  slop::log::init(slop::log::Level::Info);
+  check(slop::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 400),
         "capped sink opens");
   for (u32 i = 0; i < 60; i++) {
     LOG_INFO(Core, "cap record id={:04}", i);
   }
-  psx::log::shutdown();
+  slop::log::shutdown();
   text = read_test_log(arena);
   check(text.len <= 500, "capped file stays near the cap");
   check(!str_contains(text, "id=0000"), "oldest record was dropped");
   check(str_contains(text, "id=0059"), "newest record survives");
 
   // An unusable path is reported, not fatal.
-  psx::log::init(psx::log::Level::Info);
-  check(!psx::log::add_file_sink(str_from_cstr("psx_no_such_dir/none.log"), 0),
+  slop::log::init(slop::log::Level::Info);
+  check(!slop::log::add_file_sink(str_from_cstr("slopstation_no_such_dir/none.log"), 0),
         "bad file path reported");
-  psx::log::shutdown();
+  slop::log::shutdown();
 
   // Concurrent writers produce whole lines only.
   std::remove(TEST_LOG_PATH);
-  psx::log::init(psx::log::Level::Info);
-  check(psx::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 0),
+  slop::log::init(slop::log::Level::Info);
+  check(slop::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 0),
         "thread sink opens");
   std::thread first([]() {
     for (u32 i = 0; i < 100; i++) {
@@ -7082,7 +7082,7 @@ static void test_log() {
   });
   first.join();
   second.join();
-  psx::log::shutdown();
+  slop::log::shutdown();
   text = read_test_log(arena);
   u32 ends = 0;
   for (iz i = 0; i < text.len; i++) {
@@ -7094,15 +7094,15 @@ static void test_log() {
 
   // A record larger than the format buffer keeps only the truncated bytes.
   std::remove(TEST_LOG_PATH);
-  psx::log::init(psx::log::Level::Info);
-  check(psx::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 0),
+  slop::log::init(slop::log::Level::Info);
+  check(slop::log::add_file_sink(str_from_cstr(TEST_LOG_PATH), 0),
         "truncation sink opens");
   {
     char long_message[4096];
     mem_set(long_message, 'A', (iz)sizeof(long_message));
     LOG_INFO(Host, "{}", std::string_view{long_message, sizeof(long_message)});
   }
-  psx::log::shutdown();
+  slop::log::shutdown();
   text = read_test_log(arena);
   check(text.len > 0 && text.len < 1200, "long record truncates at the buffer");
 
@@ -7146,7 +7146,7 @@ int main() {
   test_block_differential();
   test_block_memory_differential();
   test_block_opcode_differential();
-#if PSX_ENABLE_JIT
+#if SLOP_ENABLE_JIT
   test_jit_branch_differential();
   test_jit_r0_differential();
   test_jit_hot_threshold();
@@ -7226,6 +7226,6 @@ int main() {
   test_debug_state_integration();
   test_debug_state();
   test_log();
-  std::println("psx_base: ok");
+  std::println("slopstation_base: ok");
   return 0;
 }

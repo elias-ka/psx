@@ -4,7 +4,7 @@
 The generator asks the installed Clang for the AST of a shim that includes
 machine.h, then emits a static table of struct/field descriptors. The table is
 compiled by the normal target compiler, so offsets and sizes come from the
-compiler that actually builds psx.
+compiler that actually builds slopstation.
 
 Run from the repository root:
     python tools/gen_debug_state.py
@@ -445,7 +445,7 @@ def collect_fields(record: dict) -> list[dict]:
 
 
 def generate(clang: str) -> str:
-    with tempfile.TemporaryDirectory(prefix="psx-debug-state-") as temp_dir:
+    with tempfile.TemporaryDirectory(prefix="slopstation-debug-state-") as temp_dir:
         shim = Path(temp_dir) / "shim.cpp"
         shim.write_text(SHIM, encoding="utf-8", newline="\n")
         records: dict[str, dict] = {}

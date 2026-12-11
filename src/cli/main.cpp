@@ -24,9 +24,9 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  psx::log::init(psx::log::Level::Info);
-  DEFER({ psx::log::shutdown(); });
-  LOG_INFO(Host, "psx_cli started");
+  slop::log::init(slop::log::Level::Info);
+  DEFER({ slop::log::shutdown(); });
+  LOG_INFO(Host, "slopstation_cli started");
 
   Options options;
   int parsed = options_parse(argc, argv, FrontendKind::Cli, &options);

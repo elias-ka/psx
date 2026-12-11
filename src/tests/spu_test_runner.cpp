@@ -13,7 +13,7 @@
 #include "test_harness.h"
 #include "tty.h"
 
-#if PSX_ENABLE_JIT
+#if SLOP_ENABLE_JIT
 #include "jit.h"
 #endif
 
@@ -274,8 +274,8 @@ bool run_test(TestHarness* harness, Capture* capture, AudioTest const* entry,
     std::println("FAIL (could not read EXE)");
     return false;
   }
-  PsxExe exe;
-  if (!psx_exe_load(machine, exe_data, &exe)) {
+  SlopExe exe;
+  if (!slop_exe_load(machine, exe_data, &exe)) {
     std::println("FAIL (invalid PS-EXE)");
     return false;
   }
@@ -463,7 +463,7 @@ int main(int argc, char** argv) {
   Machine* machine = machine_create(persistent, config);
 
   if (options.jit != JitMode::Off) {
-#if PSX_ENABLE_JIT
+#if SLOP_ENABLE_JIT
     if (!jit_host_supported()) {
       std::println(stderr, "JIT is not available on this host");
       return 1;

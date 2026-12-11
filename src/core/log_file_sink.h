@@ -9,7 +9,7 @@
 #include <mutex>
 #include <string>
 
-namespace psx {
+namespace slop {
 namespace log {
 
 // A file sink with an optional size cap. Records are written without colour and
@@ -45,4 +45,4 @@ private:
 };
 
 } // namespace log
-} // namespace psx
+} // namespace slop

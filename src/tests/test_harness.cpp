@@ -126,8 +126,8 @@ TestResult harness_run_test(TestHarness* harness, TestEntry const* entry) {
     return result;
   }
 
-  PsxExe exe;
-  if (!psx_exe_load(harness->machine, exe_data, &exe)) {
+  SlopExe exe;
+  if (!slop_exe_load(harness->machine, exe_data, &exe)) {
     result.load_error = true;
     return result;
   }

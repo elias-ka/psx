@@ -1,4 +1,4 @@
-// Platform-neutral Arena implementation for psx v2.
+// Platform-neutral Arena implementation for SlopStation.
 //
 // The OS layer (reserve/commit/release) is implemented by win32_base.cpp or
 // posix_base.cpp; CMake selects exactly one of them.
@@ -17,7 +17,7 @@
 }
 
 [[noreturn]] void os_oom() {
-  std::fputs("psx: out of memory\n", stderr);
+  std::fputs("slopstation: out of memory\n", stderr);
   std::abort();
 }
 

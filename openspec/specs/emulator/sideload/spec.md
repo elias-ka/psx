@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines how a PS-EXE program is started on `psx2` when a real BIOS image is
+Defines how a PS-EXE program is started on `SlopStation` when a real BIOS image is
 available, so kernel-dependent programs can run in the interactive frontend the
 same way the test harness runs them.
 

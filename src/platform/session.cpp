@@ -33,8 +33,8 @@ enum class SideloadStep {
 // Loads the PS-EXE once the BIOS has booted far enough to provide a kernel.
 bool session_apply_sideload(Machine* machine, Str exe_data, DebugServer* debug,
                             bool break_at_entry) {
-  PsxExe exe{};
-  if (!psx_exe_load(machine, exe_data, &exe)) {
+  SlopExe exe{};
+  if (!slop_exe_load(machine, exe_data, &exe)) {
     LOG_ERROR(Host, "invalid PS-EXE");
     return false;
   }

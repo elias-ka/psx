@@ -221,7 +221,7 @@ behavior.
 
 #### Scenario: A normal run is unchanged
 
-- **WHEN** psx runs without a debug client
+- **WHEN** slopstation runs without a debug client
 - **THEN** CPU and device behavior matches a run without the debug state layer
 
 #### Scenario: State reads do not advance time

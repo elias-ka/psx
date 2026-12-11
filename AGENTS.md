@@ -1,10 +1,10 @@
-# psx
+# SlopStation
 
 PlayStation 1 emulator, C++23.
 
 ## Layout
 
-- `src/` — the emulator (`psx`): `core/` foundation, `emulator/` hardware,
+- `src/` — the emulator (`slopstation`): `core/` foundation, `emulator/` hardware,
   `platform/` host, `app/` + `cli/` frontends, `tests/` ROM runners, `tools/`
   benchmark/debug client. All emulator work belongs here.
 - `openspec/` — source of truth for intended behavior and in-flight changes.
@@ -47,28 +47,28 @@ authoritative if it and this file ever disagree.
 ```sh
 cmake --preset x64-windows
 cmake --build --preset x64-windows-rel
-ctest --test-dir out/build/x64-windows -R psx --output-on-failure
-./out/build/x64-windows/bin/psx_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt
+ctest --test-dir out/build/x64-windows -R slopstation --output-on-failure
+./out/build/x64-windows/bin/slopstation_test_peterlemon --manifest roms/tests/peterlemon_cpu_tests.txt
 ```
 
-The build preset builds all targets (`psx`, `psx_cli`, `psx_dbg`, test runners,
-`psx_bench`) — do not pass an explicit `--target` subset. `psx` is the windowed
-app, `psx_cli` the headless CLI; `-DPSX_BUILD_SDL=OFF` builds the CLI and its
+The build preset builds all targets (`slopstation`, `slopstation_cli`, `slopstation_dbg`, test runners,
+`slopstation_bench`) — do not pass an explicit `--target` subset. `slopstation` is the windowed
+app, `slopstation_cli` the headless CLI; `-DSLOPSTATION_BUILD_SDL=OFF` builds the CLI and its
 tools without SDL.
 
 Run: a BIOS image of exactly 512 KiB is required (not shipped). Headless:
-`psx_cli <bios> --cd game.cue` or `--exe program.exe`. For headless inspection
-(state, trace, VRAM, screenshots) use the `psx_dbg` JSON agent interface —
+`slopstation_cli <bios> --cd game.cue` or `--exe program.exe`. For headless inspection
+(state, trace, VRAM, screenshots) use the `slopstation_dbg` JSON agent interface —
 see `docs/agent-debugging.md` (LLDB: `docs/debugging.md`).
 
-- Unit tests (`psx_test`) are only for foundation/library code (`Arena`, `Str`,
+- Unit tests (`slopstation_test`) are only for foundation/library code (`Arena`, `Str`,
   diagnostics, platform memory). Do not add CPU/bus/machine/GPU hardware unit
   tests — validate hardware behavior with the test ROMs.
 - PeterLemon `CPUTest/CPU` (above) is the primary CPU regression suite;
-  JaCzekanski TTY tests in `psx_test_cpu` cover BIOS/TTY.
-- `ctest` ROM suites are gated in `src/CMakeLists.txt`: `psx_peterlemon_cpu` and
-  `psx_gpu` need their manifests; `psx_jaczekanski_cpu`, `psx_amidog_cpu`, and
-  `psx_spu_*` additionally need `roms/SCPH1001.BIN` and the submodule ROMs. A
+  JaCzekanski TTY tests in `slopstation_test_cpu` cover BIOS/TTY.
+- `ctest` ROM suites are gated in `src/CMakeLists.txt`: `slopstation_peterlemon_cpu` and
+  `slopstation_gpu` need their manifests; `slopstation_jaczekanski_cpu`, `slopstation_amidog_cpu`, and
+  `slopstation_spu_*` additionally need `roms/SCPH1001.BIN` and the submodule ROMs. A
   green run without those files may have run almost nothing — check which
   suites were registered.
 
@@ -151,7 +151,7 @@ guessing.
   corrupting dereferences) and cold host boundaries; `DCHECK` for contracts in
   per-access paths (bus, CPU, device read/write/step); `NOTREACHED()` for
   impossible paths. No `<cassert>`/`assert` in the emulator.
-- Log through `psx::log` (`LOG_INFO(Channel, ...)` etc. from `src/core/log.h`;
+- Log through `slop::log` (`LOG_INFO(Channel, ...)` etc. from `src/core/log.h`;
   levels/channels in `docs/logging.md`). `std::print`/`std::println`/
   `std::format` only for help/version/prompts and other cold host output. Keep
   all of them out of the arena core and hot paths.

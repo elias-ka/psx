@@ -1,7 +1,7 @@
 schema: spec-driven
 
 context: |
-  psx is a PlayStation 1 emulator written in C++23.
+  slopstation is a PlayStation 1 emulator written in C++23.
 
   Constraints:
   - Arena-based memory. No general-purpose heap allocation in the core.
@@ -33,7 +33,7 @@ operations:
   apply:
     guidance:
       - Keep changes scoped to the emulator sources under src/.
-      - Build and run the psx test target after changes.
+      - Build and run the slopstation test target after changes.
   archive:
     guidance:
       - Confirm the archived specs reflect the implemented behavior.

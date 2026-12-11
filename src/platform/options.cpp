@@ -1,7 +1,7 @@
 #include "options.h"
 
 #include "parse.h"
-#include "psx/version.h"
+#include "slopstation/version.h"
 
 #include <cstdio>
 #include <print>
@@ -22,8 +22,8 @@ bool options_version_requested(int argc, char** argv) {
 }
 
 void options_print_version(FrontendKind frontend) {
-  char const* program = frontend == FrontendKind::App ? "psx" : "psx_cli";
-  std::println("{} {}", program, PSX_VERSION);
+  char const* program = frontend == FrontendKind::App ? "slopstation" : "slopstation_cli";
+  std::println("{} {}", program, SLOP_VERSION);
 }
 
 static void print_help(char const* program, bool app) {
@@ -88,7 +88,7 @@ static void print_help(char const* program, bool app) {
   std::println(
       "  --debug-server [ADDR:]PORT  listen for a GDB/LLDB remote client");
   std::println(
-      "  --debug-json [ADDR:]PORT    listen for the psx_dbg agent client");
+      "  --debug-json [ADDR:]PORT    listen for the slopstation_dbg agent client");
   std::println(
       "  --debug-wait   hold the machine until the first debugger connects");
   std::println("  --break-at-entry  stop at the loaded PS-EXE/disc entry");

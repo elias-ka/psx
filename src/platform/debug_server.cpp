@@ -277,10 +277,10 @@ static void build_xml(DebugServer* server) {
   for (u32 i = 0; i < server->reg_count; i++) {
     if (i == feature_end) {
       appendf(server->xml, (iz)sizeof(server->xml), &len,
-              "</feature>\n<feature name=\"psx.cop0\">\n");
+              "</feature>\n<feature name=\"slopstation.cop0\">\n");
     } else if (i == feature_end + 5) {
       appendf(server->xml, (iz)sizeof(server->xml), &len,
-              "</feature>\n<feature name=\"psx.gte\">\n");
+              "</feature>\n<feature name=\"slopstation.gte\">\n");
     }
     RegDef const& reg = server->regs[i];
     char const* generic =
@@ -577,7 +577,7 @@ static bool write_guest(DebugServer* server, u32 address, u32 len,
   if (len > 0) {
     // A host-side write bypasses the guest flush contract; invalidate
     // cached and compiled blocks so changed words are revalidated, like
-    // the sideload copy in psx_exe_load.
+    // the sideload copy in slop_exe_load.
     server->machine->bus.code_generation++;
   }
   for (u32 at = 0; at < len;) {

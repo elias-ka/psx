@@ -342,7 +342,7 @@ bool settings_save(Arena* arena, Str path, Options const& options,
 
   std::string text;
   text +=
-      "# psx settings. Written by the application when a setting changes.\n";
+      "# SlopStation settings. Written by the application when a setting changes.\n";
   text += "[paths]\n";
   text += std::format("bios = {}\n", options.bios);
   text += std::format("disc = {}\n", options.cd);
@@ -423,5 +423,5 @@ Str settings_default_path(Arena* arena) {
   if (!os_executable_dir(arena, &dir)) {
     return {};
   }
-  return str_join(arena, dir, str_from_cstr("psx.ini"));
+  return str_join(arena, dir, str_from_cstr("slopstation.ini"));
 }

@@ -11,7 +11,7 @@ static u32 read_u32le(char const* p) {
 
 bool sideload_at_hook(u32 pc) { return pc == SIDELOAD_HOOK_PC; }
 
-bool psx_exe_load(Machine* machine, Str exe_data, PsxExe* out) {
+bool slop_exe_load(Machine* machine, Str exe_data, SlopExe* out) {
   constexpr iz HEADER_SIZE = 0x800;
   if (exe_data.len < HEADER_SIZE) {
     return false;

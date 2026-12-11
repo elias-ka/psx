@@ -1,10 +1,10 @@
-# The launcher and `psx.ini`
+# The launcher and `slopstation.ini`
 
-`psx` is the windowed application. Started without arguments it always opens
+`slopstation` is the windowed application. Started without arguments it always opens
 the launcher: BIOS, disc, and executable rows, a recent-media list, and Boot.
-Paths remembered in `psx.ini` pre-fill those rows but never boot on their own.
+Paths remembered in `slopstation.ini` pre-fill those rows but never boot on their own.
 Started with `--cd` or `--exe` it boots straight away and the menu bar drives
-the running game. `psx_cli` is the headless emulator; it never reads or writes
+the running game. `slopstation_cli` is the headless emulator; it never reads or writes
 the settings file.
 
 Disc and executable are alternative boot sources in the launcher: selecting
@@ -18,11 +18,11 @@ launcher.
 
 ## Settings file
 
-The application stores its settings in `psx.ini` next to `psx.exe` (or the
-binary on Linux). The file is written atomically through `psx.ini.tmp` whenever
+The application stores its settings in `slopstation.ini` next to `slopstation.exe` (or the
+binary on Linux). The file is written atomically through `slopstation.ini.tmp` whenever
 a setting changes, and is created on the first change.
 
-Precedence is: built-in defaults, then `psx.ini`, then explicit command-line
+Precedence is: built-in defaults, then `slopstation.ini`, then explicit command-line
 options. A one-off flag is not written back; only values changed in the menus,
 and media chosen in the launcher or by drag and drop, are stored.
 
@@ -107,7 +107,7 @@ in the launcher and changes nothing.
 
 ## Menu commands
 
-The `PSX` menu in the launcher offers Open Disc, Open Executable, Select BIOS,
+The `SlopStation` menu in the launcher offers Open Disc, Open Executable, Select BIOS,
 Recent, Boot, and Quit. While a game runs it offers Pause (or Resume), Reset,
 Open Disc, Return to Launcher, and Quit. Reset restarts the same media from
 power-on; Return to Launcher writes the memory cards and shows the launcher

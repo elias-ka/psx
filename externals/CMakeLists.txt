@@ -26,7 +26,7 @@ CPMAddPackage(
     "SPDLOG_SYSTEM_INCLUDES ON"
 )
 
-if(PSX_BUILD_SDL)
+if(SLOPSTATION_BUILD_SDL)
   CPMAddPackage(
   	NAME SDL3
   	GIT_REPOSITORY https://github.com/libsdl-org/SDL
@@ -62,7 +62,7 @@ if(PSX_BUILD_SDL)
   # and the directory is already marked SYSTEM.
 endif()
 
-if(PSX_BUILD_JIT)
+if(SLOPSTATION_BUILD_JIT)
   # Pinned commit: asmjit does not publish release tags. Only the assembler and
   # JIT allocator are needed; the builder, compiler, and instruction
   # introspection are disabled to keep the dependency small.

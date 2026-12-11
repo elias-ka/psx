@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare scheduled block-interpreter throughput between two psx_bench builds.
+"""Compare scheduled block-interpreter throughput between two slopstation_bench builds.
 
 The two binaries are alternated on the same workload so host frequency and
 background load affect both sides of the comparison. The median of the counted
@@ -23,12 +23,12 @@ DEFAULT_ROM = "roms/tests/PeterLemon-PSX/CPUTest/CPU/ADDU/CPUADDU.exe"
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", required=True, type=Path, help="pre-change psx_bench binary")
-    parser.add_argument("--candidate", required=True, type=Path, help="post-change psx_bench binary")
+    parser.add_argument("--baseline", required=True, type=Path, help="pre-change slopstation_bench binary")
+    parser.add_argument("--candidate", required=True, type=Path, help="post-change slopstation_bench binary")
     parser.add_argument("--pairs", type=int, default=5, help="counted baseline/candidate pairs (default: 5)")
     parser.add_argument("--warmup", type=int, default=1, help="uncounted warmup pairs (default: 1)")
     parser.add_argument("--cycles", type=int, default=20_000_000, help="emulated-cycle budget (default: 20000000)")
-    parser.add_argument("--path", default="all", help="psx_bench --path value (default: all)")
+    parser.add_argument("--path", default="all", help="slopstation_bench --path value (default: all)")
     parser.add_argument("--rom", default=DEFAULT_ROM, help="PS-EXE workload path")
     parser.add_argument("--min-ratio", type=float, default=1.10, help="required candidate/baseline ratio (default: 1.10)")
     return parser.parse_args()

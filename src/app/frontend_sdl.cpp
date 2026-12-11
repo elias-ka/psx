@@ -5,7 +5,7 @@
 #include "gpu.h"
 #include "pad.h"
 
-#include "psx/version.h"
+#include "slopstation/version.h"
 
 #include <SDL3/SDL.h>
 
@@ -469,7 +469,7 @@ static bool frontend_ui_init(Frontend* frontend) {
   ui_apply_style();
 
   ImGuiIO& io = ImGui::GetIO();
-  // psx.ini is the application's file; ImGui must not create one of its own.
+  // slopstation.ini is the application's file; ImGui must not create one of its own.
   io.IniFilename = nullptr;
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
@@ -514,13 +514,13 @@ static void frontend_ui_shutdown(Frontend* frontend) {
   frontend->imgui = false;
 }
 
-// The title names the build first: `psx <version>` in the launcher and
-// `psx <version> | <game>` while a game runs. The stats readout appends to
+// The title names the build first: `SlopStation <version>` in the launcher and
+// `SlopStation <version> | <game>` while a game runs. The stats readout appends to
 // whichever one is current.
 static Str compose_title(Arena* arena, Str title) {
   return title.len > 0
-             ? str_concat(arena, str_from_cstr("psx " PSX_VERSION " | "), title)
-             : str_from_cstr("psx " PSX_VERSION);
+             ? str_concat(arena, str_from_cstr("SlopStation " SLOP_VERSION " | "), title)
+             : str_from_cstr("SlopStation " SLOP_VERSION);
 }
 
 Frontend* frontend_create(Arena* arena, u32 scale, bool scale_requested,
@@ -1073,7 +1073,7 @@ bool frontend_start_worker(Frontend* frontend, FrontendWorkerFn fn,
   CHECK(fn);
   SDL_SetAtomicInt(&frontend->failed, 0);
   SDL_SetAtomicInt(&frontend->running, 1);
-  frontend->worker = SDL_CreateThread(fn, "psx-emulation", data);
+  frontend->worker = SDL_CreateThread(fn, "slopstation-emulation", data);
   if (!frontend->worker) {
     SDL_SetAtomicInt(&frontend->running, 0);
     return false;

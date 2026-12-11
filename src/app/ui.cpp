@@ -381,12 +381,12 @@ static void about_key_row(char const* action, char const* keys) {
 
 static void draw_about(Ui* ui) {
   if (ui->about_open) {
-    ImGui::OpenPopup("About psx");
+    ImGui::OpenPopup("About SlopStation");
     ui->about_open = false;
   }
   // No ImGui title bar: the heading is drawn at a larger size instead, which
   // is the only way to size a popup title independently of its body.
-  if (!ImGui::BeginPopupModal("About psx", nullptr,
+  if (!ImGui::BeginPopupModal("About SlopStation", nullptr,
                               ImGuiWindowFlags_AlwaysAutoResize |
                                   ImGuiWindowFlags_NoTitleBar)) {
     return;
@@ -394,7 +394,7 @@ static void draw_about(Ui* ui) {
 
   f32 base_size = ImGui::GetStyle().FontSizeBase;
   ImGui::PushFont(g_semibold_font, base_size * 1.6f);
-  ImGui::TextUnformatted("psx");
+  ImGui::TextUnformatted("SlopStation");
   ImGui::PopFont();
   ImGui::TextDisabled("PlayStation 1 emulator");
 
@@ -421,8 +421,8 @@ static void draw_about(Ui* ui) {
 
   ImGui::Spacing();
   ImGui::Separator();
-  ImGui::TextLinkOpenURL("github.com/elias-ka/psx",
-                         "https://github.com/elias-ka/psx");
+  ImGui::TextLinkOpenURL("github.com/elias-ka/slopstation",
+                         "https://github.com/elias-ka/slopstation");
 
   ImGui::Spacing();
   float close_width = 90.0f;
@@ -487,7 +487,7 @@ static void draw_launcher(Ui* ui, UiModel const& model, UiCommand* command) {
   ImGuiWindowFlags flags =
       ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus;
-  if (!ImGui::Begin("psx##launcher", nullptr, flags)) {
+  if (!ImGui::Begin("SlopStation##launcher", nullptr, flags)) {
     ImGui::End();
     return;
   }
@@ -563,7 +563,7 @@ void ui_frame(Ui* ui, UiModel const& model, UiCommand* command) {
       ImGui::PushFont(g_semibold_font, 0.0f);
     }
 
-    if (ImGui::BeginMenu("PSX")) {
+    if (ImGui::BeginMenu("SlopStation")) {
       if (model.state == AppState::Launcher) {
         if (ImGui::MenuItem("Open Disc...")) {
           command->open_disc = true;
@@ -682,7 +682,7 @@ void ui_frame(Ui* ui, UiModel const& model, UiCommand* command) {
     }
 
     if (ImGui::BeginMenu("Help")) {
-      if (ImGui::MenuItem("About psx")) {
+      if (ImGui::MenuItem("About SlopStation")) {
         ui->about_open = true;
       }
       ImGui::EndMenu();

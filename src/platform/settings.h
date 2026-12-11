@@ -9,7 +9,7 @@ struct RecentMedia {
   u32 count;
 };
 
-// Loads `psx.ini` over `options` and `recent`.
+// Loads `slopstation.ini` over `options` and `recent`.
 //
 // A missing file is not an error. A bad value keeps its default and appends a
 // line to `warnings`, which the launcher shows; `warnings` is rebuilt in
@@ -26,5 +26,5 @@ void settings_load(Arena* arena, Str path, Options* options,
 // dropping the oldest past the cap.
 void settings_recent_add(Arena* arena, RecentMedia* recent, Str path);
 
-// `<executable dir>/psx.ini`. Empty when the directory cannot be determined.
+// `<executable dir>/slopstation.ini`. Empty when the directory cannot be determined.
 Str settings_default_path(Arena* arena);
