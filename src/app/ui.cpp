@@ -421,8 +421,8 @@ static void draw_about(Ui* ui) {
 
   ImGui::Spacing();
   ImGui::Separator();
-  ImGui::TextLinkOpenURL("github.com/elias-ka/slopstation",
-                         "https://github.com/elias-ka/slopstation");
+  ImGui::TextLinkOpenURL("github.com/elias-ka/SlopStation",
+                         "https://github.com/elias-ka/SlopStation");
 
   ImGui::Spacing();
   float close_width = 90.0f;
